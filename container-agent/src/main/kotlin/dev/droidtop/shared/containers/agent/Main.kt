@@ -79,12 +79,7 @@ fun main(args: Array<String>) {
                 require(args.size in 2..3 && isContainerId(args.last())) { "Specify one full lowercase container ID, optionally preceded by the socket path" }
                 val socket = if (args.size == 3) Path.of(args[1]) else null
                 val request = checkNotNull(lifecycleRequest(args[0], args.last()))
-                val reply = try {
-                    executeLinuxContainerRequest(request, socket)
-                } catch (error: UnconfirmedAgentReply) {
-                    System.err.println("mytop-container-agent: ${error.message}")
-                    exitProcess(4)
-                }
+                val reply = executeLinuxContainerRequest(request, socket)
                 println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
                 when (reply) {
                     is ContainerLifecycleReply.Completed -> Unit
@@ -95,6 +90,9 @@ fun main(args: Array<String>) {
             }
             else -> error(USAGE)
         }
+    } catch (error: UnconfirmedAgentReply) {
+        System.err.println("mytop-container-agent: ${error.message}")
+        exitProcess(4)
     } catch (error: Exception) {
         System.err.println("mytop-container-agent: ${error.message}")
         exitProcess(1)
@@ -233,7 +231,11 @@ private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply =
 fun queryManagedContainer(socket: Path? = null): ManagedContainer {
     val runtime = currentUserRuntime()
     val record = exchange(runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "managed-container", IO_TIMEOUT_NS)
-    val reply = json.decodeFromString(ManagedContainer.serializer(), record)
+    val reply = try {
+        json.decodeFromString(ManagedContainer.serializer(), record)
+    } catch (error: kotlinx.serialization.SerializationException) {
+        throw UnconfirmedAgentReply("The container service returned an invalid discovery reply", error)
+    }
     if (reply.id?.let(::isContainerId) == false) {
         throw UnconfirmedAgentReply("The container service returned an invalid managed container ID")
     }
