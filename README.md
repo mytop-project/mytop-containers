@@ -10,6 +10,9 @@ code", then "we still make pinned versions, we just don't make releases. We can 
 wanna be able to use versioning"). Programs pin a version tag (vX.Y.Z). CI here builds and tests the library and
 builds the programs that pin it against each change; it publishes no releases or release builds.
 
+`engine-contract` holds the container operation types shared by the CLI, API front ends, and host engine. The types
+carry intent. The host still checks authorization and backend capabilities before executing an operation.
+
 - **Platform-neutral:** no Android-only code; an Android adapter, where one is needed, is a separate, marked module.
   The programs also target mobile Linux.
 - **Replace in place:** code moves here in the change that deletes the copy it replaces in a program.

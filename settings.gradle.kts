@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 
 include(":arch")
+include(":engine-contract")

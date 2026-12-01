@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `engine-contract`: extract the typed request, port, and restart-policy models from Droidtop.
+
 ## 0.1.0
 
 - `arch`: a container's architecture (arm64, x86_64, x86) and the translator its foreign programs run through
