@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -46,12 +47,12 @@ fun main(args: Array<String>) {
             serve(runtime)
         } else {
             when (val reply = queryInfo(runtime, Path.of(args[1]))) {
-                is AgentReply.Info -> println(json.encodeToString(AgentReply.serializer(), reply))
-                is AgentReply.Unavailable -> {
+                is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
+                is EngineInfoReply.Unavailable -> {
                     System.err.println("mytop-container-agent: ${reply.reason}")
                     exitProcess(2)
                 }
-                is AgentReply.Invalid -> error(reply.reason)
+                is EngineInfoReply.Invalid -> error(reply.reason)
             }
         }
     } catch (error: Exception) {
@@ -111,7 +112,7 @@ private fun serve(runtime: UserRuntime) {
     }
 }
 
-private fun queryInfo(runtime: UserRuntime, socket: Path): AgentReply {
+private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply {
     require(socket.isAbsolute) { "The agent socket path must be absolute" }
     val endpoint = socket.normalize()
     val directory = endpoint.parent
@@ -138,7 +139,7 @@ private fun queryInfo(runtime: UserRuntime, socket: Path): AgentReply {
             check(writeRecord(peer, selector, "info")) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
             val record = checkNotNull(readRecord(peer, selector, MAX_REPLY_BYTES)) { "No complete agent reply was received" }
-            json.decodeFromString(AgentReply.serializer(), record)
+            json.decodeFromString(EngineInfoReply.serializer(), record)
         }
     }
 }
@@ -150,9 +151,9 @@ private fun servePeer(peer: SocketChannel, owner: UserPrincipal) {
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
         val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
-        val reply = if (command == "info") dispatch(EngineRequest.Info) else AgentReply.Invalid("Expected the info command")
+        val reply = if (command == "info") dispatch(EngineRequest.Info) else EngineInfoReply.Invalid("Expected the info command")
         key.interestOps(SelectionKey.OP_WRITE)
-        writeRecord(peer, selector, json.encodeToString(AgentReply.serializer(), reply))
+        writeRecord(peer, selector, json.encodeToString(EngineInfoReply.serializer(), reply))
     }
 }
 

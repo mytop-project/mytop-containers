@@ -9,6 +9,7 @@
 - `container-agent`: serve read-only Linux engine observations over a private same-user Unix socket.
 - `container-agent info SOCKET`: query observations with the built-in client and verify the server's peer credentials.
 - `container-agent`: report controllers from the agent's current unified cgroup.
+- `engine-contract`: expose the container agent's typed info replies to consumers.
 
 ## 0.1.0
 

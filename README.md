@@ -42,3 +42,6 @@ filesystems, whether controllers could be read for the agent's current cgroup, a
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply. Workload execution requires a Linux backend and a
 per-request authorization boundary.
+
+Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
+Use the Linux client or verify Unix peer credentials when connecting directly.
