@@ -71,15 +71,25 @@ object EngineHttp {
         val parts = lines.first().split(' ')
         if (parts.size != 3 || !parts[2].startsWith("HTTP/1.")) throw BadRequest(400, "not an HTTP/1 request line")
         val (method, target) = parts[0] to parts[1]
-        val headers = lines.drop(1).filter { it.isNotEmpty() }.associate { line ->
+        val headers = linkedMapOf<String, String>()
+        for (line in lines.drop(1).filter { it.isNotEmpty() }) {
             val colon = line.indexOf(':')
             if (colon <= 0) throw BadRequest(400, "not a header: $line")
-            line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).trim()
+            val name = line.substring(0, colon).trim().lowercase()
+            if ((name == "content-length" || name == "transfer-encoding") && name in headers) {
+                throw BadRequest(400, "repeated request body framing header")
+            }
+            headers[name] = line.substring(colon + 1).trim()
+        }
+        val encoding = headers["transfer-encoding"]
+        val contentLength = headers["content-length"]
+        if (encoding != null && (contentLength != null || !encoding.equals("chunked", ignoreCase = true))) {
+            throw BadRequest(400, "unsupported request body framing")
         }
         val body = when {
-            headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true -> readChunked(input)
-            headers["content-length"] != null -> {
-                val length = headers.getValue("content-length").toLongOrNull()?.takeIf { it >= 0 } ?: throw BadRequest(400, "bad Content-Length")
+            encoding != null -> readChunked(input)
+            contentLength != null -> {
+                val length = contentLength.toLongOrNull()?.takeIf { it >= 0 } ?: throw BadRequest(400, "bad Content-Length")
                 if (length > MAX_BODY_BYTES) throw BadRequest(413, "a request body over $MAX_BODY_BYTES bytes")
                 readExactly(input, length.toInt())
             }
