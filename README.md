@@ -35,6 +35,8 @@ For systemd user sessions, install the generated distribution at
 to `~/.config/systemd/user/`. Reload the user manager with `systemctl --user daemon-reload`,
 then start the unit with `systemctl --user start mytop-container-agent.service`. Systemd owns
 the lifecycle of the socket's parent directory and removes it when the unit stops.
+The unit retries after an unexpected failure. A normal `systemctl --user stop`
+keeps it stopped.
 Query that service with `mytop-container-agent info` from the installed distribution.
 
 Use the same executable as the client. With the path printed by the service in `socket`:

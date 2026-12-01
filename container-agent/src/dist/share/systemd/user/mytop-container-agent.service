@@ -1,8 +1,10 @@
 [Unit]
-Description=Mytop container engine observations
+Description=Mytop container engine service
 
 [Service]
 Type=exec
+Restart=on-failure
+RestartSec=3s
 RuntimeDirectory=mytop-container-agent
 RuntimeDirectoryMode=0700
 Environment=XDG_RUNTIME_DIR=%t
