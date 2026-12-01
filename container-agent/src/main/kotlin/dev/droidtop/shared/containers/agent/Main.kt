@@ -13,9 +13,11 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
+import java.util.concurrent.atomic.AtomicBoolean
 import jdk.net.ExtendedSocketOptions.SO_PEERCRED
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
@@ -25,7 +27,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [info SOCKET | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET | info SOCKET | --help]"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
 
@@ -36,9 +38,9 @@ fun main(args: Array<String>) {
         return
     }
     try {
-        require(args.isEmpty() || (args.size == 2 && args[0] == "info")) { USAGE }
-        if (args.isEmpty()) {
-            serve(currentUserRuntime())
+        require(args.isEmpty() || (args.size == 2 && args[0] in setOf("--listen", "info"))) { USAGE }
+        if (args.firstOrNull() != "info") {
+            serve(currentUserRuntime(), args.getOrNull(1)?.let { Path.of(it) })
         } else {
             when (val reply = queryLinuxEngineInfo(Path.of(args[1]))) {
                 is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
@@ -83,33 +85,72 @@ private fun privateDirectoryOwner(path: Path): UserPrincipal {
     return attributes.owner()
 }
 
-private fun serve(runtime: UserRuntime) {
-    val directory = Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
-    val socket = directory.resolve("agent.sock")
+private fun endpointInRuntime(runtime: UserRuntime, socket: Path): Path {
+    require(socket.isAbsolute) { "The agent socket path must be absolute" }
+    val endpoint = socket.normalize()
+    val directory = endpoint.parent
+    require(directory != null && directory.parent == runtime.path && endpoint.fileName.toString() == "agent.sock") {
+        "Expected agent.sock inside a private subdirectory of XDG_RUNTIME_DIR"
+    }
+    require(privateDirectoryOwner(directory) == runtime.owner) { "The agent directory belongs to another user" }
+    return endpoint
+}
+
+private fun serve(runtime: UserRuntime, requestedSocket: Path?) {
+    val temporaryDirectory = if (requestedSocket == null) {
+        Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
+    } else {
+        null
+    }
     try {
-        val owner = Files.getOwner(directory, LinkOption.NOFOLLOW_LINKS)
-        require(owner == runtime.owner) { "The service directory must be owned by the current user" }
+        val socket = endpointInRuntime(runtime, requestedSocket ?: checkNotNull(temporaryDirectory).resolve("agent.sock"))
         ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { listener ->
+            // Binding is exclusive. Never unlink a path on startup, even after a crash.
             listener.bind(UnixDomainSocketAddress.of(socket))
-            directory.toFile().deleteOnExit()
-            socket.toFile().deleteOnExit()
-            println(socket)
-            System.out.flush()
-            while (true) {
-                listener.accept().use { peer ->
+            val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
+            val cleaned = AtomicBoolean()
+            val cleanup = Thread({
+                if (cleaned.compareAndSet(false, true)) {
                     try {
-                        servePeer(peer, owner)
-                    } catch (_: IOException) {
-                        // A disconnected client should not stop the service.
+                        listener.close()
+                        if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
+                        temporaryDirectory?.let { Files.deleteIfExists(it) }
+                    } catch (error: IOException) {
+                        System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
                     }
                 }
+            }, "mytop-container-agent-cleanup")
+            val process = Runtime.getRuntime()
+            try {
+                process.addShutdownHook(cleanup)
+                println(socket)
+                System.out.flush()
+                while (listener.isOpen) {
+                    listener.accept().use { peer ->
+                        try {
+                            servePeer(peer, runtime.owner)
+                        } catch (_: IOException) {
+                            // A disconnected client should not stop the service.
+                        }
+                    }
+                }
+            } finally {
+                cleanup.run()
+                runCatching { process.removeShutdownHook(cleanup) }
             }
         }
     } finally {
-        Files.deleteIfExists(socket)
-        Files.deleteIfExists(directory)
+        // A failed startup can leave an empty temporary directory.
+        temporaryDirectory?.let { runCatching { Files.deleteIfExists(it) } }
     }
 }
+
+private fun fileKey(path: Path): Any? =
+    try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).fileKey()
+    } catch (_: java.nio.file.NoSuchFileException) {
+        null
+    }
 
 /**
  * Queries the Linux agent at the socket path it printed at startup.
@@ -118,13 +159,7 @@ private fun serve(runtime: UserRuntime) {
  */
 fun queryLinuxEngineInfo(socket: Path): EngineInfoReply {
     val runtime = currentUserRuntime()
-    require(socket.isAbsolute) { "The agent socket path must be absolute" }
-    val endpoint = socket.normalize()
-    val directory = endpoint.parent
-    require(directory != null && directory.parent == runtime.path && endpoint.fileName.toString() == "agent.sock") {
-        "Expected the agent socket path printed by the service in XDG_RUNTIME_DIR"
-    }
-    require(privateDirectoryOwner(directory) == runtime.owner) { "The agent directory belongs to another user" }
+    val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
     require(Files.getOwner(endpoint, LinkOption.NOFOLLOW_LINKS) == runtime.owner) { "The agent socket belongs to another user" }

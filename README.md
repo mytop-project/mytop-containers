@@ -26,6 +26,16 @@ carry intent. The host still checks authorization and backend capabilities befor
 The process prints the path of its private Unix socket. The listener accepts peers with the same user
 identity as the service directory, as reported by the kernel.
 
+For a stable endpoint, pass `--listen "$XDG_RUNTIME_DIR/mytop-container-agent/agent.sock"`.
+The service requires the parent directory to exist with mode 0700 and belong to the session user.
+An occupied endpoint causes startup to fail. A normal shutdown removes the socket it bound.
+
+For systemd user sessions, install the generated distribution at
+`~/.local/lib/mytop-container-agent` and copy its `share/systemd/user/mytop-container-agent.service`
+to `~/.config/systemd/user/`. Reload the user manager with `systemctl --user daemon-reload`,
+then start the unit with `systemctl --user start mytop-container-agent.service`. Systemd owns
+the lifecycle of the socket's parent directory and removes it when the unit stops.
+
 Use the same executable as the client. With the path printed by the service in `socket`:
 
 ```sh

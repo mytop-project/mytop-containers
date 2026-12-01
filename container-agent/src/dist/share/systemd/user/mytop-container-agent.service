@@ -1,0 +1,12 @@
+[Unit]
+Description=Mytop container engine observations
+
+[Service]
+Type=exec
+RuntimeDirectory=mytop-container-agent
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=%t
+ExecStart=%h/.local/lib/mytop-container-agent/bin/mytop-container-agent --listen %t/mytop-container-agent/agent.sock
+
+[Install]
+WantedBy=default.target
