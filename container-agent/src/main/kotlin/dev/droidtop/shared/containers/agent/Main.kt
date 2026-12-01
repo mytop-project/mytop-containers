@@ -28,7 +28,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | info [SOCKET] | start|inspect|stop SOCKET ID | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | info [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
@@ -64,9 +64,10 @@ fun main(args: Array<String>) {
                 }
             }
             "start", "inspect", "stop" -> {
-                require(args.size == 3 && isContainerId(args[2])) { "Specify the socket and one full lowercase container ID" }
-                val request = checkNotNull(lifecycleRequest(args[0], args[2]))
-                val reply = executeLinuxContainerRequest(request, Path.of(args[1]))
+                require(args.size in 2..3 && isContainerId(args.last())) { "Specify one full lowercase container ID, optionally preceded by the socket path" }
+                val socket = if (args.size == 3) Path.of(args[1]) else null
+                val request = checkNotNull(lifecycleRequest(args[0], args.last()))
+                val reply = executeLinuxContainerRequest(request, socket)
                 println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
                 when (reply) {
                     is ContainerLifecycleReply.Completed -> Unit

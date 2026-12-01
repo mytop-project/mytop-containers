@@ -58,8 +58,9 @@ information produces an `unavailable` reply.
 Provision a container separately in the session user's rootless Podman store. To opt in,
 launch the agent as that user with `--listen SOCKET --podman-container ID`, where `ID` is the
 full lowercase 64-character container ID. This flag is omitted from the packaged service.
-The authenticated client can then run `start SOCKET ID`, `inspect SOCKET ID`, or
-`stop SOCKET ID`. Only the configured ID is accepted, and local Podman is invoked by
+The authenticated client can then run `start [SOCKET] ID`, `inspect [SOCKET] ID`, or
+`stop [SOCKET] ID`. Omit `SOCKET` to use the standard user service endpoint.
+Only the configured ID is accepted, and local Podman is invoked by
 absolute path. The backend does not expose container provisioning, exec or mount operations.
 
 Lifecycle clients print a typed JSON reply. Exit status 0 indicates Podman completed the
