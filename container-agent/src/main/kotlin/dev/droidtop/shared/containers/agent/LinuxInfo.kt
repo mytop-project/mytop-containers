@@ -43,11 +43,7 @@ private fun readInfo(): AgentReply {
             FeatureState(kernel = LinuxKernelFacts.supports(feature, namespaces, filesystems))
         }
         val rawControllers = if (states.getValue(EngineFeature.CGROUPS).kernel) {
-            try {
-                Files.readString(Path.of("/sys/fs/cgroup/cgroup.controllers"))
-            } catch (_: IOException) {
-                null
-            }
+            readCurrentControllers()
         } else {
             null
         }
@@ -55,5 +51,23 @@ private fun readInfo(): AgentReply {
         AgentReply.Info(EngineFeatures(bootId, states, controllers), controllersRead = rawControllers != null)
     } catch (_: IOException) {
         AgentReply.Unavailable("Required Linux procfs observations could not be read")
+    }
+}
+
+private fun readCurrentControllers(): String? {
+    val paths = try {
+        LinuxKernelFacts.cgroup2ControllerPaths(
+            Files.readString(Path.of("/proc/self/cgroup")),
+            Files.readString(Path.of("/proc/self/mountinfo")),
+        )
+    } catch (_: IOException) {
+        return null
+    }
+    return paths.firstNotNullOfOrNull { path ->
+        try {
+            Files.readString(Path.of(path))
+        } catch (_: IOException) {
+            null
+        }
     }
 }

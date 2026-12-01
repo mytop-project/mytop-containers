@@ -38,7 +38,7 @@ line on success, exits with status 2 for an unavailable observation, and exits w
 for bad input or a connection or protocol error.
 
 The request is one line containing `info`. An `info` reply includes the boot's observable namespaces and
-filesystems, whether cgroup controllers could be read, and their names when available. Its execution
+filesystems, whether controllers could be read for the agent's current cgroup, and their names when available. Its execution
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply. Workload execution requires a Linux backend and a
 per-request authorization boundary.
