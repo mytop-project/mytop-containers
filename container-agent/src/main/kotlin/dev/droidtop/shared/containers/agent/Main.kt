@@ -332,9 +332,9 @@ private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: Manage
 private fun lifecycle(command: String, backend: ManagedContainerBackend?): ContainerLifecycleReply {
     val verb = command.substringBefore(' ')
     val id = command.substringAfter(' ', "")
-    if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
     val request = lifecycleRequest(verb, id)
         ?: return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+    if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
     return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("No managed container backend is configured")
 }
 
