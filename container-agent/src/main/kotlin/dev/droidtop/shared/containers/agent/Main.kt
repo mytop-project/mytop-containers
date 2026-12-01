@@ -81,7 +81,7 @@ fun main(args: Array<String>) {
                 val request = checkNotNull(lifecycleRequest(args[0], args.last()))
                 val reply = try {
                     executeLinuxContainerRequest(request, socket)
-                } catch (error: MissingAgentReply) {
+                } catch (error: UnconfirmedAgentReply) {
                     System.err.println("mytop-container-agent: ${error.message}")
                     exitProcess(4)
                 }
@@ -254,10 +254,18 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
         runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "$verb $id",
         (podmanTimeoutSeconds(verb) + 5) * 1_000_000_000L,
     )
-    return json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+    val reply = try {
+        json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+    } catch (error: kotlinx.serialization.SerializationException) {
+        throw UnconfirmedAgentReply("The container service returned an invalid lifecycle reply", error)
+    }
+    if (reply is ContainerLifecycleReply.Completed && (reply.operation != verb || reply.containerId != id)) {
+        throw UnconfirmedAgentReply("The container service confirmed a different operation or container")
+    }
+    return reply
 }
 
-private class MissingAgentReply : IOException("No complete agent reply was received")
+private class UnconfirmedAgentReply(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyTimeout: Long): String {
     val endpoint = endpointInRuntime(runtime, socket)
@@ -279,7 +287,7 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
             key.interestOps(SelectionKey.OP_WRITE)
             check(writeRecord(peer, selector, command)) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
-            readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout) ?: throw MissingAgentReply()
+            readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout) ?: throw UnconfirmedAgentReply("No complete agent reply was received")
         }
     }
 }
