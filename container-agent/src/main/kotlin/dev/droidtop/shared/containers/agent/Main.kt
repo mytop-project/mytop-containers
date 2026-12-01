@@ -257,9 +257,11 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
     val id = request.containers.singleOrNull()?.takeIf(::isContainerId)
         ?: return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
     val runtime = currentUserRuntime()
+    // These are client reply budgets. Each backend controls its own execution deadline.
+    val replyTimeoutSeconds = if (request is EngineRequest.Inspect) 10L else 30L
     val record = exchange(
         runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "$verb $id",
-        (podmanTimeoutSeconds(verb) + 5) * 1_000_000_000L,
+        replyTimeoutSeconds * 1_000_000_000L,
     )
     val reply = try {
         json.decodeFromString(ContainerLifecycleReply.serializer(), record)

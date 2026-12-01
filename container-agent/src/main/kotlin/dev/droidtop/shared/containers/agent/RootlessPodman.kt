@@ -11,7 +11,6 @@ import kotlin.concurrent.thread
 
 private val fullId = Regex("[a-f0-9]{64}")
 private const val MAX_OUTPUT = 4096
-internal fun podmanTimeoutSeconds(operation: String): Long = if (operation == "inspect") 5L else 25L
 
 internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
@@ -71,7 +70,8 @@ internal class RootlessPodman(override val allowedId: String) : ManagedContainer
         try {
             process.outputStream.close()
             thread(name = "podman-output", isDaemon = true) { output.run() }
-            if (!process.waitFor(podmanTimeoutSeconds(operation), TimeUnit.SECONDS)) {
+            val timeoutSeconds = if (request is EngineRequest.Inspect) 5L else 25L
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 return ContainerLifecycleReply.Failed("Podman timed out. The container state is unconfirmed")
             }
             val bytes = output.get(1, TimeUnit.SECONDS)
