@@ -7,7 +7,7 @@ URL:            https://github.com/mytop-project/mytop-containers
 Source0:        mytop-container-agent.tar.gz
 BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
-Requires:       java-21-openjdk-headless
+Requires:       java-headless >= 21
 Requires:       podman
 Requires:       systemd
 
