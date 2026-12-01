@@ -255,8 +255,13 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
     } catch (error: kotlinx.serialization.SerializationException) {
         throw UnconfirmedAgentReply("The container service returned an invalid lifecycle reply", error)
     }
-    if (reply is ContainerLifecycleReply.Completed && (reply.operation != verb || reply.containerId != id)) {
-        throw UnconfirmedAgentReply("The container service confirmed a different operation or container")
+    if (reply is ContainerLifecycleReply.Completed) {
+        if (reply.operation != verb || reply.containerId != id) {
+            throw UnconfirmedAgentReply("The container service confirmed a different operation or container")
+        }
+        if (request is EngineRequest.Inspect && reply.state?.matches(containerStateName) != true) {
+            throw UnconfirmedAgentReply("The container service did not confirm a valid container state")
+        }
     }
     return reply
 }

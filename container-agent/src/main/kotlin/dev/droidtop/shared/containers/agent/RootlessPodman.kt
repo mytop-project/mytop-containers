@@ -10,7 +10,6 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
 private val fullId = Regex("[a-f0-9]{64}")
-private val stateName = Regex("[a-z][a-z-]{0,31}")
 private const val MAX_OUTPUT = 4096
 internal fun podmanTimeoutSeconds(operation: String): Long = if (operation == "inspect") 5L else 25L
 
@@ -79,7 +78,7 @@ internal class RootlessPodman(override val allowedId: String) : ManagedContainer
             val code = process.exitValue()
             if (code != 0) return ContainerLifecycleReply.Failed("Podman rejected the operation", code)
             val state = if (operation == "inspect") {
-                bytes.toString(Charsets.UTF_8).trim().takeIf(stateName::matches)
+                bytes.toString(Charsets.UTF_8).trim().takeIf(containerStateName::matches)
                     ?: return ContainerLifecycleReply.Failed("Podman returned an invalid container state")
             } else null
             return ContainerLifecycleReply.Completed(operation, allowedId, state)
