@@ -88,6 +88,9 @@ internal class RootlessPodman(override val allowedId: String) : ManagedContainer
                     ?: return ContainerLifecycleReply.Failed("Podman returned an invalid container state")
             } else null
             return ContainerLifecycleReply.Completed(operation, allowedId, state)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return ContainerLifecycleReply.Failed("The Podman request was interrupted. Refresh the container state before retrying")
         } catch (_: TimeoutException) {
             return ContainerLifecycleReply.Failed("Podman output did not close. The container state is unconfirmed")
         } catch (_: java.util.concurrent.ExecutionException) {
