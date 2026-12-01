@@ -71,3 +71,5 @@ On Linux, consumers that depend on `container-agent` can call
 `queryLinuxEngineInfo()` for the user service or pass the printed socket path
 to `queryLinuxEngineInfo(socket)`. Both authenticate the endpoint and return
 the typed reply without launching a subprocess.
+Use `executeLinuxContainerRequest(request)` for the supported lifecycle
+operations, optionally passing a socket path as the second argument.

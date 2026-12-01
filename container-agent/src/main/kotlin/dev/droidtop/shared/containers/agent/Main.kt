@@ -65,11 +65,8 @@ fun main(args: Array<String>) {
             }
             "start", "inspect", "stop" -> {
                 require(args.size == 3 && isContainerId(args[2])) { "Specify the socket and one full lowercase container ID" }
-                val record = exchange(
-                    currentUserRuntime(), Path.of(args[1]), "${args[0]} ${args[2]}",
-                    (PODMAN_TIMEOUT_SECONDS + 5) * 1_000_000_000L,
-                )
-                val reply = json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+                val request = checkNotNull(lifecycleRequest(args[0], args[2]))
+                val reply = executeLinuxContainerRequest(request, Path.of(args[1]))
                 println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
                 when (reply) {
                     is ContainerLifecycleReply.Completed -> Unit
@@ -197,6 +194,27 @@ fun queryLinuxEngineInfo(): EngineInfoReply {
 private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply =
     json.decodeFromString(EngineInfoReply.serializer(), exchange(runtime, socket, "info", IO_TIMEOUT_NS))
 
+/**
+ * Sends Start, Inspect, or Stop for one full container ID to the authenticated Linux agent.
+ * A null [socket] uses the standard user service endpoint. Transport failures throw.
+ */
+fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): ContainerLifecycleReply {
+    val (verb, operands) = when (request) {
+        is EngineRequest.Start -> "start" to request.containers
+        is EngineRequest.Inspect -> "inspect" to request.containers
+        is EngineRequest.Stop -> "stop" to request.containers
+        else -> return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+    }
+    val id = operands.singleOrNull()?.takeIf(::isContainerId)
+        ?: return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
+    val runtime = currentUserRuntime()
+    val record = exchange(
+        runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "$verb $id",
+        (PODMAN_TIMEOUT_SECONDS + 5) * 1_000_000_000L,
+    )
+    return json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+}
+
 private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyTimeout: Long): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
@@ -243,13 +261,16 @@ private fun lifecycle(command: String, backend: RootlessPodman?): ContainerLifec
     val verb = command.substringBefore(' ')
     val id = command.substringAfter(' ', "")
     if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
-    val request = when (verb) {
-        "start" -> EngineRequest.Start(listOf(id))
-        "inspect" -> EngineRequest.Inspect(listOf(id))
-        "stop" -> EngineRequest.Stop(listOf(id))
-        else -> return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
-    }
+    val request = lifecycleRequest(verb, id)
+        ?: return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
     return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("The Podman backend is disabled")
+}
+
+private fun lifecycleRequest(verb: String, id: String): EngineRequest? = when (verb) {
+    "start" -> EngineRequest.Start(listOf(id))
+    "inspect" -> EngineRequest.Inspect(listOf(id))
+    "stop" -> EngineRequest.Stop(listOf(id))
+    else -> null
 }
 
 private fun writeRecord(peer: SocketChannel, selector: Selector, record: String): Boolean {
