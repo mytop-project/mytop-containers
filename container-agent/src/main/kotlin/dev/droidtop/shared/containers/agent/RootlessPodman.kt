@@ -18,6 +18,8 @@ internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
 internal class RootlessPodman(val allowedId: String) {
     private val operationLock = ReentrantLock()
+    private var activeProcess: Process? = null
+
     init {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }
@@ -36,7 +38,12 @@ internal class RootlessPodman(val allowedId: String) {
             return ContainerLifecycleReply.Failed("A Podman operation is already running. Try again after it completes")
         }
         return try {
-            runOperation(operation)
+            if (activeProcess?.isAlive == true) {
+                ContainerLifecycleReply.Failed("The previous Podman process is still stopping. Try again once it exits")
+            } else {
+                activeProcess = null
+                runOperation(operation)
+            }
         } finally {
             operationLock.unlock()
         }
@@ -60,6 +67,7 @@ internal class RootlessPodman(val allowedId: String) {
             return ContainerLifecycleReply.Unavailable("Could not start local Podman at /usr/bin/podman")
         }
 
+        activeProcess = process
         val output = FutureTask {
             process.inputStream.use { stream ->
                 stream.readNBytes(MAX_OUTPUT + 1).also { if (it.size > MAX_OUTPUT) process.destroyForcibly() }
@@ -88,6 +96,9 @@ internal class RootlessPodman(val allowedId: String) {
             return ContainerLifecycleReply.Failed("Could not exchange data with Podman")
         } finally {
             if (process.isAlive) process.destroyForcibly()
+            // Forced termination is asynchronous. Leave the process tracked
+            // until it exits so a retry cannot overlap the previous operation.
+            if (!process.isAlive) activeProcess = null
             output.cancel(true)
         }
     }
