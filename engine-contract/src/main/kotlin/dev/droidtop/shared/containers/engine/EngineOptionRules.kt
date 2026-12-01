@@ -2,6 +2,8 @@ package dev.droidtop.shared.containers.engine
 
 /** Shared Docker and Podman option syntax and the kernel prerequisites those options may need. */
 object EngineOptionRules {
+    fun validWorkdir(dir: String): Boolean = dir.startsWith("/") && dir.none { it == '\n' || it == '\r' || it == '\u0000' }
+
     private val needs = mapOf(
         "-m" to EngineFeature.CGROUPS,
         "--memory" to EngineFeature.CGROUPS,
