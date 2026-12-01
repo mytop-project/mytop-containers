@@ -26,13 +26,18 @@ carry intent. The host still checks authorization and backend capabilities befor
 The process prints the path of its private Unix socket. The listener accepts peers with the same user
 identity as the service directory, as reported by the kernel.
 
-On one connection, send `info` followed by a newline. For example, with the printed path in `socket`:
+Use the same executable as the client. With the path printed by the service in `socket`:
 
 ```sh
-printf 'info\n' | socat - UNIX-CONNECT:"$socket"
+container-agent/build/install/mytop-container-agent/bin/mytop-container-agent info "$socket"
 ```
 
-The service returns one JSON line. An `info` reply includes the boot's observable namespaces and
+The client checks socket ownership, directory permissions, and the connected peer's kernel user
+identity before sending a request. This authenticates the OS account. The client prints one JSON
+line on success, exits with status 2 for an unavailable observation, and exits with status 1
+for bad input or a connection or protocol error.
+
+The request is one line containing `info`. An `info` reply includes the boot's observable namespaces and
 filesystems, whether cgroup controllers could be read, and their names when available. Its execution
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply. Workload execution requires a Linux backend and a
