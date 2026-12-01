@@ -37,18 +37,19 @@ internal class RootlessPodman(val allowedId: String) {
                 ContainerLifecycleReply.Failed("The previous Podman process is still stopping. Try again once it exits")
             } else {
                 activeProcess = null
-                runOperation(request.operation)
+                runOperation(request)
             }
         } finally {
             operationLock.unlock()
         }
     }
 
-    private fun runOperation(operation: String): ContainerLifecycleReply {
-        val args = when (operation) {
-            "inspect" -> listOf("inspect", "--format", "{{.State.Status}}")
-            "stop" -> listOf("stop", "--time", "10")
-            else -> listOf("start")
+    private fun runOperation(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+        val operation = request.operation
+        val args = when (request) {
+            is EngineRequest.Inspect -> listOf(operation, "--format", "{{.State.Status}}")
+            is EngineRequest.Stop -> listOf(operation, "--time", "10")
+            is EngineRequest.Start -> listOf(operation)
         }
         val process = try {
             ProcessBuilder(listOf("/usr/bin/podman", "--remote=false", "container") + args + listOf("--", allowedId))
