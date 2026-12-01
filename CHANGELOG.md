@@ -11,6 +11,7 @@
 - `container-agent`: report controllers from the agent's current unified cgroup.
 - `engine-contract`: expose the container agent's typed info replies to consumers.
 - `container-agent`: expose the authenticated Linux info query as a Kotlin function.
+- `container-agent info`: use the standard systemd user service socket when no path is supplied.
 
 ## 0.1.0
 

@@ -35,6 +35,7 @@ For systemd user sessions, install the generated distribution at
 to `~/.config/systemd/user/`. Reload the user manager with `systemctl --user daemon-reload`,
 then start the unit with `systemctl --user start mytop-container-agent.service`. Systemd owns
 the lifecycle of the socket's parent directory and removes it when the unit stops.
+Query that service with `mytop-container-agent info` from the installed distribution.
 
 Use the same executable as the client. With the path printed by the service in `socket`:
 
@@ -55,5 +56,6 @@ per-request authorization boundary.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
 On Linux, consumers that depend on `container-agent` can call
-`queryLinuxEngineInfo(socket)` to authenticate the endpoint and receive the
-typed reply without launching a subprocess.
+`queryLinuxEngineInfo()` for the user service or pass the printed socket path
+to `queryLinuxEngineInfo(socket)`. Both authenticate the endpoint and return
+the typed reply without launching a subprocess.

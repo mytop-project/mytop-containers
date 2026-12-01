@@ -27,7 +27,8 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET | info SOCKET | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET | info [SOCKET] | --help]"
+private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
 
@@ -38,11 +39,13 @@ fun main(args: Array<String>) {
         return
     }
     try {
-        require(args.isEmpty() || (args.size == 2 && args[0] in setOf("--listen", "info"))) { USAGE }
+        require(args.isEmpty() || (args.size == 2 && args[0] == "--listen")
+            || (args.size in 1..2 && args[0] == "info")) { USAGE }
         if (args.firstOrNull() != "info") {
             serve(currentUserRuntime(), args.getOrNull(1)?.let { Path.of(it) })
         } else {
-            when (val reply = queryLinuxEngineInfo(Path.of(args[1]))) {
+            val socket = args.getOrNull(1)
+            when (val reply = if (socket == null) queryLinuxEngineInfo() else queryLinuxEngineInfo(Path.of(socket))) {
                 is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
                 is EngineInfoReply.Unavailable -> {
                     System.err.println("mytop-container-agent: ${reply.reason}")
@@ -157,8 +160,15 @@ private fun fileKey(path: Path): Any? =
  * Throws on an invalid path, authentication failure, or transport error.
  * A valid reply can report that the server's observations are unavailable.
  */
-fun queryLinuxEngineInfo(socket: Path): EngineInfoReply {
+fun queryLinuxEngineInfo(socket: Path): EngineInfoReply = queryInfo(currentUserRuntime(), socket)
+
+/** Queries the standard user service socket inside XDG_RUNTIME_DIR. */
+fun queryLinuxEngineInfo(): EngineInfoReply {
     val runtime = currentUserRuntime()
+    return queryInfo(runtime, runtime.path.resolve(SERVICE_SOCKET))
+}
+
+private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
