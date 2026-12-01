@@ -288,7 +288,12 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
             key.interestOps(SelectionKey.OP_WRITE)
             check(writeRecord(peer, selector, command)) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
-            readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout) ?: throw UnconfirmedAgentReply("No complete agent reply was received")
+            val reply = try {
+                readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout)
+            } catch (error: IOException) {
+                throw UnconfirmedAgentReply("The agent connection failed before a reply was confirmed", error)
+            }
+            reply ?: throw UnconfirmedAgentReply("No complete agent reply was received")
         }
     }
 }

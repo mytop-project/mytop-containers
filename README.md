@@ -90,6 +90,7 @@ to `queryLinuxEngineInfo(socket)`. Both authenticate the endpoint and return
 the typed reply without launching a subprocess.
 Use `executeLinuxContainerRequest(request)` for the supported lifecycle
 operations, optionally passing a socket path as the second argument.
-A successful reply must match the requested operation and container. The CLI
+A successful reply must match the requested operation and container. An inspect
+reply must also contain a valid state. The CLI
 returns exit status 4 if it receives no complete, valid confirmation after
 sending the request. Inspect the container before retrying a start or stop.
