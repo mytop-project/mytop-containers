@@ -247,7 +247,7 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
     val runtime = currentUserRuntime()
     val record = exchange(
         runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "$verb $id",
-        (PODMAN_TIMEOUT_SECONDS + 5) * 1_000_000_000L,
+        (podmanTimeoutSeconds(verb) + 5) * 1_000_000_000L,
     )
     return json.decodeFromString(ContainerLifecycleReply.serializer(), record)
 }

@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 private val fullId = Regex("[a-f0-9]{64}")
 private val stateName = Regex("[a-z][a-z-]{0,31}")
 private const val MAX_OUTPUT = 4096
-internal const val PODMAN_TIMEOUT_SECONDS = 25L
+internal fun podmanTimeoutSeconds(operation: String): Long = if (operation == "inspect") 5L else 25L
 
 internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
@@ -68,7 +68,7 @@ internal class RootlessPodman(val allowedId: String) {
         try {
             process.outputStream.close()
             thread(name = "podman-output", isDaemon = true) { output.run() }
-            if (!process.waitFor(PODMAN_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            if (!process.waitFor(podmanTimeoutSeconds(operation), TimeUnit.SECONDS)) {
                 return ContainerLifecycleReply.Failed("Podman timed out. The container state is unconfirmed")
             }
             val bytes = output.get(1, TimeUnit.SECONDS)
