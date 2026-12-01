@@ -84,6 +84,8 @@ operation, 1 indicates invalid input or transport failure, 2 indicates an unavai
 and 3 indicates a failed or timed-out Podman operation. A timeout can leave the state unconfirmed.
 The service handles up to four client connections concurrently. Podman operations
 run one at a time, so a competing lifecycle request returns a retryable failure.
+For details about a rejected operation, see the service log with
+`journalctl --user -u mytop-container-agent.service`.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
 On Linux, consumers that depend on `container-agent` can call

@@ -51,7 +51,8 @@ internal class RootlessPodman(override val allowedId: String) : ManagedContainer
         }
         val process = try {
             ProcessBuilder(listOf("/usr/bin/podman", "--remote=false", "container") + args + listOf("--", allowedId))
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                // Keep Podman diagnostics in the service log, outside the socket reply.
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
                 .apply {
                     environment().remove("CONTAINER_HOST")
                     environment().remove("CONTAINER_CONNECTION")
