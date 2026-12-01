@@ -75,7 +75,14 @@ internal class RootlessPodman(override val allowedId: String) : ManagedContainer
             val bytes = output.get(1, TimeUnit.SECONDS)
             if (bytes.size > MAX_OUTPUT) return ContainerLifecycleReply.Failed("Podman exceeded the output limit")
             val code = process.exitValue()
-            if (code != 0) return ContainerLifecycleReply.Failed("Podman rejected the operation", code)
+            if (code != 0) {
+                val reason = if (request is EngineRequest.Inspect) {
+                    "Podman could not inspect this container. Check that the configured ID exists in the service user's rootless Podman store"
+                } else {
+                    "Podman rejected the operation"
+                }
+                return ContainerLifecycleReply.Failed(reason, code)
+            }
             val state = if (operation == "inspect") {
                 bytes.toString(Charsets.UTF_8).trim().takeIf(containerStateName::matches)
                     ?: return ContainerLifecycleReply.Failed("Podman returned an invalid container state")
