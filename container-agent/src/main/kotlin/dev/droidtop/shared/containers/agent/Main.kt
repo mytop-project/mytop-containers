@@ -79,7 +79,12 @@ fun main(args: Array<String>) {
                 require(args.size in 2..3 && isContainerId(args.last())) { "Specify one full lowercase container ID, optionally preceded by the socket path" }
                 val socket = if (args.size == 3) Path.of(args[1]) else null
                 val request = checkNotNull(lifecycleRequest(args[0], args.last()))
-                val reply = executeLinuxContainerRequest(request, socket)
+                val reply = try {
+                    executeLinuxContainerRequest(request, socket)
+                } catch (error: MissingAgentReply) {
+                    System.err.println("mytop-container-agent: ${error.message}")
+                    exitProcess(4)
+                }
                 println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
                 when (reply) {
                     is ContainerLifecycleReply.Completed -> Unit
@@ -252,6 +257,8 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
     return json.decodeFromString(ContainerLifecycleReply.serializer(), record)
 }
 
+private class MissingAgentReply : IOException("No complete agent reply was received")
+
 private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyTimeout: Long): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
@@ -272,7 +279,7 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
             key.interestOps(SelectionKey.OP_WRITE)
             check(writeRecord(peer, selector, command)) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
-            checkNotNull(readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout)) { "No complete agent reply was received" }
+            readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout) ?: throw MissingAgentReply()
         }
     }
 }
