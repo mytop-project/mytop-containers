@@ -4,6 +4,7 @@
 
 - `engine-contract`: extract the typed request, port, and restart-policy models from Droidtop.
 - `engine-contract`: share managed folder and guest path translation across the CLI and APIs.
+- `engine-contract`: share kernel feature snapshots and Linux procfs and cgroup parsing.
 
 ## 0.1.0
 
