@@ -57,7 +57,18 @@ information produces an `unavailable` reply.
 
 Provision a container separately in the session user's rootless Podman store. To opt in,
 launch the agent as that user with `--listen SOCKET --podman-container ID`, where `ID` is the
-full lowercase 64-character container ID. This flag is omitted from the packaged service.
+full lowercase 64-character container ID. For the packaged systemd user service, run
+`systemctl --user edit mytop-container-agent.service` and add the following drop-in,
+replacing `ID` with the full container ID:
+
+```ini
+[Service]
+Environment=MYTOP_PODMAN_CONTAINER_ID=ID
+```
+
+Restart the unit with `systemctl --user restart mytop-container-agent.service`.
+The packaged service defaults to engine observations until a container ID is set.
+An explicit `--podman-container` argument takes precedence over the environment value.
 The authenticated client can then run `start [SOCKET] ID`, `inspect [SOCKET] ID`, or
 `stop [SOCKET] ID`. Omit `SOCKET` to use the standard user service endpoint.
 Only the configured ID is accepted, and local Podman is invoked by

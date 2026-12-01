@@ -45,7 +45,8 @@ fun main(args: Array<String>) {
             "--listen" -> {
                 require(args.size == 2 || (args.size == 4 && args[2] == "--podman-container")) { USAGE }
                 val runtime = currentUserRuntime()
-                val backend = args.getOrNull(3)?.let { id ->
+                val containerId = args.getOrNull(3) ?: System.getenv("MYTOP_PODMAN_CONTAINER_ID")
+                val backend = containerId?.let { id ->
                     require(runtime.uid != 0L) { "The Podman backend requires a non-root service user" }
                     RootlessPodman(id)
                 }
