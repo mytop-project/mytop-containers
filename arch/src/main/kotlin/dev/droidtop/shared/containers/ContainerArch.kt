@@ -47,7 +47,8 @@ enum class ContainerArch(
          * (`arm64-v8a`, `x86_64`). Null for one droidtop does not run.
          */
         fun host(reported: String): ContainerArch? = when (reported.trim().lowercase()) {
-            "aarch64", "arm64", "arm64-v8a", "armv8", "armv8l" -> ARM64
+            // armv8l reports a 32-bit Arm environment despite the Armv8 CPU.
+            "aarch64", "arm64", "arm64-v8a", "armv8" -> ARM64
             "x86_64", "amd64", "x64" -> X86_64
             "x86", "i386", "i486", "i586", "i686" -> X86
             else -> null
