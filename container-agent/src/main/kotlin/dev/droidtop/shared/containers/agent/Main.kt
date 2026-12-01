@@ -157,7 +157,12 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                     workers.shutdownNow()
                     try {
                         listener.close()
-                        workers.awaitTermination(2, TimeUnit.SECONDS)
+                        try {
+                            workers.awaitTermination(2, TimeUnit.SECONDS)
+                        } catch (_: InterruptedException) {
+                            // Still retire the socket so a later start can bind it.
+                            Thread.currentThread().interrupt()
+                        }
                         if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
                         temporaryDirectory?.let { Files.deleteIfExists(it) }
                     } catch (error: IOException) {
