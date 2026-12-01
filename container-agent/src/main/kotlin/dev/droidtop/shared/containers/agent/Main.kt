@@ -20,6 +20,10 @@ import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import jdk.net.ExtendedSocketOptions.SO_PEERCRED
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
@@ -142,11 +146,13 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Rootles
             // Binding is exclusive. Never unlink a path on startup, even after a crash.
             listener.bind(UnixDomainSocketAddress.of(socket))
             val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
+            val workers = ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, SynchronousQueue())
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
                     try {
                         listener.close()
+                        workers.shutdownNow()
                         if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
                         temporaryDirectory?.let { Files.deleteIfExists(it) }
                     } catch (error: IOException) {
@@ -160,12 +166,21 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Rootles
                 println(socket)
                 System.out.flush()
                 while (listener.isOpen) {
-                    listener.accept().use { peer ->
-                        try {
-                            servePeer(peer, runtime.owner, backend)
-                        } catch (_: IOException) {
-                            // A disconnected client should not stop the service.
+                    val peer = listener.accept()
+                    try {
+                        workers.execute {
+                            peer.use {
+                                try {
+                                    servePeer(peer, runtime.owner, backend)
+                                } catch (_: IOException) {
+                                    // A disconnected client should not stop the service.
+                                } catch (_: InterruptedException) {
+                                    Thread.currentThread().interrupt()
+                                }
+                            }
                         }
+                    } catch (_: RejectedExecutionException) {
+                        peer.close()
                     }
                 }
             } finally {

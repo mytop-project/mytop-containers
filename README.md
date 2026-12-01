@@ -80,6 +80,8 @@ absolute path. The backend does not expose container provisioning, exec or mount
 Lifecycle clients print a typed JSON reply. Exit status 0 indicates Podman completed the
 operation, 1 indicates invalid input or transport failure, 2 indicates an unavailable backend,
 and 3 indicates a failed or timed-out Podman operation. A timeout can leave the state unconfirmed.
+The service handles up to four client connections concurrently. Podman operations
+run one at a time, so a competing lifecycle request returns a retryable failure.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
 On Linux, consumers that depend on `container-agent` can call

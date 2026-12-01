@@ -6,6 +6,7 @@ import java.io.IOException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
 private val fullId = Regex("[a-f0-9]{64}")
@@ -16,6 +17,7 @@ internal const val PODMAN_TIMEOUT_SECONDS = 25L
 internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
 internal class RootlessPodman(val allowedId: String) {
+    private val operationLock = ReentrantLock()
     init {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }
@@ -30,6 +32,17 @@ internal class RootlessPodman(val allowedId: String) {
         if (operands.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured container ID is allowed")
         }
+        if (!operationLock.tryLock()) {
+            return ContainerLifecycleReply.Failed("A Podman operation is already running. Try again after it completes")
+        }
+        return try {
+            runOperation(operation)
+        } finally {
+            operationLock.unlock()
+        }
+    }
+
+    private fun runOperation(operation: String): ContainerLifecycleReply {
         val args = when (operation) {
             "inspect" -> listOf("inspect", "--format", "{{.State.Status}}")
             "stop" -> listOf("stop", "--time", "10")
