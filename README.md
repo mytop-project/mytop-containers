@@ -44,4 +44,6 @@ information produces an `unavailable` reply. Workload execution requires a Linux
 per-request authorization boundary.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
-Use the Linux client or verify Unix peer credentials when connecting directly.
+On Linux, consumers that depend on `container-agent` can call
+`queryLinuxEngineInfo(socket)` to authenticate the endpoint and receive the
+typed reply without launching a subprocess.

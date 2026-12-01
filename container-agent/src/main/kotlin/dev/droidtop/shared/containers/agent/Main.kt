@@ -37,16 +37,10 @@ fun main(args: Array<String>) {
     }
     try {
         require(args.isEmpty() || (args.size == 2 && args[0] == "info")) { USAGE }
-        check(System.getProperty("os.name") == "Linux") { "This service requires Linux" }
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { probe ->
-            check(SO_PEERCRED in probe.supportedOptions()) { "Unix peer credentials are unavailable" }
-        }
-        val runtimeDir = Path.of(requireNotNull(System.getenv("XDG_RUNTIME_DIR")) { "XDG_RUNTIME_DIR is required" })
-        val runtime = userRuntime(runtimeDir)
         if (args.isEmpty()) {
-            serve(runtime)
+            serve(currentUserRuntime())
         } else {
-            when (val reply = queryInfo(runtime, Path.of(args[1]))) {
+            when (val reply = queryLinuxEngineInfo(Path.of(args[1]))) {
                 is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
                 is EngineInfoReply.Unavailable -> {
                     System.err.println("mytop-container-agent: ${reply.reason}")
@@ -63,7 +57,12 @@ fun main(args: Array<String>) {
 
 private data class UserRuntime(val path: Path, val owner: UserPrincipal)
 
-private fun userRuntime(path: Path): UserRuntime {
+private fun currentUserRuntime(): UserRuntime {
+    check(System.getProperty("os.name") == "Linux") { "This service requires Linux" }
+    SocketChannel.open(StandardProtocolFamily.UNIX).use { probe ->
+        check(SO_PEERCRED in probe.supportedOptions()) { "Unix peer credentials are unavailable" }
+    }
+    val path = Path.of(requireNotNull(System.getenv("XDG_RUNTIME_DIR")) { "XDG_RUNTIME_DIR is required" })
     require(path.isAbsolute) { "XDG_RUNTIME_DIR must be absolute" }
     val normalized = path.normalize()
     val owner = privateDirectoryOwner(normalized)
@@ -112,7 +111,13 @@ private fun serve(runtime: UserRuntime) {
     }
 }
 
-private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply {
+/**
+ * Queries the Linux agent at the socket path it printed at startup.
+ * Throws on an invalid path, authentication failure, or transport error.
+ * A valid reply can report that the server's observations are unavailable.
+ */
+fun queryLinuxEngineInfo(socket: Path): EngineInfoReply {
+    val runtime = currentUserRuntime()
     require(socket.isAbsolute) { "The agent socket path must be absolute" }
     val endpoint = socket.normalize()
     val directory = endpoint.parent

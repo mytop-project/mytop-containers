@@ -10,6 +10,7 @@
 - `container-agent info SOCKET`: query observations with the built-in client and verify the server's peer credentials.
 - `container-agent`: report controllers from the agent's current unified cgroup.
 - `engine-contract`: expose the container agent's typed info replies to consumers.
+- `container-agent`: expose the authenticated Linux info query as a Kotlin function.
 
 ## 0.1.0
 
