@@ -4,6 +4,17 @@ package dev.droidtop.shared.containers.engine
 object EngineOptionRules {
     fun validWorkdir(dir: String): Boolean = dir.startsWith("/") && dir.none { it == '\n' || it == '\r' || it == '\u0000' }
 
+    private val environmentName = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+    /** Parse one assignment, retaining empty values and any later equals signs. */
+    fun environmentAssignment(argument: String): Pair<String, String>? {
+        val equals = argument.indexOf('=')
+        if (equals < 1) return null
+        val name = argument.substring(0, equals)
+        if (!environmentName.matches(name)) return null
+        return name to argument.substring(equals + 1)
+    }
+
     private val needs = mapOf(
         "-m" to EngineFeature.CGROUPS,
         "--memory" to EngineFeature.CGROUPS,
