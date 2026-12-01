@@ -6,10 +6,10 @@ object EngineOptionRules {
 
     private val environmentName = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
-    /** Parse one assignment, retaining empty values and any later equals signs. */
+    /** Parse one process environment assignment, retaining empty values and any later equals signs. */
     fun environmentAssignment(argument: String): Pair<String, String>? {
         val equals = argument.indexOf('=')
-        if (equals < 1) return null
+        if (equals < 1 || '\u0000' in argument) return null
         val name = argument.substring(0, equals)
         if (!environmentName.matches(name)) return null
         return name to argument.substring(equals + 1)
