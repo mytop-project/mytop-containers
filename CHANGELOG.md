@@ -6,6 +6,7 @@
 - `engine-contract`: share managed folder and guest path translation across the CLI and APIs.
 - `engine-contract`: share kernel feature snapshots and Linux procfs and cgroup parsing.
 - `engine-contract`: share Docker and Podman option syntax and classify observed kernel prerequisites.
+- `container-agent`: serve read-only Linux engine observations over a private same-user Unix socket.
 
 ## 0.1.0
 

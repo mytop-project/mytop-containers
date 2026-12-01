@@ -17,3 +17,23 @@ carry intent. The host still checks authorization and backend capabilities befor
   The programs also target mobile Linux.
 - **Replace in place:** code moves here in the change that deletes the copy it replaces in a program.
 - Licence: GPL-3.0 (see `LICENSE`).
+
+## Linux container agent
+
+`container-agent` is an early user-session service. With Java 17 and a user-owned
+`XDG_RUNTIME_DIR` set to mode 0700, run `./gradlew :container-agent:installDist` and start
+`container-agent/build/install/mytop-container-agent/bin/mytop-container-agent` as the session user.
+The process prints the path of its private Unix socket. The listener accepts peers with the same user
+identity as the service directory, as reported by the kernel.
+
+On one connection, send `info` followed by a newline. For example, with the printed path in `socket`:
+
+```sh
+printf 'info\n' | socat - UNIX-CONNECT:"$socket"
+```
+
+The service returns one JSON line. An `info` reply includes the boot's observable namespaces and
+filesystems, whether cgroup controllers could be read, and their names when available. Its execution
+identity probe fields are null because this command performs no trial operations. Missing procfs
+information produces an `unavailable` reply. Workload execution requires a Linux backend and a
+per-request authorization boundary.
