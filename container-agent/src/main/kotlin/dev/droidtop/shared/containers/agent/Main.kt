@@ -4,6 +4,7 @@ import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.ManagedContainer
+import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -334,7 +335,7 @@ private fun lifecycle(command: String, backend: ManagedContainerBackend?): Conta
     if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
     val request = lifecycleRequest(verb, id)
         ?: return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
-    return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("The Podman backend is disabled")
+    return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("No managed container backend is configured")
 }
 
 private fun lifecycleRequest(verb: String, id: String): EngineRequest.Lifecycle? = when (verb) {

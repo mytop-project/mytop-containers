@@ -2,6 +2,7 @@ package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -9,10 +10,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
 
-private val fullId = Regex("[a-f0-9]{64}")
 private const val MAX_OUTPUT = 4096
-
-internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
 internal class RootlessPodman(override val allowedId: String) : ManagedContainerBackend {
     private val operationLock = ReentrantLock()
