@@ -69,6 +69,9 @@ Environment=MYTOP_PODMAN_CONTAINER_ID=ID
 Restart the unit with `systemctl --user restart mytop-container-agent.service`.
 The packaged service defaults to engine observations until a container ID is set.
 An explicit `--podman-container` argument takes precedence over the environment value.
+Use `managed-container [SOCKET]` or `queryManagedContainer()` to discover the
+configured ID without starting the container. The reply contains a null ID
+when lifecycle management is disabled.
 The authenticated client can then run `start [SOCKET] ID`, `inspect [SOCKET] ID`, or
 `stop [SOCKET] ID`. Omit `SOCKET` to use the standard user service endpoint.
 Only the configured ID is accepted, and local Podman is invoked by

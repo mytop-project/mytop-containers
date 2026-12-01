@@ -15,7 +15,7 @@ internal const val PODMAN_TIMEOUT_SECONDS = 25L
 
 internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
-internal class RootlessPodman(private val allowedId: String) {
+internal class RootlessPodman(val allowedId: String) {
     init {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }

@@ -3,6 +3,7 @@ package dev.droidtop.shared.containers.agent
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.ManagedContainer
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -28,7 +29,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | info [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container) [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
@@ -63,6 +64,11 @@ fun main(args: Array<String>) {
                     }
                     is EngineInfoReply.Invalid -> error(reply.reason)
                 }
+            }
+            "managed-container" -> {
+                require(args.size <= 2) { USAGE }
+                val reply = queryManagedContainer(args.getOrNull(1)?.let { Path.of(it) })
+                println(json.encodeToString(ManagedContainer.serializer(), reply))
             }
             "start", "inspect", "stop" -> {
                 require(args.size in 2..3 && isContainerId(args.last())) { "Specify one full lowercase container ID, optionally preceded by the socket path" }
@@ -196,6 +202,13 @@ fun queryLinuxEngineInfo(): EngineInfoReply {
 private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply =
     json.decodeFromString(EngineInfoReply.serializer(), exchange(runtime, socket, "info", IO_TIMEOUT_NS))
 
+/** Discovers the managed container through the authenticated service without invoking Podman. */
+fun queryManagedContainer(socket: Path? = null): ManagedContainer {
+    val runtime = currentUserRuntime()
+    val record = exchange(runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "managed-container", IO_TIMEOUT_NS)
+    return json.decodeFromString(ManagedContainer.serializer(), record)
+}
+
 /**
  * Sends Start, Inspect, or Stop for one full container ID to the authenticated Linux agent.
  * A null [socket] uses the standard user service endpoint. Transport failures throw.
@@ -249,10 +262,10 @@ private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: Rootle
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
         val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
-        val record = if (command == "info") {
-            json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
-        } else {
-            json.encodeToString(ContainerLifecycleReply.serializer(), lifecycle(command, backend))
+        val record = when (command) {
+            "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
+            "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
+            else -> json.encodeToString(ContainerLifecycleReply.serializer(), lifecycle(command, backend))
         }
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)
