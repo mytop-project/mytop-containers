@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `engine-contract`: extract the typed request, port, and restart-policy models from Droidtop.
+- `engine-contract`: share managed folder and guest path translation across the CLI and APIs.
 
 ## 0.1.0
 
