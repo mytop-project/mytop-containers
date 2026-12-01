@@ -233,7 +233,11 @@ private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply =
 fun queryManagedContainer(socket: Path? = null): ManagedContainer {
     val runtime = currentUserRuntime()
     val record = exchange(runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "managed-container", IO_TIMEOUT_NS)
-    return json.decodeFromString(ManagedContainer.serializer(), record)
+    val reply = json.decodeFromString(ManagedContainer.serializer(), record)
+    if (reply.id?.let(::isContainerId) == false) {
+        throw UnconfirmedAgentReply("The container service returned an invalid managed container ID")
+    }
+    return reply
 }
 
 /**
