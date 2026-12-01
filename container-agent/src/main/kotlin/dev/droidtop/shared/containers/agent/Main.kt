@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
+import java.nio.channels.AsynchronousCloseException
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.ServerSocketChannel
@@ -150,9 +151,10 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Rootles
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
+                    workers.shutdownNow()
                     try {
                         listener.close()
-                        workers.shutdownNow()
+                        workers.awaitTermination(2, TimeUnit.SECONDS)
                         if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
                         temporaryDirectory?.let { Files.deleteIfExists(it) }
                     } catch (error: IOException) {
@@ -166,7 +168,12 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Rootles
                 println(socket)
                 System.out.flush()
                 while (listener.isOpen) {
-                    val peer = listener.accept()
+                    val peer = try {
+                        listener.accept()
+                    } catch (error: AsynchronousCloseException) {
+                        if (cleaned.get()) break
+                        throw error
+                    }
                     try {
                         workers.execute {
                             peer.use {
@@ -332,7 +339,7 @@ private fun readRecord(peer: SocketChannel, selector: Selector, maxBytes: Int, t
 }
 
 private fun waitReady(selector: Selector, deadline: Long): Boolean {
-    while (true) {
+    while (!Thread.currentThread().isInterrupted) {
         val remaining = deadline - System.nanoTime()
         if (remaining <= 0) return false
         if (selector.select((remaining / 1_000_000L).coerceAtLeast(1)) != 0) {
@@ -340,4 +347,5 @@ private fun waitReady(selector: Selector, deadline: Long): Boolean {
             return true
         }
     }
+    return false
 }
