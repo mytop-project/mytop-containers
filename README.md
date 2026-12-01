@@ -20,6 +20,14 @@ carry intent. The host still checks authorization and backend capabilities befor
 
 ## Linux container agent
 
+The Fedora Unstable package set builds `mytop-container-agent` with its
+systemd user unit. The `mytop-container-tools` package adds the **Mytop
+Containers** desktop launcher. After installing the packages, configure
+the container ID with the user-service drop-in below and start the service
+with `systemctl --user start mytop-container-agent.service`.
+
+### Running from source
+
 `container-agent` is an early user-session service. With Java 17 and a user-owned
 `XDG_RUNTIME_DIR` set to mode 0700, run `./gradlew :container-agent:installDist` and start
 `container-agent/build/install/mytop-container-agent/bin/mytop-container-agent` as the session user.
