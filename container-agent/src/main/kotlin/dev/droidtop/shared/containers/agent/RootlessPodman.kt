@@ -25,13 +25,8 @@ internal class RootlessPodman(val allowedId: String) {
     }
 
     fun execute(request: EngineRequest): ContainerLifecycleReply {
-        val (operation, operands) = when (request) {
-            is EngineRequest.Start -> "start" to request.containers
-            is EngineRequest.Inspect -> "inspect" to request.containers
-            is EngineRequest.Stop -> "stop" to request.containers
-            else -> return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
-        }
-        if (operands.singleOrNull() != allowedId) {
+        if (request !is EngineRequest.Lifecycle) return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+        if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured container ID is allowed")
         }
         if (!operationLock.tryLock()) {
@@ -42,7 +37,7 @@ internal class RootlessPodman(val allowedId: String) {
                 ContainerLifecycleReply.Failed("The previous Podman process is still stopping. Try again once it exits")
             } else {
                 activeProcess = null
-                runOperation(operation)
+                runOperation(request.operation)
             }
         } finally {
             operationLock.unlock()

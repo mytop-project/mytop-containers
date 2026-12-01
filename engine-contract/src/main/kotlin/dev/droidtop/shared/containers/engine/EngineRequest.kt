@@ -5,6 +5,11 @@ package dev.droidtop.shared.containers.engine
  * The caller-facing adapter validates its syntax and the host authorizes and executes the request.
  */
 sealed interface EngineRequest {
+    /** Operations on existing containers that report a typed lifecycle result. */
+    sealed interface Lifecycle : EngineRequest {
+        val operation: String
+        val containers: List<String>
+    }
     /** `ps`: [all] includes stopped containers, and [quiet] requests names only. [format] is the caller's display format. */
     data class Ps(val all: Boolean, val quiet: Boolean, val format: String? = null) : EngineRequest
 
@@ -28,10 +33,14 @@ sealed interface EngineRequest {
     ) : EngineRequest
 
     /** `start`: starts each container's own program. */
-    data class Start(val containers: List<String>) : EngineRequest
+    data class Start(override val containers: List<String>) : Lifecycle {
+        override val operation: String get() = "start"
+    }
 
     /** `stop`: stops each container's own program. */
-    data class Stop(val containers: List<String>) : EngineRequest
+    data class Stop(override val containers: List<String>) : Lifecycle {
+        override val operation: String get() = "stop"
+    }
 
     /** `pull`: puts [image] in droidtop's one image store. */
     data class Pull(val image: String) : EngineRequest
@@ -87,7 +96,9 @@ sealed interface EngineRequest {
     data class Restart(val containers: List<String>) : EngineRequest
 
     /** `inspect`: each container's details as JSON, in the tool's own shape. */
-    data class Inspect(val containers: List<String>) : EngineRequest
+    data class Inspect(override val containers: List<String>) : Lifecycle {
+        override val operation: String get() = "inspect"
+    }
 
     /** `rm`: deletes each container; [force] stops a running program first, as Docker's `-f` does. */
     data class Remove(val containers: List<String>, val force: Boolean) : EngineRequest

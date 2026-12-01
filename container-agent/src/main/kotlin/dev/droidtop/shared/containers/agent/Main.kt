@@ -241,13 +241,9 @@ fun queryManagedContainer(socket: Path? = null): ManagedContainer {
  * A null [socket] uses the standard user service endpoint. Transport failures throw.
  */
 fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): ContainerLifecycleReply {
-    val (verb, operands) = when (request) {
-        is EngineRequest.Start -> "start" to request.containers
-        is EngineRequest.Inspect -> "inspect" to request.containers
-        is EngineRequest.Stop -> "stop" to request.containers
-        else -> return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
-    }
-    val id = operands.singleOrNull()?.takeIf(::isContainerId)
+    if (request !is EngineRequest.Lifecycle) return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+    val verb = request.operation
+    val id = request.containers.singleOrNull()?.takeIf(::isContainerId)
         ?: return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
     val runtime = currentUserRuntime()
     val record = exchange(
@@ -318,7 +314,7 @@ private fun lifecycle(command: String, backend: RootlessPodman?): ContainerLifec
     return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("The Podman backend is disabled")
 }
 
-private fun lifecycleRequest(verb: String, id: String): EngineRequest? = when (verb) {
+private fun lifecycleRequest(verb: String, id: String): EngineRequest.Lifecycle? = when (verb) {
     "start" -> EngineRequest.Start(listOf(id))
     "inspect" -> EngineRequest.Inspect(listOf(id))
     "stop" -> EngineRequest.Stop(listOf(id))
