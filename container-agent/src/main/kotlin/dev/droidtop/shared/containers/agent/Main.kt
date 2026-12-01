@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import java.io.IOException
@@ -22,12 +23,12 @@ import jdk.net.ExtendedSocketOptions.SO_PEERCRED
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
 
-private const val MAX_REQUEST_BYTES = 64
+private const val MAX_REQUEST_BYTES = 128
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET | info [SOCKET] | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | info [SOCKET] | start|inspect|stop SOCKET ID | --help]"
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
@@ -39,20 +40,45 @@ fun main(args: Array<String>) {
         return
     }
     try {
-        require(args.isEmpty() || (args.size == 2 && args[0] == "--listen")
-            || (args.size in 1..2 && args[0] == "info")) { USAGE }
-        if (args.firstOrNull() != "info") {
-            serve(currentUserRuntime(), args.getOrNull(1)?.let { Path.of(it) })
-        } else {
-            val socket = args.getOrNull(1)
-            when (val reply = if (socket == null) queryLinuxEngineInfo() else queryLinuxEngineInfo(Path.of(socket))) {
-                is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
-                is EngineInfoReply.Unavailable -> {
-                    System.err.println("mytop-container-agent: ${reply.reason}")
-                    exitProcess(2)
+        when (args.firstOrNull()) {
+            null -> serve(currentUserRuntime(), null, null)
+            "--listen" -> {
+                require(args.size == 2 || (args.size == 4 && args[2] == "--podman-container")) { USAGE }
+                val runtime = currentUserRuntime()
+                val backend = args.getOrNull(3)?.let { id ->
+                    require(runtime.uid != 0L) { "The Podman backend requires a non-root service user" }
+                    RootlessPodman(id)
                 }
-                is EngineInfoReply.Invalid -> error(reply.reason)
+                serve(runtime, Path.of(args[1]), backend)
             }
+            "info" -> {
+                require(args.size <= 2) { USAGE }
+                val socket = args.getOrNull(1)
+                when (val reply = if (socket == null) queryLinuxEngineInfo() else queryLinuxEngineInfo(Path.of(socket))) {
+                    is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
+                    is EngineInfoReply.Unavailable -> {
+                        System.err.println("mytop-container-agent: ${reply.reason}")
+                        exitProcess(2)
+                    }
+                    is EngineInfoReply.Invalid -> error(reply.reason)
+                }
+            }
+            "start", "inspect", "stop" -> {
+                require(args.size == 3 && isContainerId(args[2])) { "Specify the socket and one full lowercase container ID" }
+                val record = exchange(
+                    currentUserRuntime(), Path.of(args[1]), "${args[0]} ${args[2]}",
+                    (PODMAN_TIMEOUT_SECONDS + 5) * 1_000_000_000L,
+                )
+                val reply = json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+                println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
+                when (reply) {
+                    is ContainerLifecycleReply.Completed -> Unit
+                    is ContainerLifecycleReply.Invalid -> exitProcess(1)
+                    is ContainerLifecycleReply.Unavailable -> exitProcess(2)
+                    is ContainerLifecycleReply.Failed -> exitProcess(3)
+                }
+            }
+            else -> error(USAGE)
         }
     } catch (error: Exception) {
         System.err.println("mytop-container-agent: ${error.message}")
@@ -60,7 +86,7 @@ fun main(args: Array<String>) {
     }
 }
 
-private data class UserRuntime(val path: Path, val owner: UserPrincipal)
+private data class UserRuntime(val path: Path, val owner: UserPrincipal, val uid: Long)
 
 private fun currentUserRuntime(): UserRuntime {
     check(System.getProperty("os.name") == "Linux") { "This service requires Linux" }
@@ -77,7 +103,7 @@ private fun currentUserRuntime(): UserRuntime {
     require(effectiveUid == Integer.toUnsignedLong(ownerUid)) {
         "XDG_RUNTIME_DIR must be owned by the current user"
     }
-    return UserRuntime(normalized, owner)
+    return UserRuntime(normalized, owner, Integer.toUnsignedLong(ownerUid))
 }
 
 private fun privateDirectoryOwner(path: Path): UserPrincipal {
@@ -99,7 +125,7 @@ private fun endpointInRuntime(runtime: UserRuntime, socket: Path): Path {
     return endpoint
 }
 
-private fun serve(runtime: UserRuntime, requestedSocket: Path?) {
+private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: RootlessPodman?) {
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
     } else {
@@ -131,7 +157,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?) {
                 while (listener.isOpen) {
                     listener.accept().use { peer ->
                         try {
-                            servePeer(peer, runtime.owner)
+                            servePeer(peer, runtime.owner, backend)
                         } catch (_: IOException) {
                             // A disconnected client should not stop the service.
                         }
@@ -168,7 +194,10 @@ fun queryLinuxEngineInfo(): EngineInfoReply {
     return queryInfo(runtime, runtime.path.resolve(SERVICE_SOCKET))
 }
 
-private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply {
+private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply =
+    json.decodeFromString(EngineInfoReply.serializer(), exchange(runtime, socket, "info", IO_TIMEOUT_NS))
+
+private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyTimeout: Long): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
@@ -186,25 +215,41 @@ private fun queryInfo(runtime: UserRuntime, socket: Path): EngineInfoReply {
             }
             check(peer.getOption(SO_PEERCRED)?.user() == runtime.owner) { "The agent socket peer belongs to another user" }
             key.interestOps(SelectionKey.OP_WRITE)
-            check(writeRecord(peer, selector, "info")) { "The agent did not read the request" }
+            check(writeRecord(peer, selector, command)) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
-            val record = checkNotNull(readRecord(peer, selector, MAX_REPLY_BYTES)) { "No complete agent reply was received" }
-            json.decodeFromString(EngineInfoReply.serializer(), record)
+            checkNotNull(readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout)) { "No complete agent reply was received" }
         }
     }
 }
 
-private fun servePeer(peer: SocketChannel, owner: UserPrincipal) {
+private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: RootlessPodman?) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
     peer.configureBlocking(false)
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
         val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
-        val reply = if (command == "info") dispatch(EngineRequest.Info) else EngineInfoReply.Invalid("Expected the info command")
+        val record = if (command == "info") {
+            json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
+        } else {
+            json.encodeToString(ContainerLifecycleReply.serializer(), lifecycle(command, backend))
+        }
         key.interestOps(SelectionKey.OP_WRITE)
-        writeRecord(peer, selector, json.encodeToString(EngineInfoReply.serializer(), reply))
+        writeRecord(peer, selector, record)
     }
+}
+
+private fun lifecycle(command: String, backend: RootlessPodman?): ContainerLifecycleReply {
+    val verb = command.substringBefore(' ')
+    val id = command.substringAfter(' ', "")
+    if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
+    val request = when (verb) {
+        "start" -> EngineRequest.Start(listOf(id))
+        "inspect" -> EngineRequest.Inspect(listOf(id))
+        "stop" -> EngineRequest.Stop(listOf(id))
+        else -> return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+    }
+    return backend?.execute(request) ?: ContainerLifecycleReply.Unavailable("The Podman backend is disabled")
 }
 
 private fun writeRecord(peer: SocketChannel, selector: Selector, record: String): Boolean {
@@ -216,9 +261,9 @@ private fun writeRecord(peer: SocketChannel, selector: Selector, record: String)
     return true
 }
 
-private fun readRecord(peer: SocketChannel, selector: Selector, maxBytes: Int): String? {
+private fun readRecord(peer: SocketChannel, selector: Selector, maxBytes: Int, timeout: Long = IO_TIMEOUT_NS): String? {
     val bytes = ByteBuffer.allocate(maxBytes)
-    val deadline = System.nanoTime() + IO_TIMEOUT_NS
+    val deadline = System.nanoTime() + timeout
     var checked = 0
     while (bytes.hasRemaining()) {
         when (peer.read(bytes)) {

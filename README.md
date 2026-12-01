@@ -51,8 +51,20 @@ for bad input or a connection or protocol error.
 The request is one line containing `info`. An `info` reply includes the boot's observable namespaces and
 filesystems, whether controllers could be read for the agent's current cgroup, and their names when available. Its execution
 identity probe fields are null because this command performs no trial operations. Missing procfs
-information produces an `unavailable` reply. Workload execution requires a Linux backend and a
-per-request authorization boundary.
+information produces an `unavailable` reply.
+
+### Rootless Podman lifecycle
+
+Provision a container separately in the session user's rootless Podman store. To opt in,
+launch the agent as that user with `--listen SOCKET --podman-container ID`, where `ID` is the
+full lowercase 64-character container ID. This flag is omitted from the packaged service.
+The authenticated client can then run `start SOCKET ID`, `inspect SOCKET ID`, or
+`stop SOCKET ID`. Only the configured ID is accepted, and local Podman is invoked by
+absolute path. The backend does not expose container provisioning, exec or mount operations.
+
+Lifecycle clients print a typed JSON reply. Exit status 0 indicates Podman completed the
+operation, 1 indicates invalid input or transport failure, 2 indicates an unavailable backend,
+and 3 indicates a failed or timed-out Podman operation. A timeout can leave the state unconfirmed.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
 On Linux, consumers that depend on `container-agent` can call
