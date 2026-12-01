@@ -16,7 +16,7 @@ internal fun podmanTimeoutSeconds(operation: String): Long = if (operation == "i
 
 internal fun isContainerId(id: String): Boolean = fullId.matches(id)
 
-internal class RootlessPodman(val allowedId: String) {
+internal class RootlessPodman(override val allowedId: String) : ManagedContainerBackend {
     private val operationLock = ReentrantLock()
     private var activeProcess: Process? = null
 
@@ -24,8 +24,7 @@ internal class RootlessPodman(val allowedId: String) {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }
 
-    fun execute(request: EngineRequest): ContainerLifecycleReply {
-        if (request !is EngineRequest.Lifecycle) return ContainerLifecycleReply.Invalid("Expected start, inspect, or stop")
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured container ID is allowed")
         }

@@ -140,7 +140,7 @@ private fun endpointInRuntime(runtime: UserRuntime, socket: Path): Path {
     return endpoint
 }
 
-private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: RootlessPodman?) {
+private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
     } else {
@@ -288,7 +288,7 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
     }
 }
 
-private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: RootlessPodman?) {
+private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: ManagedContainerBackend?) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
     peer.configureBlocking(false)
@@ -305,7 +305,7 @@ private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: Rootle
     }
 }
 
-private fun lifecycle(command: String, backend: RootlessPodman?): ContainerLifecycleReply {
+private fun lifecycle(command: String, backend: ManagedContainerBackend?): ContainerLifecycleReply {
     val verb = command.substringBefore(' ')
     val id = command.substringAfter(' ', "")
     if (!isContainerId(id)) return ContainerLifecycleReply.Invalid("Expected one full lowercase container ID")
