@@ -50,7 +50,13 @@ def preview(verb, payload_key, vm):
 
 
 def statuses(ids):
-    return {row["id"]: row for row in request("compartment-statuses") if row["id"] in ids}
+    selected = {}
+    for row in request("compartment-statuses"):
+        compartment = row["id"]
+        if compartment in ids:
+            require(compartment not in selected, f"The agent reported {compartment} more than once")
+            selected[compartment] = row
+    return selected
 
 
 def lifecycle(operation, row, execution=None):
@@ -181,7 +187,11 @@ def main():
     for row in running.values():
         by_backend[row["runtime"]["backend"]].append(row)
     for backend, rows in by_backend.items():
-        require(len({row["runtime"]["instanceId"] for row in rows}) == 2, f"Expected two distinct {backend} workloads")
+        instances = {row["runtime"]["instanceId"] for row in rows}
+        require(
+            len(instances) == 2 and all(isinstance(instance, str) and instance.strip() for instance in instances),
+            f"Expected two distinct {backend} workloads with nonempty instance IDs",
+        )
 
     vm_rows = by_backend["LIBVIRT_QEMU_SESSION"]
     if options.restart_vm:
