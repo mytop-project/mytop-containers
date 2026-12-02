@@ -59,6 +59,7 @@ fun main(args: Array<String>) {
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
         println("Use check-inventory to check the configuration before starting the service.")
         println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
+        println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -94,14 +95,8 @@ fun main(args: Array<String>) {
             }
             "enroll" -> {
                 require(args.size == 5) { "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE" }
-                val runtime = currentUserRuntime()
-                require(runtime.uid != 0L) { "Enroll workloads as the non-root session user" }
-                require(System.getenv("MYTOP_PODMAN_CONTAINER_ID") == null) {
-                    "Remove the legacy MYTOP_PODMAN_CONTAINER_ID setting before enrolling compartments"
-                }
-                val backend = CompartmentBackend.entries.firstOrNull { it.name == args[3] }
-                    ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
-                val compartment = Compartment(args[1], args[2], CompartmentRuntime(backend, args[4]))
+                val runtime = inventoryEditingUser()
+                val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]))
                 val provider = compartmentBackend(compartment.runtime)
                 val inspect = provider.execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
                 val failure = when (inspect) {
@@ -112,7 +107,15 @@ fun main(args: Array<String>) {
                 }
                 require(failure == null) { "Could not verify the workload: $failure" }
                 enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
-                println(json.encodeToString(EnrollmentReply(compartment.id, compartment.runtime.instanceId)))
+                println(json.encodeToString(InventoryEditReply(compartment.id, compartment.runtime.instanceId)))
+            }
+            "unenroll" -> {
+                require(args.size == 4) { "Usage: mytop-container-agent unenroll ID BACKEND INSTANCE" }
+                val runtime = inventoryEditingUser()
+                val id = args[1].also(::validateCompartmentId)
+                val expected = parseCompartmentRuntime(args[2], args[3])
+                unenrollCompartment(id, expected, runtime.uid) { encodeCompartmentInventory(it) }
+                println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "check-inventory" -> {
                 require(args.size == 1) { USAGE }
@@ -279,11 +282,26 @@ private fun printLifecycleReply(reply: ContainerLifecycleReply) {
 }
 
 @Serializable
-private data class EnrollmentReply(
+private data class InventoryEditReply(
     val compartmentId: String,
     val instanceId: String,
     val restartRequired: Boolean = true,
 )
+
+private fun inventoryEditingUser(): UserRuntime {
+    val runtime = currentUserRuntime()
+    require(runtime.uid != 0L) { "Edit the compartment inventory as the non-root session user" }
+    require(System.getenv("MYTOP_PODMAN_CONTAINER_ID") == null) {
+        "Remove the legacy MYTOP_PODMAN_CONTAINER_ID setting before editing compartments"
+    }
+    return runtime
+}
+
+private fun parseCompartmentRuntime(backendName: String, instanceId: String): CompartmentRuntime {
+    val backend = CompartmentBackend.entries.firstOrNull { it.name == backendName }
+        ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
+    return CompartmentRuntime(backend, instanceId)
+}
 
 private fun encodeCompartmentInventory(compartments: List<Compartment>): String {
     val record = json.encodeToString(compartments)

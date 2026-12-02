@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -63,40 +64,62 @@ internal fun configuredCompartments(ownerUid: Long, hasLegacyContainer: Boolean)
     return compartments
 }
 
-/** Add a record to the same inventory the service reads. Other enroll commands serialize on the lock file. */
 internal fun enrollCompartment(
     compartment: Compartment,
     ownerUid: Long,
     validateReply: (List<Compartment>) -> Unit,
+) = updateInventory(ownerUid, createDefaultDirectory = true, validateReply = validateReply) { current ->
+    require(current.none { it.id == compartment.id }) { "Compartment ID ${compartment.id} is already enrolled" }
+    val previous = current.firstOrNull { it.runtime == compartment.runtime }
+    require(previous == null) { "This runtime is already enrolled as ${previous?.id}" }
+    current + compartment
+}
+
+internal fun unenrollCompartment(
+    id: String,
+    expectedRuntime: CompartmentRuntime,
+    ownerUid: Long,
+    validateReply: (List<Compartment>) -> Unit,
+) = updateInventory(ownerUid, createDefaultDirectory = false, validateReply = validateReply) { current ->
+    val enrolled = current.firstOrNull { it.id == id } ?: error("Compartment ID $id is not enrolled")
+    require(enrolled.runtime == expectedRuntime) {
+        "Compartment $id is bound to a different runtime. Refresh the compartment list before removing it."
+    }
+    current - enrolled
+}
+
+/** Serialize inventory changes so every writer sees the latest committed records. */
+private fun updateInventory(
+    ownerUid: Long,
+    createDefaultDirectory: Boolean,
+    validateReply: (List<Compartment>) -> Unit,
+    edit: (List<Compartment>) -> List<Compartment>,
 ) {
     val explicit = System.getenv("MYTOP_COMPARTMENTS_FILE")
     val path = explicit?.let { Path.of(it) } ?: defaultCompartmentInventory()
     require(path.isAbsolute && path.fileName != null) { "Use an absolute compartment configuration file path" }
     val directory = try {
-        if (explicit == null) createInventoryDirectory(path.parent, ownerUid)
+        if (explicit == null && createDefaultDirectory) createInventoryDirectory(path.parent, ownerUid)
         else trustedInventoryDirectory(path.parent, ownerUid)
     } catch (error: NoSuchFileException) {
-        throw IOException("Create a user-owned inventory directory at ${path.parent} before enrolling", error)
+        throw IOException("No usable inventory directory at ${path.parent}", error)
     }
     val metadata = inventoryMetadata(directory)
     require(metadata.uid == ownerUid && !metadata.sharedWritable) {
-        "The enrollment directory $directory must be owned by you without group or other write permissions"
+        "The inventory directory $directory must be owned by you without group or other write permissions"
     }
     val file = directory.resolve(path.fileName)
     val lockPath = directory.resolve(".${path.fileName}.lock")
     openInventoryLock(lockPath, ownerUid).use { lockFile ->
-        val lock = lockFile.tryLock() ?: error("Another enrollment is updating the inventory. Try again.")
+        val lock = lockFile.tryLock() ?: error("Another command is updating the inventory. Try again.")
         lock.use {
             val current = readCompartments(file, ownerUid, optional = true)
-            require(current.none { it.id == compartment.id }) { "Compartment ID ${compartment.id} is already enrolled" }
-            val previous = current.firstOrNull { it.runtime == compartment.runtime }
-            require(previous == null) { "This runtime is already enrolled as ${previous?.id}" }
-            val updated = current + compartment
+            val updated = edit(current)
             validateReply(updated)
             val bytes = (Json.encodeToString(updated) + "\n").toByteArray(Charsets.UTF_8)
             require(bytes.size <= MAX_INVENTORY_BYTES) { "Compartment configuration exceeds 8 KiB" }
 
-            val tempFile = Files.createTempFile(directory, ".enrollment-", ".tmp", ownerOnlyFilePermissions)
+            val tempFile = Files.createTempFile(directory, ".inventory-", ".tmp", ownerOnlyFilePermissions)
             try {
                 FileChannel.open(tempFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { output ->
                     val buffer = ByteBuffer.wrap(bytes)

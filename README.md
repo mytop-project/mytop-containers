@@ -106,8 +106,13 @@ checks the workload through its provider, then adds it to the selected
 inventory. It creates missing default directories, or uses an existing
 per-user directory for an explicit inventory. It preserves existing
 records, rejects duplicate IDs and runtimes, and never starts a workload.
-Concurrent enrollment commands use a lock and can be retried if busy.
-After a successful enrollment, restart the user service to load it.
+Concurrent inventory edits use a lock and can be retried if busy.
+
+Run `mytop-container-agent unenroll ID BACKEND INSTANCE` to remove an entry.
+The ID, backend and runtime ID must still match the saved binding.
+Unenrollment works even if the workload is missing. It leaves the
+container or VM and its files untouched. Restart the user service after
+enrolling or unenrolling to load the updated inventory.
 To add required guarantees, edit the saved inventory before restarting.
 
 Run `mytop-container-agent check-inventory` before restarting the service.
