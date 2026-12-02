@@ -49,6 +49,7 @@ fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID for configured compartments.")
+        println("Use compartment-console [SOCKET] ID to preview serial output from an active enrolled VM.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -89,14 +90,28 @@ fun main(args: Array<String>) {
                 val entries = json.decodeFromString<List<Compartment>>(exchange(runtime, socket, "compartments", IO_TIMEOUT_NS))
                 println(json.encodeToString(entries))
             }
-            "compartment-start", "compartment-inspect", "compartment-stop" -> {
-                require(args.size in 2..3 && Regex("[a-z][a-z0-9-]{0,63}").matches(args.last())) {
-                    "Specify one compartment ID, optionally preceded by the socket path"
+            "compartment-console" -> {
+                val id = compartmentCommandId(args)
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-console $id", 12_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(SerialConsoleReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid console reply", error)
                 }
+                if (reply is SerialConsoleReply.Captured && reply.compartmentId != id) {
+                    throw UnconfirmedAgentReply("The agent returned output for a different compartment")
+                }
+                println(json.encodeToString(SerialConsoleReply.serializer(), reply))
+                if (reply is SerialConsoleReply.Unavailable) exitProcess(2)
+            }
+            "compartment-start", "compartment-inspect", "compartment-stop" -> {
+                val id = compartmentCommandId(args)
                 val runtime = currentUserRuntime()
                 val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
                 val budget = if (args[0] == "compartment-inspect") 10L else 30L
-                val record = exchange(runtime, socket, "${args[0]} ${args.last()}", budget * 1_000_000_000L)
+                val record = exchange(runtime, socket, "${args[0]} $id", budget * 1_000_000_000L)
                 val reply = decodeLifecycleReply(record)
                 val operation = args[0].removePrefix("compartment-")
                 if (reply is ContainerLifecycleReply.Completed) {
@@ -119,6 +134,13 @@ fun main(args: Array<String>) {
         System.err.println("mytop-container-agent: ${error.message}")
         exitProcess(1)
     }
+}
+
+private fun compartmentCommandId(args: Array<String>): String {
+    require(args.size in 2..3 && Regex("[a-z][a-z0-9-]{0,63}").matches(args.last())) {
+        "Specify one compartment ID, optionally preceded by the socket path"
+    }
+    return args.last()
 }
 
 private data class UserRuntime(val path: Path, val owner: UserPrincipal, val uid: Long)
@@ -383,10 +405,22 @@ private fun servePeer(
             "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
             "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
             "compartments" -> compartmentRecord
-            else -> json.encodeToString(
-                ContainerLifecycleReply.serializer(),
-                if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
-            )
+            else -> when {
+                command.startsWith("compartment-console ") -> {
+                    val compartment = bindings[command.substringAfter(' ')]?.first
+                    val reply = when {
+                        compartment == null -> SerialConsoleReply.Unavailable("Unknown compartment ID")
+                        compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION ->
+                            SerialConsoleReply.Unavailable("Serial output requires an enrolled libvirt VM")
+                        else -> sampleLibvirtSerialConsole(compartment)
+                    }
+                    json.encodeToString(SerialConsoleReply.serializer(), reply)
+                }
+                else -> json.encodeToString(
+                    ContainerLifecycleReply.serializer(),
+                    if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+                )
+            }
         }
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)

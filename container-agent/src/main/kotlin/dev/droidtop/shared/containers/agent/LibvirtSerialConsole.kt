@@ -1,0 +1,92 @@
+package dev.droidtop.shared.containers.agent
+
+import dev.droidtop.shared.containers.engine.Compartment
+import java.io.IOException
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+internal sealed interface SerialConsoleReply {
+    @Serializable
+    @SerialName("captured")
+    data class Captured(
+        val compartmentId: String,
+        val instanceId: String,
+        val outputBase64: String,
+    ) : SerialConsoleReply
+
+    @Serializable
+    @SerialName("unavailable")
+    data class Unavailable(val reason: String) : SerialConsoleReply
+}
+
+private const val MAX_CONSOLE_BYTES = 1024
+
+/** Observe the configured serial device of one active, enrolled VM. */
+internal fun sampleLibvirtSerialConsole(compartment: Compartment): SerialConsoleReply {
+    val process = try {
+        ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, compartment.runtime.instanceId)
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
+    } catch (_: IOException) {
+        return SerialConsoleReply.Unavailable("Could not start the local libvirt console provider")
+    }
+    return try {
+        process.outputStream.close()
+        if (!process.waitFor(8, TimeUnit.SECONDS)) {
+            SerialConsoleReply.Unavailable("The libvirt console request timed out")
+        } else if (process.exitValue() != 0) {
+            SerialConsoleReply.Unavailable("Could not read a safe serial console from the active VM. See the service log.")
+        } else {
+            val bytes = process.inputStream.use { it.readNBytes(MAX_CONSOLE_BYTES + 1) }
+            if (bytes.size > MAX_CONSOLE_BYTES) {
+                SerialConsoleReply.Unavailable("The libvirt console output exceeded its limit")
+            } else {
+                SerialConsoleReply.Captured(compartment.id, compartment.runtime.instanceId, Base64.getEncoder().encodeToString(bytes))
+            }
+        }
+    } catch (_: IOException) {
+        SerialConsoleReply.Unavailable("Could not read the local libvirt console provider's output")
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        SerialConsoleReply.Unavailable("The libvirt console request was interrupted")
+    } finally {
+        if (process.isAlive) process.destroyForcibly()
+        runCatching { process.inputStream.close() }
+    }
+}
+
+private val SERIAL_CONSOLE = """
+    import sys
+    import time
+    import libvirt
+
+    connection = libvirt.open("qemu:///session")
+    try:
+        domain = connection.lookupByUUIDString(sys.argv[1])
+        if not domain.isActive():
+            raise RuntimeError("The enrolled VM is not active")
+        active_id = domain.ID()
+        stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
+        try:
+            domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
+            if domain.ID() != active_id:
+                raise RuntimeError("The enrolled VM restarted during console attachment")
+            deadline = time.monotonic() + 3.0
+            remaining = $MAX_CONSOLE_BYTES
+            while remaining and time.monotonic() < deadline:
+                chunk = stream.recv(remaining)
+                if chunk == -2:
+                    time.sleep(0.05)
+                elif not chunk:
+                    break
+                else:
+                    sys.stdout.buffer.write(chunk)
+                    remaining -= len(chunk)
+        finally:
+            stream.abort()
+    finally:
+        connection.close()
+""".trimIndent()

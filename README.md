@@ -189,7 +189,16 @@ that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
 
-Until a verified connector owns these endpoints, report compartment
-console and display routing as unavailable. The current one-window sharing
-path is available for a locally selected window and proves no workload
-identity.
+For local diagnostics, run `mytop-container-agent compartment-console ID`
+against an active enrolled libvirt VM with a configured serial console.
+The daemon attempts a non-forcing, exclusive attach to the enrolled UUID
+in its local libvirt session. It previews up to 1 KiB over three seconds
+and closes the connection. It forwards no keystrokes and leaves an
+existing console connection alone. The JSON response identifies both the
+compartment and runtime UUID and encodes the bytes as Base64. Empty output
+means the console attached but emitted no bytes during the sample.
+Display the decoded guest output as untrusted text.
+
+The current one-window sharing path is available for a locally selected
+window and proves no workload identity. Compartment display and interactive
+console routing require a verified connector.
