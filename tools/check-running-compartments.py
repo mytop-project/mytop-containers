@@ -5,15 +5,24 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 
 
+SCRIPT = Path(__file__).resolve()
+# The Fedora verifier and viewer are installed alongside the system client.
+# The source-tree verifier also supports an agent installed elsewhere.
+BIN_DIR = SCRIPT.parent if SCRIPT.name == "mytop-check-running-compartments" else None
+AGENT = str(BIN_DIR / "mytop-container-agent") if BIN_DIR else "mytop-container-agent"
+VIEWER = str(BIN_DIR / "mytop-view-compartment") if BIN_DIR else "mytop-view-compartment"
+
+
 def request(*args, expected_exit=0):
     result = subprocess.run(
-        ["mytop-container-agent", *args], stdout=subprocess.PIPE, text=True, timeout=35,
+        [AGENT, *args], stdout=subprocess.PIPE, text=True, timeout=35,
     )
     require(result.returncode == expected_exit, f"{args[0]} exited with status {result.returncode}")
     return json.loads(result.stdout)
@@ -38,13 +47,13 @@ def vm_execution(row):
 
 
 def check_viewer_lease(vm, expected_exit=0):
-    result = subprocess.run(["mytop-container-agent", "compartment-execution-current", *vm], timeout=8)
+    result = subprocess.run([AGENT, "compartment-execution-current", *vm], timeout=8)
     require(result.returncode == expected_exit, f"The live viewer lease for {vm[0]} returned {result.returncode}")
 
 
 def open_live_view(vm, serial=False):
     options = ["--serial"] if serial else []
-    result = subprocess.run(["mytop-view-compartment", "--through-compositor", *options, *vm], timeout=40)
+    result = subprocess.run([VIEWER, "--through-compositor", *options, *vm], timeout=40)
     kind = "serial window" if serial else "display window"
     require(result.returncode == 0, f"Carabiner did not confirm the live {kind} for {vm[0]}")
 
