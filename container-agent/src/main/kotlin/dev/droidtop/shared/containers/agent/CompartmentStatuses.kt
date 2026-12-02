@@ -80,11 +80,17 @@ private val LIBVIRT_STATES = libvirtDomainStates + """
     expected = set(sys.argv[1:])
     connection = libvirt.openReadOnly("qemu:///session")
     try:
-        if connection.getType() != "QEMU":
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
         stats = connection.getAllDomainStats(libvirt.VIR_DOMAIN_STATS_STATE, libvirt.VIR_CONNECT_GET_ALL_DOMAINS_STATS_NOWAIT)
         for domain, values in stats:
-            uuid = domain.UUIDString()
+            try:
+                uuid = domain.UUIDString()
+            except libvirt.libvirtError as error:
+                if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
+                    raise
+                # A transient VM can disappear while walking the stats response.
+                continue
             if uuid in expected and "state.state" in values:
                 print(uuid, DOMAIN_STATES.get(values["state.state"], "unknown"))
     finally:
