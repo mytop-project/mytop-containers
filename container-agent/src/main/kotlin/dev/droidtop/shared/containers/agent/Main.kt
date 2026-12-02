@@ -58,7 +58,8 @@ fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
         println("Use compartment-statuses [SOCKET] to list configured workloads with current status.")
-        println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
+        println("Use compartment-inspect [SOCKET] ID [--instance INSTANCE] to check an enrolled workload.")
+        println("Use compartment-start or compartment-stop [SOCKET] ID --instance INSTANCE for configured compartments.")
         println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
@@ -246,7 +247,7 @@ fun main(args: Array<String>) {
                 val hasInstance = args.size >= 4 && args[args.lastIndex - 1] == "--instance"
                 val instanceId = if (hasInstance) args.last().also(::validateRuntimeId) else null
                 val operation = args[0].removePrefix("compartment-")
-                require((operation != "pause" && operation != "resume") || instanceId != null) {
+                require(operation == "inspect" || instanceId != null) {
                     "$operation requires --instance INSTANCE from the selected compartment"
                 }
                 val positionalCount = if (hasInstance) args.size - 2 else args.size
@@ -745,7 +746,7 @@ private fun compartmentLifecycle(
         return ContainerLifecycleReply.Invalid("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
     val verb = command.substringBefore(' ').removePrefix("compartment-")
-    if ((verb == "pause" || verb == "resume") && ' ' !in arguments) {
+    if (verb != "inspect" && ' ' !in arguments) {
         return ContainerLifecycleReply.Invalid("$verb requires the expected runtime ID")
     }
     if (verb == "pause") return backend.pause()

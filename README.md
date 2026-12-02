@@ -147,8 +147,11 @@ the check. Reload the service inventory to apply changes, then run
 `mytop-container-agent compartment-statuses` for a point-in-time list
 with status. It queries Podman and libvirt concurrently and returns a
 null state where a provider does not report one. Use
-`compartment-inspect`, `compartment-start`, and
-`compartment-stop` with the durable compartment ID. Leave the legacy
+`compartment-inspect` with the durable compartment ID. For
+`compartment-start ID --instance INSTANCE` and
+`compartment-stop ID --instance INSTANCE`, take the runtime instance ID
+from the selected inventory entry. The service rejects a missing or
+mismatched instance ID before sending the operation to the provider. Leave the legacy
 single-container setting unset when using the inventory. An explicit
 legacy container setting takes precedence over the default inventory and
 cannot be combined with an explicit inventory override. The service
