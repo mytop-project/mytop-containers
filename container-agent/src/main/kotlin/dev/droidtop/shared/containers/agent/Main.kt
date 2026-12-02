@@ -49,6 +49,7 @@ private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS
 private const val PREVIEWS_BUSY = "Two VM captures are in progress. Wait a moment and try again."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
+private const val VM_PREVIEW_REPLY_TIMEOUT_NS = 16_000_000_000L
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
@@ -245,9 +246,9 @@ fun main(args: Array<String>) {
                 val socket = if (positionalCount == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
                 val display = args[0] == "compartment-display"
                 val command = listOfNotNull(args[0], id, instanceId, executionId).joinToString(" ")
-                val budget = if (hasExecution) 16_000_000_000L else 12_000_000_000L
+                // Every preview observes the VM before and after reading from libvirt.
                 val limit = if (display) MAX_DISPLAY_REPLY_BYTES else MAX_REPLY_BYTES
-                val record = exchange(runtime, socket, command, budget, limit)
+                val record = exchange(runtime, socket, command, VM_PREVIEW_REPLY_TIMEOUT_NS, limit)
                 if (display) {
                     val reply = try {
                         json.decodeFromString(DisplayPreviewReply.serializer(), record)
