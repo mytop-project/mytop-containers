@@ -10,10 +10,12 @@ import sys
 import time
 
 
-def request(*args):
-    return json.loads(subprocess.check_output(
-        ["mytop-container-agent", *args], text=True, timeout=35,
-    ))
+def request(*args, expected_exit=0):
+    result = subprocess.run(
+        ["mytop-container-agent", *args], stdout=subprocess.PIPE, text=True, timeout=35,
+    )
+    require(result.returncode == expected_exit, f"{args[0]} exited with status {result.returncode}")
+    return json.loads(result.stdout)
 
 
 def require(condition, message):
@@ -91,10 +93,32 @@ def check_lifecycle(baseline):
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
 
+def check_vm_restart(baseline, vm_id, vm_rows):
+    selected = next((row for row in vm_rows if row["id"] == vm_id), None)
+    require(selected is not None, "Select one of the two disposable VMs for --restart-vm")
+    sibling = next(row for row in vm_rows if row["id"] != vm_id)
+    before = vm_execution(selected)
+    other = vm_execution(sibling)
+    lifecycle("stop", selected)
+    wait_for_state(baseline, vm_id, "shutoff")
+    lifecycle("start", selected)
+    wait_for_state(baseline, vm_id, "running")
+    after = vm_execution(selected)
+    require(after[:2] == before[:2] and after[2] != before[2], f"{vm_id} did not report a fresh execution")
+    require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
+    stale = request("compartment-display", *before[:2], "--execution", before[2], expected_exit=2)
+    require(
+        stale.get("type") == "unavailable" and "selected execution has changed" in stale.get("reason", ""),
+        "The agent did not refuse the old execution as stale",
+    )
+    print(f"Restarting {vm_id} changed its execution while its siblings kept running.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
     parser.add_argument("--exercise-lifecycle", action="store_true", help="Pause and resume each disposable workload")
+    parser.add_argument("--restart-vm", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable VM")
     options = parser.parse_args()
     ids = set(options.compartment)
     require(len(ids) == 4, "Supply four distinct compartment IDs")
@@ -107,7 +131,10 @@ def main():
     for backend, rows in by_backend.items():
         require(len({row["runtime"]["instanceId"] for row in rows}) == 2, f"Expected two distinct {backend} workloads")
 
-    vms = [vm_execution(row) for row in by_backend["LIBVIRT_QEMU_SESSION"]]
+    vm_rows = by_backend["LIBVIRT_QEMU_SESSION"]
+    if options.restart_vm:
+        require(any(row["id"] == options.restart_vm for row in vm_rows), "Select one of the two disposable VMs for --restart-vm")
+    vms = [vm_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
     with ThreadPoolExecutor(max_workers=2) as workers:
         for verb, key in (
@@ -121,6 +148,8 @@ def main():
     require(after == running, "Workload state or identity changed during the preview checks")
     if options.exercise_lifecycle:
         check_lifecycle(running)
+    if options.restart_vm:
+        check_vm_restart(running, options.restart_vm, vm_rows)
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
 
 
