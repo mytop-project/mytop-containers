@@ -189,8 +189,10 @@ that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
 
-For local diagnostics, run `mytop-container-agent compartment-console ID`
+For local diagnostics, run `mytop-container-agent compartment-console ID UUID`
 against an active enrolled libvirt VM with a configured serial console.
+Use the expected UUID from the inventory so a changed binding is rejected
+before console attachment.
 The daemon attempts a non-forcing, exclusive attach to the enrolled UUID
 in its local libvirt session. It previews up to 1 KiB over three seconds
 and closes the connection. It forwards no keystrokes and leaves an

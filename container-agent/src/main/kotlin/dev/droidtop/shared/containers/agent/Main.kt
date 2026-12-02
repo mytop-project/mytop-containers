@@ -4,6 +4,7 @@ import dev.droidtop.shared.containers.engine.Compartment
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
+import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
@@ -49,7 +50,7 @@ fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID for configured compartments.")
-        println("Use compartment-console [SOCKET] ID to preview serial output from an active enrolled VM.")
+        println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -91,17 +92,19 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(entries))
             }
             "compartment-console" -> {
-                val id = compartmentCommandId(args)
+                require(args.size in 3..4) { "Specify a compartment ID and expected VM UUID, optionally preceded by the socket path" }
+                val id = args[args.lastIndex - 1].also(::validateCompartmentId)
+                val instanceId = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args.last()).instanceId
                 val runtime = currentUserRuntime()
-                val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
-                val record = exchange(runtime, socket, "compartment-console $id", 12_000_000_000L)
+                val socket = if (args.size == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-console $id $instanceId", 12_000_000_000L)
                 val reply = try {
                     json.decodeFromString(SerialConsoleReply.serializer(), record)
                 } catch (error: kotlinx.serialization.SerializationException) {
                     throw UnconfirmedAgentReply("The container service returned an invalid console reply", error)
                 }
-                if (reply is SerialConsoleReply.Captured && reply.compartmentId != id) {
-                    throw UnconfirmedAgentReply("The agent returned output for a different compartment")
+                if (reply is SerialConsoleReply.Captured && (reply.compartmentId != id || reply.instanceId != instanceId)) {
+                    throw UnconfirmedAgentReply("The agent returned output for a different compartment or VM")
                 }
                 println(json.encodeToString(SerialConsoleReply.serializer(), reply))
                 if (reply is SerialConsoleReply.Unavailable) exitProcess(2)
@@ -137,10 +140,12 @@ fun main(args: Array<String>) {
 }
 
 private fun compartmentCommandId(args: Array<String>): String {
-    require(args.size in 2..3 && Regex("[a-z][a-z0-9-]{0,63}").matches(args.last())) {
-        "Specify one compartment ID, optionally preceded by the socket path"
-    }
-    return args.last()
+    require(args.size in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
+    return args.last().also(::validateCompartmentId)
+}
+
+private fun validateCompartmentId(id: String) {
+    require(Regex("[a-z][a-z0-9-]{0,63}").matches(id)) { "Use a lowercase compartment ID of up to 64 characters" }
 }
 
 private data class UserRuntime(val path: Path, val owner: UserPrincipal, val uid: Long)
@@ -407,11 +412,15 @@ private fun servePeer(
             "compartments" -> compartmentRecord
             else -> when {
                 command.startsWith("compartment-console ") -> {
-                    val compartment = bindings[command.substringAfter(' ')]?.first
+                    val arguments = command.substringAfter(' ')
+                    val compartment = bindings[arguments.substringBefore(' ')]?.first
+                    val expectedInstanceId = arguments.substringAfter(' ', "")
                     val reply = when {
                         compartment == null -> SerialConsoleReply.Unavailable("Unknown compartment ID")
                         compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION ->
                             SerialConsoleReply.Unavailable("Serial output requires an enrolled libvirt VM")
+                        compartment.runtime.instanceId != expectedInstanceId ->
+                            SerialConsoleReply.Unavailable("The selected VM differs from the enrolled UUID. Refresh the compartment list.")
                         else -> sampleLibvirtSerialConsole(compartment)
                     }
                     json.encodeToString(SerialConsoleReply.serializer(), reply)
