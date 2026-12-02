@@ -3,6 +3,7 @@ package dev.droidtop.shared.containers.agent
 import dev.droidtop.shared.containers.engine.Compartment
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
+import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
@@ -36,7 +37,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
 
-private const val MAX_REQUEST_BYTES = 128
+private const val MAX_REQUEST_BYTES = 160
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
@@ -49,7 +50,8 @@ private val json = Json { encodeDefaults = true }
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
-        println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID for configured compartments.")
+        println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
+        println("Use compartment-capabilities [SOCKET] ID INSTANCE to inspect runtime reachability and isolation.")
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -91,6 +93,26 @@ fun main(args: Array<String>) {
                 val entries = json.decodeFromString<List<Compartment>>(exchange(runtime, socket, "compartments", IO_TIMEOUT_NS))
                 println(json.encodeToString(entries))
             }
+            "compartment-capabilities" -> {
+                require(args.size in 3..4) { "Specify a compartment ID and expected runtime ID, optionally preceded by the socket path" }
+                val id = args[args.lastIndex - 1].also(::validateCompartmentId)
+                val instanceId = args.last().also(::validateRuntimeId)
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-capabilities $id $instanceId", 10_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(CompartmentCapabilitiesReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid capabilities reply", error)
+                }
+                if (reply is CompartmentCapabilitiesReply.Report &&
+                    (reply.compartmentId != id || reply.capabilities.runtime.instanceId != instanceId)
+                ) {
+                    throw UnconfirmedAgentReply("The agent reported on a different compartment or runtime")
+                }
+                println(json.encodeToString(CompartmentCapabilitiesReply.serializer(), reply))
+                if (reply is CompartmentCapabilitiesReply.Unavailable) exitProcess(2)
+            }
             "compartment-console" -> {
                 require(args.size in 3..4) { "Specify a compartment ID and expected VM UUID, optionally preceded by the socket path" }
                 val id = args[args.lastIndex - 1].also(::validateCompartmentId)
@@ -110,15 +132,20 @@ fun main(args: Array<String>) {
                 if (reply is SerialConsoleReply.Unavailable) exitProcess(2)
             }
             "compartment-start", "compartment-inspect", "compartment-stop" -> {
-                val id = compartmentCommandId(args)
+                val hasInstance = args.size >= 4 && args[args.lastIndex - 1] == "--instance"
+                val instanceId = if (hasInstance) args.last().also(::validateRuntimeId) else null
+                val positionalCount = if (hasInstance) args.size - 2 else args.size
+                require(positionalCount in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
+                val id = args[positionalCount - 1].also(::validateCompartmentId)
                 val runtime = currentUserRuntime()
-                val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val socket = if (positionalCount == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
                 val budget = if (args[0] == "compartment-inspect") 10L else 30L
-                val record = exchange(runtime, socket, "${args[0]} $id", budget * 1_000_000_000L)
+                val command = if (instanceId == null) "${args[0]} $id" else "${args[0]} $id $instanceId"
+                val record = exchange(runtime, socket, command, budget * 1_000_000_000L)
                 val reply = decodeLifecycleReply(record)
                 val operation = args[0].removePrefix("compartment-")
                 if (reply is ContainerLifecycleReply.Completed) {
-                    validateLifecycleReply(reply, operation)
+                    validateLifecycleReply(reply, operation, instanceId)
                 }
                 printLifecycleReply(reply)
             }
@@ -139,13 +166,12 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun compartmentCommandId(args: Array<String>): String {
-    require(args.size in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
-    return args.last().also(::validateCompartmentId)
-}
-
 private fun validateCompartmentId(id: String) {
     require(Regex("[a-z][a-z0-9-]{0,63}").matches(id)) { "Use a lowercase compartment ID of up to 64 characters" }
+}
+
+private fun validateRuntimeId(instanceId: String) {
+    if (!isContainerId(instanceId)) CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, instanceId)
 }
 
 private data class UserRuntime(val path: Path, val owner: UserPrincipal, val uid: Long)
@@ -411,6 +437,10 @@ private fun servePeer(
             "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
             "compartments" -> compartmentRecord
             else -> when {
+                command.startsWith("compartment-capabilities ") -> json.encodeToString(
+                    CompartmentCapabilitiesReply.serializer(),
+                    compartmentCapabilities(command.substringAfter(' '), bindings),
+                )
                 command.startsWith("compartment-console ") -> {
                     val arguments = command.substringAfter(' ')
                     val compartment = bindings[arguments.substringBefore(' ')]?.first
@@ -436,22 +466,57 @@ private fun servePeer(
     }
 }
 
+private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilities {
+    val residualAuthority = when (runtime.backend) {
+        CompartmentBackend.ROOTLESS_PODMAN -> setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
+        CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
+    }
+    return CompartmentCapabilities(runtime, emptySet(), residualAuthority)
+}
+
+private fun compartmentCapabilities(
+    arguments: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+): CompartmentCapabilitiesReply {
+    val id = arguments.substringBefore(' ')
+    val (compartment, backend) = bindings[id] ?: return CompartmentCapabilitiesReply.Unavailable("Unknown compartment ID")
+    val runtime = compartment.runtime
+    if (arguments.substringAfter(' ', "") != runtime.instanceId) {
+        return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
+    }
+    val capabilities = capabilitiesFor(runtime)
+    val inspection = backend.execute(EngineRequest.Inspect(listOf(runtime.instanceId)))
+    val unavailableReason = when (inspection) {
+        is ContainerLifecycleReply.Completed -> if (inspection.state == null) "The backend returned no runtime state" else null
+        is ContainerLifecycleReply.Invalid -> inspection.reason
+        is ContainerLifecycleReply.Unavailable -> inspection.reason
+        is ContainerLifecycleReply.Failed -> inspection.reason
+    }
+    return CompartmentCapabilitiesReply.Report(
+        compartment.id,
+        capabilities,
+        compartment.requiredGuarantees,
+        compartment.unmetRequirements(capabilities),
+        (inspection as? ContainerLifecycleReply.Completed)?.state,
+        unavailableReason,
+    )
+}
+
 private fun compartmentLifecycle(
     command: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
 ): ContainerLifecycleReply {
-    val id = command.substringAfter(' ', "")
+    val arguments = command.substringAfter(' ', "")
+    val id = arguments.substringBefore(' ')
     val (compartment, backend) = bindings[id] ?: return ContainerLifecycleReply.Invalid("Unknown compartment ID")
+    if (' ' in arguments && arguments.substringAfter(' ') != compartment.runtime.instanceId) {
+        return ContainerLifecycleReply.Invalid("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
+    }
     val verb = command.substringBefore(' ').removePrefix("compartment-")
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
         ?: return ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, or compartment-stop")
     if (request is EngineRequest.Start) {
-        val residualAuthority = when (compartment.runtime.backend) {
-            CompartmentBackend.ROOTLESS_PODMAN -> setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
-            CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
-        }
-        val report = CompartmentCapabilities(compartment.runtime, emptySet(), residualAuthority)
-        val unmet = compartment.unmetRequirements(report)
+        val unmet = compartment.unmetRequirements(capabilitiesFor(compartment.runtime))
         if (unmet.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
         }

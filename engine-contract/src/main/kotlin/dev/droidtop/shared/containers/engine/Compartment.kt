@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.engine
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** A durable desktop identity whose runtime binding can change independently. */
@@ -69,3 +70,22 @@ data class CompartmentCapabilities(
     val effectiveGuarantees: Set<CompartmentGuarantee>,
     val residualAuthority: Set<CompartmentResidualAuthority>,
 )
+
+/** Isolation evidence and a separate point-in-time runtime observation. */
+@Serializable
+sealed interface CompartmentCapabilitiesReply {
+    @Serializable
+    @SerialName("report")
+    data class Report(
+        val compartmentId: String,
+        val capabilities: CompartmentCapabilities,
+        val requiredGuarantees: Set<CompartmentGuarantee>,
+        val unmetGuarantees: Set<CompartmentGuarantee>,
+        val runtimeState: String?,
+        val runtimeUnavailableReason: String?,
+    ) : CompartmentCapabilitiesReply
+
+    @Serializable
+    @SerialName("unavailable")
+    data class Unavailable(val reason: String) : CompartmentCapabilitiesReply
+}

@@ -96,6 +96,15 @@ resolves runtime IDs from the inventory and refuses to start compartments
 whose required guarantees it cannot establish. Neither provider currently
 attests guarantees. Rootless Podman shares the host kernel.
 
+Use `compartment-capabilities [SOCKET] ID INSTANCE` to inspect the selected
+enrollment and see its effective guarantees, recorded residual authority,
+and unmet requirements. An empty guarantee set means the service has
+attested none. An empty residual-authority set does not establish that
+the runtime has no residual authority. The report also includes a
+point-in-time runtime state or explains why it could not be observed.
+Append `--instance INSTANCE` to compartment start, stop, or inspect to
+reject a changed runtime binding before the daemon performs the action.
+
 The service can handle four client requests concurrently. Lifecycle calls
 against different enrolled runtimes can run in parallel. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
