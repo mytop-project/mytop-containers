@@ -135,6 +135,9 @@ def check_vm_restart(baseline, vm_id, vm_rows):
     require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
     stale_requests = (
         ("compartment-display", *before[:2], "--execution", before[2]),
+        ("compartment-console", *before[:2], "--execution", before[2]),
+        ("compartment-capabilities", *before[:2], "--execution", before[2]),
+        ("compartment-stop", before[0], "--instance", before[1], "--execution", before[2]),
         ("compartment-pause", before[0], "--instance", before[1], "--execution", before[2]),
     )
     for verb, *args in stale_requests:
