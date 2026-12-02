@@ -248,6 +248,11 @@ It checks the returned VM and execution identities without writing guest
 data to the terminal. To verify that the bytes belong to the expected guest,
 add `--expect-serial ID MARKER` twice, once for each VM. Configure each guest
 to emit its own distinct marker within every serial sample window.
+For the display check, give each guest a different static screen and pass
+`--expect-display-sha256 ID SHA256` twice. Compute each digest from the raw
+image bytes of an independently identified reference capture in the same
+format, with animated elements disabled. This catches swapped display
+payloads even when both replies report the expected VM IDs.
 With disposable workloads, add `--exercise-lifecycle`
 to pause and resume each one while confirming the other three stay running.
 The check attempts to resume any pause it confirms. Add

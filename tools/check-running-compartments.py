@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import re
 import subprocess
@@ -170,6 +171,12 @@ def check_serial_markers(vms, samples, markers):
         require(own in sample and sibling not in sample, f"Serial content did not match the expected guest for {vm[0]}")
 
 
+def check_display_digests(vms, samples, digests):
+    for vm, sample in zip(vms, samples):
+        require(hashlib.sha256(sample).hexdigest() == digests[vm[0]],
+                f"Display snapshot did not match the expected guest for {vm[0]}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
@@ -177,6 +184,8 @@ def main():
     parser.add_argument("--restart-vm", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable VM")
     parser.add_argument("--expect-serial", action="append", nargs=2, default=[], metavar=("COMPARTMENT_ID", "MARKER"),
                         help="Check this VM's serial marker, supplied once per VM")
+    parser.add_argument("--expect-display-sha256", action="append", nargs=2, default=[],
+                        metavar=("COMPARTMENT_ID", "SHA256"), help="Check a stable display snapshot, once per VM")
     options = parser.parse_args()
     ids = set(options.compartment)
     require(len(ids) == 4, "Supply four distinct compartment IDs")
@@ -203,6 +212,14 @@ def main():
             and all(markers.values()) and len(set(markers.values())) == 2,
             "Supply one distinct nonempty serial marker per VM",
         )
+    digests = {vm_id: digest.lower() for vm_id, digest in options.expect_display_sha256}
+    if options.expect_display_sha256:
+        require(
+            len(options.expect_display_sha256) == 2 and digests.keys() == {row["id"] for row in vm_rows}
+            and all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in digests.values())
+            and len(set(digests.values())) == 2,
+            "Supply one distinct SHA-256 display digest per VM",
+        )
     vms = [vm_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -212,6 +229,8 @@ def main():
         ):
             first, second = workers.map(lambda vm: preview(verb, key, vm), vms)
             require(first != second, f"{verb} produced identical data. Configure distinct content on the two test VMs.")
+            if digests and verb == "compartment-display":
+                check_display_digests(vms, (first, second), digests)
             if markers and verb == "compartment-console":
                 check_serial_markers(vms, (first, second), markers)
 
