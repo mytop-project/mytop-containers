@@ -138,7 +138,7 @@ def open_view(args, libvirt):
         connection.close()
 
 
-def request_session_view(args):
+def session_view_endpoint():
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     display = os.environ.get("WAYLAND_DISPLAY", "")
     if not runtime.is_absolute() or not re.fullmatch(r"wayland-[0-9]+", display):
@@ -147,6 +147,11 @@ def request_session_view(args):
     metadata = endpoint.lstat()
     if metadata.st_uid != os.getuid() or not stat.S_ISSOCK(metadata.st_mode):
         raise RuntimeError("the Carabiner viewer socket could not be authenticated")
+    return endpoint
+
+
+def request_session_view(args):
+    endpoint = session_view_endpoint()
     fields = (args.compartment, args.instance, args.execution)
     if args.serial:
         fields += ("serial",)
@@ -190,7 +195,11 @@ def main():
             gi.require_version("Gtk", "3.0")
             if not args.serial:
                 gi.require_version("GtkVnc", "2.0")
-        except (ImportError, ValueError):
+            if args.through_compositor:
+                session_view_endpoint()
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            if args.through_compositor:
+                print(f"Live VM view is unavailable: {error}", file=sys.stderr)
             return 1
         return 0
     if not all((args.compartment, args.instance, args.execution)):

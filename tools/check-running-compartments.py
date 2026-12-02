@@ -299,6 +299,10 @@ def main():
     after = statuses(ids)
     require(after == running, "Workload state or identity changed during the preview checks")
     require_same_vm_executions(vm_rows, vms)
+    if options.open_live_views:
+        viewer = subprocess.run([VIEWER, "--available", "--through-compositor"], timeout=8)
+        require(viewer.returncode == 0,
+                "Live VM views need the viewer dependencies and an active Carabiner session.")
     if options.exercise_lifecycle:
         check_lifecycle(running, vm_rows, vms)
     if options.restart_vm:
