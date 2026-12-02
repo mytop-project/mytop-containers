@@ -245,7 +245,10 @@ session as the installed agent. Fedora installs this command with
 `python3 tools/check-running-compartments.py ID1 ID2 ID3 ID4`. The check reads status and requests
 both VM display previews concurrently, followed by both serial previews.
 It checks the returned VM and execution identities without writing guest
-data to the terminal. With disposable workloads, add `--exercise-lifecycle`
+data to the terminal. To verify that the bytes belong to the expected guest,
+add `--expect-serial ID MARKER` twice, once for each VM. Configure each guest
+to emit its own distinct marker within every serial sample window.
+With disposable workloads, add `--exercise-lifecycle`
 to pause and resume each one while confirming the other three stay running.
 The check attempts to resume any pause it confirms. Add
 `--restart-vm ID` to stop and start one of the two disposable VMs and verify
