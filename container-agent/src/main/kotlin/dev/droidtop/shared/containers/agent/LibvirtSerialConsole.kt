@@ -69,8 +69,10 @@ private val SERIAL_CONSOLE = """
     domain_uuid, expected_domain_id = sys.argv[1:]
     connection = libvirt.open("qemu:///session")
     try:
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+            raise RuntimeError("The connection is not the expected QEMU user session")
         domain = connection.lookupByUUIDString(domain_uuid)
-        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session" or not domain.isActive():
+        if domain.UUIDString() != domain_uuid or not domain.isActive():
             raise RuntimeError("The enrolled VM is not active")
         active_id = domain.ID()
         if expected_domain_id != "-" and active_id != int(expected_domain_id):
@@ -79,7 +81,7 @@ private val SERIAL_CONSOLE = """
         try:
             domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
             current = connection.lookupByUUIDString(domain_uuid)
-            if not current.isActive() or current.ID() != active_id:
+            if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
                 raise RuntimeError("The enrolled VM restarted during console attachment")
             deadline = time.monotonic() + 3.0
             remaining = $MAX_CONSOLE_BYTES
@@ -93,7 +95,7 @@ private val SERIAL_CONSOLE = """
                     sys.stdout.buffer.write(chunk)
                     remaining -= len(chunk)
             current = connection.lookupByUUIDString(domain_uuid)
-            if not current.isActive() or current.ID() != active_id:
+            if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
                 raise RuntimeError("The enrolled VM changed during serial output sampling")
         finally:
             stream.abort()

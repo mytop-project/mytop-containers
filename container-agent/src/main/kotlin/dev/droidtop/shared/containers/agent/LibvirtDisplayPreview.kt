@@ -141,8 +141,10 @@ private val SCREENSHOT = """
     domain_uuid, expected_domain_id = sys.argv[1:]
     connection = libvirt.open("qemu:///session")
     try:
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+            raise RuntimeError("The connection is not the expected QEMU user session")
         domain = connection.lookupByUUIDString(domain_uuid)
-        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session" or not domain.isActive():
+        if domain.UUIDString() != domain_uuid or not domain.isActive():
             raise RuntimeError("The enrolled QEMU VM is not active")
         active_id = domain.ID()
         if expected_domain_id != "-" and active_id != int(expected_domain_id):
@@ -166,7 +168,7 @@ private val SCREENSHOT = """
             stream.finish()
             complete = True
             current = connection.lookupByUUIDString(domain_uuid)
-            if not current.isActive() or current.ID() != active_id:
+            if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
                 raise RuntimeError("The enrolled VM changed during display capture")
         finally:
             if not complete:
