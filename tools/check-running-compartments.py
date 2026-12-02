@@ -83,16 +83,22 @@ def wait_for_state(baseline, target, state, timeout=15):
         time.sleep(0.5)
 
 
-def check_lifecycle(baseline):
+def require_same_vm_executions(vm_rows, expected):
+    for row, vm in zip(vm_rows, expected):
+        require(vm_execution(row) == vm, f"{row['id']} changed execution during the check")
+
+
+def check_lifecycle(baseline, vm_rows, vms):
+    executions = {vm[0]: vm[2] for vm in vms}
     for key, row in baseline.items():
-        is_vm = row["runtime"]["backend"] == "LIBVIRT_QEMU_SESSION"
-        execution = vm_execution(row)[2] if is_vm else None
+        execution = executions.get(key)
         lifecycle("pause", row, execution)
         try:
             wait_for_state(baseline, key, "paused")
         finally:
             lifecycle("resume", row, execution)
         wait_for_state(baseline, key, "running")
+        require_same_vm_executions(vm_rows, vms)
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
 
@@ -190,8 +196,9 @@ def main():
 
     after = statuses(ids)
     require(after == running, "Workload state or identity changed during the preview checks")
+    require_same_vm_executions(vm_rows, vms)
     if options.exercise_lifecycle:
-        check_lifecycle(running)
+        check_lifecycle(running, vm_rows, vms)
     if options.restart_vm:
         check_vm_restart(running, options.restart_vm, vm_rows)
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
