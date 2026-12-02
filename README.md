@@ -121,14 +121,19 @@ Concurrent inventory edits use a lock and can be retried if busy.
 Run `mytop-container-agent unenroll ID BACKEND INSTANCE` to remove an entry.
 The ID, backend and runtime ID must still match the saved binding.
 Unenrollment works even if the workload is missing. It leaves the
-container or VM and its files untouched. Restart the user service after
-enrolling or unenrolling to load the updated inventory.
-To add required guarantees, edit the saved inventory before restarting.
+container or VM and its files untouched. Run
+`mytop-container-agent reload-inventory` after enrolling, unenrolling or
+manually editing the inventory. The service keeps the last valid data if
+the reload is rejected. Requests already accepted can finish using their
+original binding. Runtime provider locks survive a reload for continuing
+workloads and retired workloads with pending requests. Changes to which
+file the systemd service uses still need a service restart.
+To add required guarantees, edit the saved inventory before reloading.
 
-Run `mytop-container-agent check-inventory` before restarting the service.
+Run `mytop-container-agent check-inventory` before applying changes.
 The check reads the invoking user's environment. If you configured a
 service-only override, supply the same environment variable when running
-the check. Restart the service to load changes, then run
+the check. Reload the service inventory to apply changes, then run
 `mytop-container-agent compartments` to read the loaded inventory. Run
 `mytop-container-agent compartment-statuses` for a point-in-time list
 with status. It queries Podman and libvirt concurrently and returns a

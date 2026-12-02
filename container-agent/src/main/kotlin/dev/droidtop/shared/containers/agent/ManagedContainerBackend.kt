@@ -22,4 +22,6 @@ internal interface ManagedContainerBackend {
     fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply
 
     fun inspectRuntime(): BackendInspection
+
+    fun hasRunningHelper(): Boolean
 }

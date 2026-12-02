@@ -56,13 +56,14 @@ internal fun configuredCompartments(
     ownerUid: Long,
     hasLegacyContainer: Boolean,
     allowMissingOverride: Boolean = false,
+    requireDefaultFile: Boolean = false,
 ): List<Compartment> {
     val explicit = System.getenv("MYTOP_COMPARTMENTS_FILE")
     require(!hasLegacyContainer || explicit == null) { "Configure either compartments or a legacy managed container" }
     val compartments = when {
         explicit != null -> readCompartments(Path.of(explicit), ownerUid, optional = allowMissingOverride)
         hasLegacyContainer -> emptyList()
-        else -> readCompartments(defaultCompartmentInventory(), ownerUid, optional = true)
+        else -> readCompartments(defaultCompartmentInventory(), ownerUid, optional = !requireDefaultFile)
     }
     require(ownerUid != 0L || compartments.isEmpty()) { "Compartment runtimes require a non-root service user" }
     return compartments

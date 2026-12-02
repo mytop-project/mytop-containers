@@ -28,7 +28,10 @@ internal abstract class ProcessLifecycleBackend(
     private val providerName: String,
 ) : ManagedContainerBackend {
     private val operationLock = ReentrantLock()
+    @Volatile
     private var activeProcess: Process? = null
+
+    override fun hasRunningHelper(): Boolean = activeProcess?.isAlive == true
 
     override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply = executeOperation(request)
 

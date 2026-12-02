@@ -64,6 +64,7 @@ fun main(args: Array<String>) {
         println("Use compartment-display [SOCKET] ID UUID to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
+        println("Use reload-inventory [SOCKET] to apply the saved inventory without restarting the service.")
         println("Use check-inventory to check the configuration before starting the service.")
         println("Use discover BACKEND to list local workloads available for enrollment.")
         println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
@@ -138,6 +139,19 @@ fun main(args: Array<String>) {
                 val compartments = configuredCompartments(runtime.uid, System.getenv("MYTOP_PODMAN_CONTAINER_ID") != null)
                 encodeCompartmentInventory(compartments)
                 println("Inventory valid: ${compartments.size} compartments.")
+            }
+            "reload-inventory" -> {
+                require(args.size <= 2) { USAGE }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "reload-inventory", 5_000_000_000L, MAX_STATUS_REPLY_BYTES)
+                val reply = try {
+                    json.decodeFromString(InventoryReloadReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid inventory reload reply", error)
+                }
+                println(json.encodeToString(InventoryReloadReply.serializer(), reply))
+                if (reply is InventoryReloadReply.Rejected) exitProcess(2)
             }
             "compartment-statuses" -> {
                 require(args.size <= 2) { USAGE }
@@ -353,11 +367,11 @@ private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBac
 }
 
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
-    val compartments = configuredCompartments(runtime.uid, backend != null)
-    val compartmentRecord = encodeCompartmentInventory(compartments)
-    val bindings = compartments.associate { compartment ->
-        compartment.id to Pair(compartment, compartmentBackend(compartment.runtime))
-    }
+    val inventory = RunningInventory(
+        { required -> configuredCompartments(runtime.uid, backend != null, requireDefaultFile = required) },
+        ::encodeCompartmentInventory,
+        ::compartmentBackend,
+    )
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
     } else {
@@ -407,7 +421,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings, previewSlots, statusOverviewSlot)
+                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -552,8 +566,7 @@ private fun servePeer(
     peer: SocketChannel,
     owner: UserPrincipal,
     backend: ManagedContainerBackend?,
-    compartmentRecord: String,
-    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    inventory: RunningInventory,
     previewSlots: Semaphore,
     statusOverviewSlot: Semaphore,
 ) {
@@ -563,67 +576,78 @@ private fun servePeer(
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
         val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
-        if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
-            // Keep workers available for lifecycle and inventory requests while previews run.
-            val allowed = previewSlots.tryAcquire()
-            try {
-                val arguments = command.substringAfter(' ')
-                val record = if (command.startsWith("compartment-display ")) {
-                    json.encodeToString(
-                        DisplayPreviewReply.serializer(),
-                        if (allowed) {
-                            forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }) { compartment, vm ->
-                                vm.previewDisplay(compartment.id)
-                            }
-                        } else {
-                            DisplayPreviewReply.Unavailable(PREVIEWS_BUSY)
-                        },
-                    )
-                } else {
-                    json.encodeToString(
-                        SerialConsoleReply.serializer(),
-                        if (allowed) {
-                            forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }) { compartment, vm ->
-                                vm.previewSerial(compartment.id)
-                            }
-                        } else {
-                            SerialConsoleReply.Unavailable(PREVIEWS_BUSY)
-                        },
-                    )
-                }
-                key.interestOps(SelectionKey.OP_WRITE)
-                writeRecord(peer, selector, record)
-            } finally {
-                if (allowed) previewSlots.release()
-            }
+        if (command == "reload-inventory") {
+            val reply = if (backend == null) inventory.reload() else InventoryReloadReply.Rejected(
+                "The service is configured for a legacy managed container. Remove that setting before using compartments.",
+            )
+            key.interestOps(SelectionKey.OP_WRITE)
+            writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), reply))
             return
         }
-        val record = when (command) {
-            "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
-            "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
-            "compartments" -> compartmentRecord
-            "compartment-statuses" -> {
-                val observe = statusOverviewSlot.tryAcquire()
+        inventory.withSnapshot { snapshot ->
+            val bindings = snapshot.bindings
+            if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
+                // Keep workers available for lifecycle and inventory requests while previews run.
+                val allowed = previewSlots.tryAcquire()
                 try {
-                    val statuses = compartmentStatuses(bindings.values.map { it.first }, observe)
-                    json.encodeToString(statuses)
+                    val arguments = command.substringAfter(' ')
+                    val record = if (command.startsWith("compartment-display ")) {
+                        json.encodeToString(
+                            DisplayPreviewReply.serializer(),
+                            if (allowed) {
+                                forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }) { compartment, vm ->
+                                    vm.previewDisplay(compartment.id)
+                                }
+                            } else {
+                                DisplayPreviewReply.Unavailable(PREVIEWS_BUSY)
+                            },
+                        )
+                    } else {
+                        json.encodeToString(
+                            SerialConsoleReply.serializer(),
+                            if (allowed) {
+                                forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }) { compartment, vm ->
+                                    vm.previewSerial(compartment.id)
+                                }
+                            } else {
+                                SerialConsoleReply.Unavailable(PREVIEWS_BUSY)
+                            },
+                        )
+                    }
+                    key.interestOps(SelectionKey.OP_WRITE)
+                    writeRecord(peer, selector, record)
                 } finally {
-                    if (observe) statusOverviewSlot.release()
+                    if (allowed) previewSlots.release()
+                }
+                return@withSnapshot
+            }
+            val record = when (command) {
+                "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
+                "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
+                "compartments" -> snapshot.record
+                "compartment-statuses" -> {
+                    val observe = statusOverviewSlot.tryAcquire()
+                    try {
+                        val statuses = compartmentStatuses(snapshot.entries, observe)
+                        json.encodeToString(statuses)
+                    } finally {
+                        if (observe) statusOverviewSlot.release()
+                    }
+                }
+                else -> when {
+                    command.startsWith("compartment-capabilities ") -> json.encodeToString(
+                        CompartmentCapabilitiesReply.serializer(),
+                        compartmentCapabilities(command.substringAfter(' '), bindings),
+                    )
+                    else -> json.encodeToString(
+                        ContainerLifecycleReply.serializer(),
+                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+                    )
                 }
             }
-            else -> when {
-                command.startsWith("compartment-capabilities ") -> json.encodeToString(
-                    CompartmentCapabilitiesReply.serializer(),
-                    compartmentCapabilities(command.substringAfter(' '), bindings),
-                )
-                else -> json.encodeToString(
-                    ContainerLifecycleReply.serializer(),
-                    if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
-                )
-            }
+            key.interestOps(SelectionKey.OP_WRITE)
+            writeRecord(peer, selector, record)
         }
-        key.interestOps(SelectionKey.OP_WRITE)
-        writeRecord(peer, selector, record)
     }
 }
 
