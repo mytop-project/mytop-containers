@@ -2,7 +2,6 @@
 """Open a read-only view of one enrolled libvirt execution."""
 
 import argparse
-import json
 import os
 from pathlib import Path
 import re
@@ -16,26 +15,6 @@ from xml.etree import ElementTree
 
 AGENT = "/usr/bin/mytop-container-agent"
 VIEWER = Path(__file__).resolve().with_name("view-compartment-graphics.py")
-
-
-def verify(compartment, instance, execution):
-    reply = subprocess.run(
-        [AGENT, "compartment-capabilities", compartment, instance, "--execution", execution],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if reply.returncode != 0:
-        raise RuntimeError("the container agent could not confirm the VM execution")
-    report = json.loads(reply.stdout)
-    runtime = report.get("capabilities", {}).get("runtime", {})
-    if (report.get("type") != "report"
-            or report.get("compartmentId") != compartment
-            or report.get("executionId") != execution
-            or runtime.get("backend") != "LIBVIRT_QEMU_SESSION"
-            or runtime.get("instanceId") != instance
-            or report.get("runtimeState") not in ("running", "blocked", "paused")):
-        raise RuntimeError("the selected VM is no longer active")
 
 
 def verify_lease(compartment, instance, execution):
@@ -83,7 +62,7 @@ def view_serial(args, libvirt, connection, domain, selection):
     stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
     try:
         domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
-        verify(*selection)
+        verify_lease(*selection)
         viewer = start_viewer(args.compartment, ["--serial"], stdin=subprocess.PIPE)
         try:
             fd = viewer.stdin.fileno()
@@ -119,7 +98,7 @@ def view_serial(args, libvirt, connection, domain, selection):
 
 def open_view(args, libvirt):
     selection = (args.compartment, args.instance, args.execution)
-    verify(*selection)
+    verify_lease(*selection)
     connection = libvirt.open("qemu:///session")
     try:
         if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
@@ -138,7 +117,7 @@ def open_view(args, libvirt):
             # Authentication remains in force. Libvirt receives only this peer.
             domain.openGraphics(indices[0], provider_socket.fileno(), 0)
             provider_socket.close()
-            verify(*selection)
+            verify_lease(*selection)
             graphics_fd = viewer_socket.fileno()
             viewer = start_viewer(args.compartment, ["--graphics-fd", str(graphics_fd)], graphics_fd=graphics_fd)
             viewer_socket.close()

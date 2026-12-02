@@ -37,6 +37,18 @@ def vm_execution(row):
     return row["id"], instance, execution
 
 
+def check_viewer_lease(vm, expected_exit=0):
+    result = subprocess.run(["mytop-container-agent", "compartment-execution-current", *vm], timeout=8)
+    require(result.returncode == expected_exit, f"The live viewer lease for {vm[0]} returned {result.returncode}")
+
+
+def open_live_view(vm, serial=False):
+    options = ["--serial"] if serial else []
+    result = subprocess.run(["mytop-view-compartment", "--through-compositor", *options, *vm], timeout=40)
+    kind = "serial window" if serial else "display window"
+    require(result.returncode == 0, f"Carabiner did not confirm the live {kind} for {vm[0]}")
+
+
 def preview(verb, payload_key, vm):
     compartment, instance, execution = vm
     reply = request(verb, compartment, instance, "--execution", execution)
@@ -133,6 +145,9 @@ def check_vm_restart(baseline, vm_id, vm_rows):
     after = vm_execution(selected)
     require(after[:2] == before[:2] and after[2] != before[2], f"{vm_id} did not report a fresh execution")
     require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
+    check_viewer_lease(before, expected_exit=2)
+    check_viewer_lease(after)
+    check_viewer_lease(other)
     stale_requests = (
         ("compartment-display", *before[:2], "--execution", before[2]),
         ("compartment-console", *before[:2], "--execution", before[2]),
@@ -185,6 +200,8 @@ def main():
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
     parser.add_argument("--exercise-lifecycle", action="store_true", help="Pause and resume each disposable workload")
     parser.add_argument("--restart-vm", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable VM")
+    parser.add_argument("--open-live-views", action="store_true",
+                        help="Open and leave both live display and serial windows in the current Carabiner session")
     parser.add_argument("--expect-serial", action="append", nargs=2, default=[], metavar=("COMPARTMENT_ID", "MARKER"),
                         help="Check this VM's serial marker, supplied once per VM")
     parser.add_argument("--expect-display-sha256", action="append", nargs=2, default=[],
@@ -226,6 +243,7 @@ def main():
     vms = [vm_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
     with ThreadPoolExecutor(max_workers=2) as workers:
+        list(workers.map(check_viewer_lease, vms))
         for verb, key in (
             ("compartment-display", "imageBase64"),
             ("compartment-console", "outputBase64"),
@@ -245,6 +263,14 @@ def main():
     if options.restart_vm:
         check_vm_restart(running, options.restart_vm, vm_rows)
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
+    if options.open_live_views:
+        vms = [vm_execution(row) for row in vm_rows]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            for serial in (False, True):
+                list(workers.map(lambda vm: open_live_view(vm, serial=serial), vms))
+        require(statuses(ids) == running, "The workload inventory or states changed while opening live viewers")
+        require_same_vm_executions(vm_rows, vms)
+        print("Carabiner confirmed four live VM windows. Check the guest markers and capture revocation in the session.")
 
 
 if __name__ == "__main__":
