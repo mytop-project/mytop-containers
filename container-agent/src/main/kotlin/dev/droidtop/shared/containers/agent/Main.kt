@@ -58,6 +58,7 @@ fun main(args: Array<String>) {
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
         println("Use check-inventory to check the configuration before starting the service.")
+        println("Use discover BACKEND to list local workloads available for enrollment.")
         println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
@@ -92,6 +93,13 @@ fun main(args: Array<String>) {
                 require(args.size <= 2) { USAGE }
                 val reply = queryManagedContainer(args.getOrNull(1)?.let { Path.of(it) })
                 println(json.encodeToString(ManagedContainer.serializer(), reply))
+            }
+            "discover" -> {
+                require(args.size == 2) { "Usage: mytop-container-agent discover BACKEND" }
+                val runtime = inventoryEditingUser()
+                val backend = parseCompartmentBackend(args[1])
+                val inventory = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                println(json.encodeToString(discoverWorkloads(backend, inventory)))
             }
             "enroll" -> {
                 require(args.size == 5) { "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE" }
@@ -297,11 +305,12 @@ private fun inventoryEditingUser(): UserRuntime {
     return runtime
 }
 
-private fun parseCompartmentRuntime(backendName: String, instanceId: String): CompartmentRuntime {
-    val backend = CompartmentBackend.entries.firstOrNull { it.name == backendName }
+private fun parseCompartmentRuntime(backendName: String, instanceId: String): CompartmentRuntime =
+    CompartmentRuntime(parseCompartmentBackend(backendName), instanceId)
+
+private fun parseCompartmentBackend(name: String): CompartmentBackend =
+    CompartmentBackend.entries.firstOrNull { it.name == name }
         ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
-    return CompartmentRuntime(backend, instanceId)
-}
 
 private fun encodeCompartmentInventory(compartments: List<Compartment>): String {
     val record = json.encodeToString(compartments)

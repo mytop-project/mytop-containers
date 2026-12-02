@@ -52,11 +52,15 @@ private fun readCompartments(path: Path, ownerUid: Long, optional: Boolean = fal
     return entries
 }
 
-internal fun configuredCompartments(ownerUid: Long, hasLegacyContainer: Boolean): List<Compartment> {
+internal fun configuredCompartments(
+    ownerUid: Long,
+    hasLegacyContainer: Boolean,
+    allowMissingOverride: Boolean = false,
+): List<Compartment> {
     val explicit = System.getenv("MYTOP_COMPARTMENTS_FILE")
     require(!hasLegacyContainer || explicit == null) { "Configure either compartments or a legacy managed container" }
     val compartments = when {
-        explicit != null -> readCompartments(Path.of(explicit), ownerUid)
+        explicit != null -> readCompartments(Path.of(explicit), ownerUid, optional = allowMissingOverride)
         hasLegacyContainer -> emptyList()
         else -> readCompartments(defaultCompartmentInventory(), ownerUid, optional = true)
     }

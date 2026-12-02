@@ -15,11 +15,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
             is EngineRequest.Stop -> listOf(operation, "--time", "10")
             is EngineRequest.Start -> listOf(operation)
         }
-        return ProcessBuilder(listOf("/usr/bin/podman", "--remote=false", "container") + args + listOf("--", allowedId))
-            .apply {
-                environment().remove("CONTAINER_HOST")
-                environment().remove("CONTAINER_CONNECTION")
-            }
+        return localPodmanCommand(args + listOf("--", allowedId))
     }
 
     override fun failureReason(request: EngineRequest.Lifecycle): String = when (request) {
@@ -28,3 +24,10 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         else -> "Podman rejected the operation"
     }
 }
+
+
+internal fun localPodmanCommand(arguments: List<String>): ProcessBuilder =
+    ProcessBuilder(listOf("/usr/bin/podman", "--remote=false", "container") + arguments).apply {
+        environment().remove("CONTAINER_HOST")
+        environment().remove("CONTAINER_CONNECTION")
+    }
