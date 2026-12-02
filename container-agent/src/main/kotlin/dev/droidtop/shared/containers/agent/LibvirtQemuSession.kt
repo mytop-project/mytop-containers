@@ -97,11 +97,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             "unconfirmed" -> emptySet()
             else -> return null
         }
-        val residualAuthority = when (fields[3]) {
-            "host-filesystem" -> setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH)
-            "unconfirmed" -> emptySet()
-            else -> return null
-        }
+        val residualAuthority = if (fields[3] == "unconfirmed") emptySet() else fields[3].split(',').map { exposure ->
+            when (exposure) {
+                "host-filesystem" -> CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH
+                "external-filesystem" -> CompartmentResidualAuthority.EXTERNAL_FILESYSTEM_SERVICE
+                else -> return null
+            }
+        }.toSet()
         return when (fields[1]) {
             "active" -> RuntimeObservation(
                 state,
@@ -174,14 +176,21 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             def full_system_guest(root):
                 return root is not None and root.get("type") in ("qemu", "kvm") and root.findtext("os/type") == "hvm"
 
-            def has_host_filesystem(root):
+            def filesystem_exposures(root):
+                exposures = set()
                 if root is None:
-                    return False
+                    return exposures
                 for filesystem in root.findall("./devices/filesystem"):
+                    if filesystem.get("type", "mount") != "mount":
+                        continue
                     source = filesystem.find("source")
-                    if filesystem.get("type", "mount") == "mount" and source is not None and source.get("dir"):
-                        return True
-                return False
+                    if source is None:
+                        continue
+                    if source.get("dir"):
+                        exposures.add("host-filesystem")
+                    if source.get("socket"):
+                        exposures.add("external-filesystem")
+                return exposures
 
             def same_active_domain(connection, domain_uuid, domain, unavailable):
                 previous_id = domain.ID()
@@ -205,7 +214,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     if require_kernel == "true" or require_files == "true":
                         root = domain_configuration(connection, domain, inactive=operation == "start")
                         if require_files == "true":
-                            sys.exit($HOST_FILESYSTEM_EXIT if has_host_filesystem(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
+                            sys.exit($HOST_FILESYSTEM_EXIT if "host-filesystem" in filesystem_exposures(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
                         if not full_system_guest(root):
                             sys.exit($KERNEL_REQUIREMENT_EXIT)
                     if operation == "start":
@@ -240,7 +249,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     elif root is not None:
                         mode = "active" if active else "inactive"
                     kernel = "full-system" if full_system_guest(root) else "unconfirmed"
-                    filesystem = "host-filesystem" if has_host_filesystem(root) else "unconfirmed"
+                    filesystem = ",".join(sorted(filesystem_exposures(root))) or "unconfirmed"
                     observed_id = active_id if mode == "active" else "-"
                     print(state, mode, kernel, filesystem, observed_id)
                 else:

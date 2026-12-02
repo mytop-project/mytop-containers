@@ -62,6 +62,7 @@ enum class CompartmentGuarantee {
 enum class CompartmentResidualAuthority {
     SHARED_HOST_KERNEL,
     HOST_FILESYSTEM_PASSTHROUGH,
+    EXTERNAL_FILESYSTEM_SERVICE,
 }
 
 /** Evidence for one runtime instance. The backend reports effective guarantees after checking them. */
