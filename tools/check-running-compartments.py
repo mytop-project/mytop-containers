@@ -121,12 +121,12 @@ def check_lifecycle(baseline, vm_rows, vms):
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
 
-def check_vm_restart(baseline, vm_id, vm_rows):
-    selected = next((row for row in vm_rows if row["id"] == vm_id), None)
-    require(selected is not None, "Select one of the two disposable VMs for --restart-vm")
-    sibling = next(row for row in vm_rows if row["id"] != vm_id)
-    before = vm_execution(selected)
-    other = vm_execution(sibling)
+def check_vm_restart(baseline, vm_id, vm_rows, vms):
+    require_same_vm_executions(vm_rows, vms)
+    before = next(vm for vm in vms if vm[0] == vm_id)
+    other = next(vm for vm in vms if vm[0] != vm_id)
+    selected = baseline[before[0]]
+    sibling = baseline[other[0]]
     lifecycle("stop", selected, before[2])
     try:
         wait_for_state(baseline, vm_id, "shutoff", timeout=60)
@@ -262,7 +262,7 @@ def main():
     if options.exercise_lifecycle:
         check_lifecycle(running, vm_rows, vms)
     if options.restart_vm:
-        replacement = check_vm_restart(running, options.restart_vm, vm_rows)
+        replacement = check_vm_restart(running, options.restart_vm, vm_rows, vms)
         vms = [replacement if vm[0] == options.restart_vm else vm for vm in vms]
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
     if options.open_live_views:
