@@ -12,6 +12,15 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeOperation(request, providerCommand(request.operation, requirements))
 
+    override fun pause(): ContainerLifecycleReply =
+        executeRuntimeOperation("pause", providerCommand("pause", emptySet()), onFailure = { code ->
+            if (code == NOT_PAUSABLE_EXIT) {
+                ContainerLifecycleReply.Unavailable("The enrolled VM is no longer running. Refresh its status.")
+            } else {
+                ContainerLifecycleReply.Failed("Libvirt could not pause the enrolled VM. Check the service log and refresh its state.", code)
+            }
+        })
+
     override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeRuntimeOperation("resume", providerCommand("resume", requirements), ::activationFailure)
 
@@ -83,6 +92,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val HOST_FILESYSTEM_EXIT = 78
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
         const val NOT_RESUMABLE_EXIT = 81
+        const val NOT_PAUSABLE_EXIT = 82
 
         val LIFECYCLE = """
             import sys
@@ -115,6 +125,12 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                         return True
                 return False
 
+            def same_active_domain(connection, domain_uuid, domain, unavailable):
+                current = connection.lookupByUUIDString(domain_uuid)
+                if connection.getType() != "QEMU" or not current.isActive() or current.ID() != domain.ID():
+                    sys.exit(unavailable)
+                return current
+
             operation, domain_uuid, require_kernel, require_files = sys.argv[1:]
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
@@ -129,9 +145,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     if operation == "start":
                         domain.create()
                     else:
-                        current = connection.lookupByUUIDString(domain_uuid)
-                        if not current.isActive() or current.ID() != domain.ID():
-                            sys.exit($NOT_RESUMABLE_EXIT)
+                        current = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         state = current.state()[0]
                         if state == libvirt.VIR_DOMAIN_PAUSED:
                             current.resume()
@@ -139,6 +153,11 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                             current.pMWakeup(0)
                         else:
                             sys.exit($NOT_RESUMABLE_EXIT)
+                elif operation == "pause":
+                    current = same_active_domain(connection, domain_uuid, domain, $NOT_PAUSABLE_EXIT)
+                    if current.state()[0] != libvirt.VIR_DOMAIN_RUNNING:
+                        sys.exit($NOT_PAUSABLE_EXIT)
+                    current.suspend()
                 elif operation == "stop":
                     domain.shutdown()
                 elif operation == "inspect":

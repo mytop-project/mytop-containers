@@ -186,7 +186,9 @@ against different enrolled runtimes can run in parallel. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
 VM stop means libvirt accepted a graceful shutdown request. Inspect the VM
 until its state is `shutoff` to confirm completion. Run
-`compartment-resume ID --instance INSTANCE` to unpause an enrolled Podman
+`compartment-pause ID --instance INSTANCE` to pause an enrolled running
+container or VM. Pause needs a confirmed runtime binding and leaves its
+current isolation policy in place. Run `compartment-resume ID --instance INSTANCE` to unpause an enrolled Podman
 container or resume a paused or power-management-suspended libvirt VM.
 Resume verifies the expected runtime binding and required isolation before
 requesting the provider action. Inspect again to confirm the new state.

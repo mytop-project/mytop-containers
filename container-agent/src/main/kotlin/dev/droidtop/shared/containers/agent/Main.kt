@@ -59,6 +59,7 @@ fun main(args: Array<String>) {
         println(USAGE)
         println("Use compartment-statuses [SOCKET] to list configured workloads with current status.")
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
+        println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-display [SOCKET] ID UUID to preview the active enrolled VM display.")
@@ -237,11 +238,12 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(SerialConsoleReply.serializer(), reply))
                 if (reply is SerialConsoleReply.Unavailable) exitProcess(2)
             }
-            "compartment-start", "compartment-inspect", "compartment-stop", "compartment-resume" -> {
+            "compartment-start", "compartment-inspect", "compartment-stop", "compartment-pause", "compartment-resume" -> {
                 val hasInstance = args.size >= 4 && args[args.lastIndex - 1] == "--instance"
                 val instanceId = if (hasInstance) args.last().also(::validateRuntimeId) else null
-                require(args[0] != "compartment-resume" || instanceId != null) {
-                    "Resume requires --instance INSTANCE from the selected compartment"
+                val operation = args[0].removePrefix("compartment-")
+                require((operation != "pause" && operation != "resume") || instanceId != null) {
+                    "$operation requires --instance INSTANCE from the selected compartment"
                 }
                 val positionalCount = if (hasInstance) args.size - 2 else args.size
                 require(positionalCount in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
@@ -252,7 +254,6 @@ fun main(args: Array<String>) {
                 val command = if (instanceId == null) "${args[0]} $id" else "${args[0]} $id $instanceId"
                 val record = exchange(runtime, socket, command, budget * 1_000_000_000L)
                 val reply = decodeLifecycleReply(record)
-                val operation = args[0].removePrefix("compartment-")
                 if (reply is ContainerLifecycleReply.Completed) {
                     validateLifecycleReply(reply, operation, instanceId)
                 }
@@ -726,9 +727,10 @@ private fun compartmentLifecycle(
         return ContainerLifecycleReply.Invalid("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
     val verb = command.substringBefore(' ').removePrefix("compartment-")
-    if (verb == "resume" && ' ' !in arguments) {
-        return ContainerLifecycleReply.Invalid("Resume requires the expected runtime ID")
+    if ((verb == "pause" || verb == "resume") && ' ' !in arguments) {
+        return ContainerLifecycleReply.Invalid("$verb requires the expected runtime ID")
     }
+    if (verb == "pause") return backend.pause()
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
     if (verb == "resume" || request is EngineRequest.Start) {
         val vm = backend as? LibvirtQemuSession
@@ -743,7 +745,7 @@ private fun compartmentLifecycle(
         if (request is EngineRequest.Start && vm != null && checks.isNotEmpty()) return vm.startWithChecks(request, checks)
     }
     return request?.let(backend::execute)
-        ?: ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, compartment-stop, or compartment-resume")
+        ?: ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, compartment-stop, compartment-pause, or compartment-resume")
 }
 
 private fun lifecycle(command: String, backend: ManagedContainerBackend?): ContainerLifecycleReply {

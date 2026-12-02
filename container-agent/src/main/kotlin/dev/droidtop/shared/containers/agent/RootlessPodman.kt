@@ -27,17 +27,23 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         return localPodmanCommand(args + listOf("--", allowedId))
     }
 
+    override fun pause(): ContainerLifecycleReply =
+        changePauseState("pause", "pause", "running")
+
     override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply {
         if (requirements.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Podman cannot verify the required isolation guarantees")
         }
-        return executeRuntimeOperation(
-            "resume",
-            localPodmanCommand(listOf("unpause", "--filter=id=$allowedId")),
-            { ContainerLifecycleReply.Failed("Podman could not resume the enrolled container. Confirm it is still paused.", it) },
+        return changePauseState("resume", "unpause", "paused")
+    }
+
+    private fun changePauseState(operation: String, podmanCommand: String, expectedState: String): ContainerLifecycleReply =
+        executeRuntimeOperation(
+            operation,
+            localPodmanCommand(listOf(podmanCommand, "--filter=id=$allowedId", "--filter=status=$expectedState")),
+            { ContainerLifecycleReply.Failed("Podman could not $operation the enrolled container. Confirm it is still $expectedState.", it) },
             confirmsOutput = { it == allowedId },
         )
-    }
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
