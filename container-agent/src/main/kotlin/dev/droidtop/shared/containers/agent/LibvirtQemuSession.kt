@@ -224,8 +224,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
             def same_active_domain(connection, domain_uuid, domain, unavailable):
                 previous_id = domain.ID()
-                if expected_domain_id != "-" and previous_id != int(expected_domain_id):
-                    sys.exit($EXECUTION_CHANGED_EXIT)
+                if expected_domain_id != "-":
+                    unavailable = $EXECUTION_CHANGED_EXIT
+                    if previous_id != int(expected_domain_id):
+                        sys.exit(unavailable)
                 if previous_id <= 0:
                     sys.exit(unavailable)
                 try:
@@ -297,6 +299,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     print(state, mode, kernel, filesystem, observed_id)
                 else:
                     raise ValueError("Unsupported lifecycle operation")
+            except libvirt.libvirtError as error:
+                if expected_domain_id != "-" and error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                    sys.exit($EXECUTION_CHANGED_EXIT)
+                raise
             finally:
                 connection.close()
         """.trimIndent()
