@@ -99,8 +99,14 @@ private val LIBVIRT_DISCOVERY = """
         if connection.getType() != "QEMU":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
         for domain in connection.listAllDomains(0)[:${MAX_WORKLOADS + 1}]:
-            name = domain.name().replace("\n", " ").replace("\r", " ")[:128]
-            print(domain.UUIDString(), name)
+            try:
+                name = domain.name().replace("\n", " ").replace("\r", " ")[:128]
+                instance_id = domain.UUIDString()
+            except libvirt.libvirtError as error:
+                if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                    continue
+                raise
+            print(instance_id, name)
     finally:
         connection.close()
 """.trimIndent()
