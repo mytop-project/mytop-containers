@@ -170,7 +170,8 @@ its numeric domain ID is scoped to the active provider instance. VM serial
 and display previews compare the active domain ID within the same session
 connection before returning output.
 
-The service can handle four client requests concurrently. Lifecycle calls
+The service can handle four client requests concurrently, with up to two
+display or serial previews in flight. Lifecycle calls
 against different enrolled runtimes can run in parallel. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
 VM stop means libvirt accepted a graceful shutdown request. Inspect the VM

@@ -30,6 +30,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.nio.file.attribute.UserPrincipal
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -40,6 +41,9 @@ import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
 
 private const val MAX_REQUEST_BYTES = 224
+private const val SERVICE_WORKERS = 4
+private const val MAX_VM_PREVIEWS = 2
+private const val PREVIEWS_BUSY = "Two VM previews are already open. Try again after one finishes."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
@@ -347,7 +351,8 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             // Binding is exclusive. Never unlink a path on startup, even after a crash.
             listener.bind(UnixDomainSocketAddress.of(socket))
             val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
-            val workers = ThreadPoolExecutor(4, 4, 0, TimeUnit.SECONDS, SynchronousQueue())
+            val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
+            val previewSlots = Semaphore(MAX_VM_PREVIEWS)
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
@@ -383,7 +388,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings)
+                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings, previewSlots)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -530,6 +535,7 @@ private fun servePeer(
     backend: ManagedContainerBackend?,
     compartmentRecord: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    previewSlots: Semaphore,
 ) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
@@ -537,6 +543,31 @@ private fun servePeer(
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
         val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
+        if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
+            // Keep workers available for lifecycle and inventory requests while previews run.
+            val allowed = previewSlots.tryAcquire()
+            try {
+                val arguments = command.substringAfter(' ')
+                val record = if (command.startsWith("compartment-display ")) {
+                    json.encodeToString(
+                        DisplayPreviewReply.serializer(),
+                        if (allowed) forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }, ::captureLibvirtDisplay)
+                        else DisplayPreviewReply.Unavailable(PREVIEWS_BUSY),
+                    )
+                } else {
+                    json.encodeToString(
+                        SerialConsoleReply.serializer(),
+                        if (allowed) forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }, ::sampleLibvirtSerialConsole)
+                        else SerialConsoleReply.Unavailable(PREVIEWS_BUSY),
+                    )
+                }
+                key.interestOps(SelectionKey.OP_WRITE)
+                writeRecord(peer, selector, record)
+            } finally {
+                if (allowed) previewSlots.release()
+            }
+            return
+        }
         val record = when (command) {
             "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
             "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
@@ -545,20 +576,6 @@ private fun servePeer(
                 command.startsWith("compartment-capabilities ") -> json.encodeToString(
                     CompartmentCapabilitiesReply.serializer(),
                     compartmentCapabilities(command.substringAfter(' '), bindings),
-                )
-                command.startsWith("compartment-display ") -> json.encodeToString(
-                    DisplayPreviewReply.serializer(),
-                    forSelectedVm(
-                        command.substringAfter(' '), bindings,
-                        { DisplayPreviewReply.Unavailable(it) }, ::captureLibvirtDisplay,
-                    ),
-                )
-                command.startsWith("compartment-console ") -> json.encodeToString(
-                    SerialConsoleReply.serializer(),
-                    forSelectedVm(
-                        command.substringAfter(' '), bindings,
-                        { SerialConsoleReply.Unavailable(it) }, ::sampleLibvirtSerialConsole,
-                    ),
                 )
                 else -> json.encodeToString(
                     ContainerLifecycleReply.serializer(),
