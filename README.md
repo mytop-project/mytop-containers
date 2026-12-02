@@ -151,3 +151,45 @@ A successful reply must match the requested operation and container. An inspect
 reply must also contain a valid state. The CLI
 returns exit status 4 if it receives no complete, valid confirmation after
 sending the request. Inspect the container before retrying a start or stop.
+
+### Compartment console and display integration
+
+The agent authorizes lifecycle operations against enrolled runtime IDs.
+A successful inspect confirms a runtime lookup at that moment. It does
+not identify any Wayland surface, serial device, or still-running guest
+session. Keep console and display permissions independent of lifecycle
+access.
+
+For window sharing, the existing view-only path starts in the
+[Mytop compositor](https://github.com/mytop-project/mytop-compositor/blob/develop/window_capture.c).
+The compositor selects one live toplevel, restricts discovery and capture
+to that toplevel on a private Wayland connection, and starts a trusted
+[Droidtop Agent](https://github.com/mytop-project/droidtop-agent/blob/8df9811e5e47e9cc76ab0c045b2f3dcbed3d6a36/crates/agent/src/granted_windowcast.rs)
+with that descriptor. The Agent uses Windowcast's
+[GrantedWindowSource](https://github.com/mytop-project/windowcast/blob/develop/agent-linux/src/source.rs)
+to serve a single stream. The compositor closes the grant when the window
+or desktop session ends or the user revokes it. The grant carries no
+remote-input authority.
+
+A future compartment connector, including Carabiner if implemented, needs
+a provider-authenticated connection tied to one live execution of the
+enrolled workload. A session supervisor can hand the compositor one end
+of a fresh private socket and bind the other end to the verified connector
+for that execution. The compositor can associate each toplevel with that
+exact connection before issuing its existing view-only grant. Wayland
+titles, application IDs, client-supplied compartment IDs, and Unix user
+IDs shared by several workloads cannot establish that association.
+
+Each permission must identify the operation, authenticated recipient and
+live session. Revoke it on connector disconnect, workload exit, or
+session teardown. The next start gets a new connection and grants. A VM
+serial console needs its own broker path using the enrolled libvirt UUID,
+checking the active domain and opening its configured serial stream on
+that authenticated libvirt connection. Console writes need a distinct
+permission. Avoid exporting a device path or a reusable connection
+credential as a substitute for a live grant.
+
+Until a verified connector owns these endpoints, report compartment
+console and display routing as unavailable. The current one-window sharing
+path is available for a locally selected window and proves no workload
+identity.
