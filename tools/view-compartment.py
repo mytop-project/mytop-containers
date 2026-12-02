@@ -18,12 +18,17 @@ VIEWER = Path(__file__).resolve().with_name("view-compartment-graphics.py")
 
 
 def verify_lease(compartment, instance, execution):
-    reply = subprocess.run(
-        [AGENT, "compartment-execution-current", compartment, instance, execution],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=6,
-    )
+    try:
+        reply = subprocess.run(
+            [AGENT, "compartment-execution-current", compartment, instance, execution],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=6,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("the container agent timed out while checking the VM execution") from error
+    except OSError as error:
+        raise RuntimeError("could not start the installed container agent to check the VM execution") from error
     if reply.returncode != 0:
         raise RuntimeError("the container agent could no longer confirm this VM viewer's execution")
 
