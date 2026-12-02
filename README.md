@@ -422,9 +422,10 @@ VM's capability report. The command verifies the enrollment before and
 after opening a private libvirt socket and closes the view if a later
 verification fails. The VM must expose exactly one VNC graphics backend.
 The viewer provides a live view without keyboard, mouse, or clipboard
-handoff. It inherits its Wayland connection from the launcher. The
-Carabiner session supervisor still needs to assign and register a private
-Wayland connection for the viewer before offering a workload-bound share.
+handoff. Under Lavender, the workload menu requests a fresh private Wayland
+connection from Carabiner. The compositor confirms startup when a window maps
+on that exact connection. To start a Windowcast share, use the normal share
+shortcut while that window has focus.
 
 Use `mytop-view-compartment --serial ID UUID EXECUTION` for live serial
 output from the enrolled VM. The viewer renders plain text and sends no
