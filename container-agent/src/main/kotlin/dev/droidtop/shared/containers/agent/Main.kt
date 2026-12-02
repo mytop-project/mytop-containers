@@ -496,23 +496,29 @@ private fun compartmentCapabilities(
     if (arguments.substringAfter(' ', "") != runtime.instanceId) {
         return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
-    val observation = backend.inspectRuntime()
-    val capabilities = capabilitiesFor(runtime).copy(effectiveGuarantees = observation.effectiveGuarantees)
-    val inspection = observation.reply
-    val unavailableReason = when (inspection) {
-        is ContainerLifecycleReply.Completed -> if (inspection.state == null) "The backend returned no runtime state" else null
-        is ContainerLifecycleReply.Invalid -> inspection.reason
-        is ContainerLifecycleReply.Unavailable -> inspection.reason
-        is ContainerLifecycleReply.Failed -> inspection.reason
+    val inspection = backend.inspectRuntime()
+    val observation = inspection.observation
+    val baseline = capabilitiesFor(runtime)
+    val capabilities = baseline.copy(
+        effectiveGuarantees = observation?.effectiveGuarantees.orEmpty(),
+        residualAuthority = baseline.residualAuthority + observation?.residualAuthority.orEmpty(),
+    )
+    val reply = inspection.reply
+    val unavailableReason = when (reply) {
+        is ContainerLifecycleReply.Completed -> if (reply.state == null) "The backend returned no runtime state" else null
+        is ContainerLifecycleReply.Invalid -> reply.reason
+        is ContainerLifecycleReply.Unavailable -> reply.reason
+        is ContainerLifecycleReply.Failed -> reply.reason
     }
     return CompartmentCapabilitiesReply.Report(
         compartment.id,
         capabilities,
         compartment.requiredGuarantees,
         compartment.unmetRequirements(capabilities),
-        (inspection as? ContainerLifecycleReply.Completed)?.state,
+        observation?.state,
         unavailableReason,
-        observation.plannedGuarantees,
+        observation?.plannedGuarantees.orEmpty(),
+        observation?.plannedResidualAuthority.orEmpty(),
     )
 }
 
@@ -530,14 +536,15 @@ private fun compartmentLifecycle(
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
         ?: return ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, or compartment-stop")
     if (request is EngineRequest.Start) {
-        val checkedVm = (backend as? LibvirtQemuSession)
-            ?.takeIf { CompartmentGuarantee.SEPARATE_KERNEL in compartment.requiredGuarantees }
-        val unverifiable = compartment.unmetRequirements(capabilitiesFor(compartment.runtime))
-        val unmet = if (checkedVm == null) unverifiable else unverifiable - CompartmentGuarantee.SEPARATE_KERNEL
+        val vm = backend as? LibvirtQemuSession
+        val checks = if (vm == null) emptySet() else compartment.requiredGuarantees.intersect(
+            setOf(CompartmentGuarantee.SEPARATE_KERNEL, CompartmentGuarantee.MEDIATED_FILES),
+        )
+        val unmet = compartment.unmetRequirements(capabilitiesFor(compartment.runtime)) - checks
         if (unmet.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
         }
-        if (checkedVm != null) return checkedVm.startWithSeparateKernel(request)
+        if (vm != null && checks.isNotEmpty()) return vm.startWithChecks(request, checks)
     }
     return backend.execute(request)
 }

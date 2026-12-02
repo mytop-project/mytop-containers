@@ -1,13 +1,11 @@
 package dev.droidtop.shared.containers.agent
 
-import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 
 internal data class BackendInspection(
     val reply: ContainerLifecycleReply,
-    val effectiveGuarantees: Set<CompartmentGuarantee> = emptySet(),
-    val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
+    val observation: RuntimeObservation?,
 )
 
 internal val containerStateName = Regex("[a-z][a-z-]{0,31}")

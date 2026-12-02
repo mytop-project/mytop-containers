@@ -116,9 +116,14 @@ Use `compartment-capabilities [SOCKET] ID INSTANCE` to inspect the selected
 enrollment and see its effective guarantees, recorded residual authority,
 and requirements unmet in the current runtime. An inactive VM can list
 `SEPARATE_KERNEL` under `plannedGuarantees` after the next-start check.
-Only active VM evidence appears under `effectiveGuarantees`. An empty
-residual-authority set does not establish that
-the runtime has no residual authority. The report also includes a
+Only active VM evidence appears under `effectiveGuarantees`. Libvirt XML
+with a direct host directory mount, including a read-only mount, reports
+`HOST_FILESYSTEM_PASSTHROUGH` under active `residualAuthority` or under
+`plannedResidualAuthority` for an inactive VM. A start that requires
+`MEDIATED_FILES` refuses a directly mapped host directory and also refuses
+when no file mediation has been verified. The report shares no host
+directory paths. An empty residual-authority set leaves any other
+authority unverified. The report also includes a
 point-in-time runtime state or explains why it could not be observed.
 Append `--instance INSTANCE` to compartment start, stop, or inspect to
 reject a changed runtime binding before the daemon performs the action.

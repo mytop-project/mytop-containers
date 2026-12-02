@@ -61,6 +61,7 @@ enum class CompartmentGuarantee {
 @Serializable
 enum class CompartmentResidualAuthority {
     SHARED_HOST_KERNEL,
+    HOST_FILESYSTEM_PASSTHROUGH,
 }
 
 /** Evidence for one runtime instance. The backend reports effective guarantees after checking them. */
@@ -84,6 +85,7 @@ sealed interface CompartmentCapabilitiesReply {
         val runtimeState: String?,
         val runtimeUnavailableReason: String?,
         val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
+        val plannedResidualAuthority: Set<CompartmentResidualAuthority> = emptySet(),
     ) : CompartmentCapabilitiesReply
 
     @Serializable

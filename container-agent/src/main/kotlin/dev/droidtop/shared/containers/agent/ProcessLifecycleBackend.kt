@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
+import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import java.io.IOException
@@ -16,6 +17,8 @@ internal data class RuntimeObservation(
     val state: String,
     val effectiveGuarantees: Set<CompartmentGuarantee> = emptySet(),
     val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
+    val residualAuthority: Set<CompartmentResidualAuthority> = emptySet(),
+    val plannedResidualAuthority: Set<CompartmentResidualAuthority> = emptySet(),
 )
 
 /** A bounded subprocess provider with one operation in flight per runtime. */
@@ -31,7 +34,7 @@ internal abstract class ProcessLifecycleBackend(
     override fun inspectRuntime(): BackendInspection {
         var observation: RuntimeObservation? = null
         val reply = executeOperation(EngineRequest.Inspect(listOf(allowedId))) { observation = it }
-        return BackendInspection(reply, observation?.effectiveGuarantees.orEmpty(), observation?.plannedGuarantees.orEmpty())
+        return BackendInspection(reply, observation)
     }
 
     protected fun executeOperation(

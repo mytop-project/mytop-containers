@@ -1,33 +1,60 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
+import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
-    override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request, "optional")
+    override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request, emptySet())
 
-    fun startWithSeparateKernel(request: EngineRequest.Start): ContainerLifecycleReply =
-        executeOperation(request, providerCommand(request, "required"))
+    fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
+        executeOperation(request, providerCommand(request, requirements))
 
-    private fun providerCommand(request: EngineRequest.Lifecycle, kernelRequirement: String): ProcessBuilder =
-        ProcessBuilder("/usr/bin/python3", "-I", "-c", LIFECYCLE, request.operation, allowedId, kernelRequirement)
+    private fun providerCommand(request: EngineRequest.Lifecycle, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
+        ProcessBuilder(
+            "/usr/bin/python3", "-I", "-c", LIFECYCLE, request.operation, allowedId,
+            (CompartmentGuarantee.SEPARATE_KERNEL in requirements).toString(),
+            (CompartmentGuarantee.MEDIATED_FILES in requirements).toString(),
+        )
 
     override fun decodeObservation(output: String): RuntimeObservation? {
-        val state = output.substringBefore(' ').takeIf(containerStateName::matches) ?: return null
-        val separateKernel = setOf(CompartmentGuarantee.SEPARATE_KERNEL)
-        return when (output.substringAfter(' ', "")) {
-            "active-full-system" -> RuntimeObservation(state, effectiveGuarantees = separateKernel)
-            "configured-full-system" -> RuntimeObservation(state, plannedGuarantees = separateKernel)
+        val fields = output.split(' ')
+        if (fields.size != 4 || !containerStateName.matches(fields[0])) return null
+        val state = fields[0]
+        val guarantees = when (fields[2]) {
+            "full-system" -> setOf(CompartmentGuarantee.SEPARATE_KERNEL)
+            "unconfirmed" -> emptySet()
+            else -> return null
+        }
+        val residualAuthority = when (fields[3]) {
+            "host-filesystem" -> setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH)
+            "unconfirmed" -> emptySet()
+            else -> return null
+        }
+        return when (fields[1]) {
+            "active" -> RuntimeObservation(state, effectiveGuarantees = guarantees, residualAuthority = residualAuthority)
+            "inactive" -> RuntimeObservation(state, plannedGuarantees = guarantees, plannedResidualAuthority = residualAuthority)
             "unconfirmed" -> RuntimeObservation(state)
             else -> null
         }
     }
 
     override fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
-        if (request is EngineRequest.Start && code == KERNEL_REQUIREMENT_EXIT) {
-            ContainerLifecycleReply.Unavailable("Unmet guarantee: SEPARATE_KERNEL. The enrolled domain lacks verified full-system QEMU or KVM configuration.")
+        if (request is EngineRequest.Start) {
+            when (code) {
+                KERNEL_REQUIREMENT_EXIT -> ContainerLifecycleReply.Unavailable(
+                    "Unmet guarantee: SEPARATE_KERNEL. The enrolled domain lacks verified full-system QEMU or KVM configuration.",
+                )
+                HOST_FILESYSTEM_EXIT -> ContainerLifecycleReply.Unavailable(
+                    "Unmet guarantee: MEDIATED_FILES. The enrolled VM directly maps a host directory outside Mytop file mediation.",
+                )
+                FILE_MEDIATION_UNVERIFIED_EXIT -> ContainerLifecycleReply.Unavailable(
+                    "Unmet guarantee: MEDIATED_FILES. Mytop has no verified file mediation for the enrolled VM.",
+                )
+                else -> super.failedOperation(request, code)
+            }
         } else {
             super.failedOperation(request, code)
         }
@@ -37,13 +64,15 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     private companion object {
         const val KERNEL_REQUIREMENT_EXIT = 77
+        const val HOST_FILESYSTEM_EXIT = 78
+        const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
 
         val LIFECYCLE = """
             import sys
             import xml.etree.ElementTree as xml
             import libvirt
 
-            def full_system_guest(connection, domain, *, inactive):
+            def domain_configuration(connection, domain, *, inactive):
                 try:
                     flags = libvirt.VIR_DOMAIN_XML_INACTIVE if inactive else 0
                     if inactive and domain.hasManagedSaveImage(0):
@@ -51,23 +80,35 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     else:
                         description = domain.XMLDesc(flags)
                     root = xml.fromstring(description)
-                    return (
-                        connection.getType() == "QEMU"
-                        and root.tag == "domain"
-                        and root.get("type") in ("qemu", "kvm")
-                        and root.findtext("uuid") == domain.UUIDString()
-                        and root.findtext("os/type") == "hvm"
-                    )
+                    if connection.getType() == "QEMU" and root.tag == "domain" and root.findtext("uuid") == domain.UUIDString():
+                        return root
                 except (libvirt.libvirtError, xml.ParseError):
-                    return False
+                    pass
+                return None
 
-            operation, domain_uuid, kernel_requirement = sys.argv[1:]
+            def full_system_guest(root):
+                return root is not None and root.get("type") in ("qemu", "kvm") and root.findtext("os/type") == "hvm"
+
+            def has_host_filesystem(root):
+                if root is None:
+                    return False
+                for filesystem in root.findall("./devices/filesystem"):
+                    source = filesystem.find("source")
+                    if filesystem.get("type", "mount") == "mount" and source is not None and source.get("dir"):
+                        return True
+                return False
+
+            operation, domain_uuid, require_kernel, require_files = sys.argv[1:]
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
                 domain = connection.lookupByUUIDString(domain_uuid)
                 if operation == "start":
-                    if kernel_requirement == "required" and not full_system_guest(connection, domain, inactive=True):
-                        sys.exit($KERNEL_REQUIREMENT_EXIT)
+                    if require_kernel == "true" or require_files == "true":
+                        root = domain_configuration(connection, domain, inactive=True)
+                        if require_files == "true":
+                            sys.exit($HOST_FILESYSTEM_EXIT if has_host_filesystem(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
+                        if not full_system_guest(root):
+                            sys.exit($KERNEL_REQUIREMENT_EXIT)
                     domain.create()
                 elif operation == "stop":
                     domain.shutdown()
@@ -85,11 +126,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
                     state = states.get(domain.state()[0], "unknown")
+                    root = domain_configuration(connection, domain, inactive=not active)
                     mode = "unconfirmed"
-                    if full_system_guest(connection, domain, inactive=not active):
-                        if active == domain.isActive() and (not active or active_id == domain.ID()):
-                            mode = "active-full-system" if active else "configured-full-system"
-                    print(state, mode)
+                    if root is not None and active == domain.isActive() and (not active or active_id == domain.ID()):
+                        mode = "active" if active else "inactive"
+                    kernel = "full-system" if full_system_guest(root) else "unconfirmed"
+                    filesystem = "host-filesystem" if has_host_filesystem(root) else "unconfirmed"
+                    print(state, mode, kernel, filesystem)
                 else:
                     raise ValueError("Unsupported lifecycle operation")
             finally:
