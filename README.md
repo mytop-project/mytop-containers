@@ -184,10 +184,18 @@ Append `--execution EXECUTION` to `compartment-capabilities` to require a
 match with an earlier observation. A stop, restart, or unavailable process
 observation causes the comparison to fail. This read-only identifier
 correlates observations. It does not convey permission or prove ownership
-of a display connection. Libvirt reports no reusable execution ID because
-its numeric domain ID is scoped to the active provider instance. VM serial
-and display previews compare the active domain ID within the same session
-connection before returning output.
+of a display connection.
+
+A libvirt capability report can also include an `executionId` when the
+agent observes the same active domain before and after inspection on its
+private read-only connection. The ID includes that connection's epoch
+and changes after a provider disconnect or a new domain activation.
+Append `--execution EXECUTION` to a VM serial or display preview to
+require the observed activation. The helper matches the active domain ID
+before capture and the agent checks the observation connection again
+before returning bytes. A mismatch returns unavailable. Plain captures
+remain scoped to the existing enrolled UUID and their own live connection.
+The execution ID does not attest a guest OS boot or authorize a connector.
 
 The service can handle four client requests concurrently, with up to two
 display or serial previews in flight. Lifecycle calls

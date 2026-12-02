@@ -24,15 +24,40 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeRuntimeOperation("resume", providerCommand("resume", requirements), ::activationFailure)
 
-    fun previewDisplay(compartmentId: String): DisplayPreviewReply =
+    fun previewDisplay(
+        compartmentId: String,
+        observer: LibvirtExecutionObserver,
+        expectedExecution: String?,
+    ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
-            captureLibvirtDisplay(compartmentId, allowedId, ::startRuntimeProcess)
+            withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { domainId ->
+                captureLibvirtDisplay(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+            }
         }
 
-    fun previewSerial(compartmentId: String): SerialConsoleReply =
+    fun previewSerial(
+        compartmentId: String,
+        observer: LibvirtExecutionObserver,
+        expectedExecution: String?,
+    ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
-            sampleLibvirtSerialConsole(compartmentId, allowedId, ::startRuntimeProcess)
+            withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { domainId ->
+                sampleLibvirtSerialConsole(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+            }
         }
+
+    private fun <T> withObservedExecution(
+        observer: LibvirtExecutionObserver,
+        expectedExecution: String?,
+        unavailable: (String) -> T,
+        preview: (Int?) -> T,
+    ): T {
+        if (expectedExecution == null) return preview(null)
+        val before = observer.observe(allowedId)
+        if (before == null || before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
+        val result = preview(before.domainId)
+        return if (observer.observe(allowedId) == before) result else unavailable(EXECUTION_CHANGED)
+    }
 
     private fun providerCommand(operation: String, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
         ProcessBuilder(
@@ -43,7 +68,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size != 4 || !containerStateName.matches(fields[0])) return null
+        if (fields.size != 5 || !containerStateName.matches(fields[0])) return null
         val state = fields[0]
         val guarantees = when (fields[2]) {
             "full-system" -> setOf(CompartmentGuarantee.SEPARATE_KERNEL)
@@ -56,7 +81,12 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             else -> return null
         }
         return when (fields[1]) {
-            "active" -> RuntimeObservation(state, effectiveGuarantees = guarantees, residualAuthority = residualAuthority)
+            "active" -> RuntimeObservation(
+                state,
+                effectiveGuarantees = guarantees,
+                residualAuthority = residualAuthority,
+                providerDomainId = fields[4].toIntOrNull()?.takeIf { it > 0 },
+            )
             "inactive" -> RuntimeObservation(state, plannedGuarantees = guarantees, plannedResidualAuthority = residualAuthority)
             "unconfirmed" -> RuntimeObservation(state)
             else -> null
@@ -181,7 +211,8 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                         mode = "active" if active else "inactive"
                     kernel = "full-system" if full_system_guest(root) else "unconfirmed"
                     filesystem = "host-filesystem" if has_host_filesystem(root) else "unconfirmed"
-                    print(state, mode, kernel, filesystem)
+                    observed_id = active_id if mode == "active" else "-"
+                    print(state, mode, kernel, filesystem, observed_id)
                 else:
                     raise ValueError("Unsupported lifecycle operation")
             finally:
@@ -189,3 +220,5 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         """.trimIndent()
     }
 }
+
+internal const val EXECUTION_CHANGED = "The selected execution has changed or cannot be verified. Refresh the compartment state."

@@ -36,10 +36,11 @@ internal sealed interface DisplayPreviewReply {
 internal fun captureLibvirtDisplay(
     compartmentId: String,
     instanceId: String,
+    expectedDomainId: Int?,
     startProcess: (ProcessBuilder) -> Process,
 ): DisplayPreviewReply {
     val process = try {
-        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId))
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId, expectedDomainId?.toString() ?: "-"))
     } catch (_: IOException) {
         return DisplayPreviewReply.Unavailable("Could not start the local libvirt display provider")
     }
@@ -136,13 +137,15 @@ private val SCREENSHOT = """
     import sys
     import libvirt
 
-    domain_uuid = sys.argv[1]
+    domain_uuid, expected_domain_id = sys.argv[1:]
     connection = libvirt.open("qemu:///session")
     try:
         domain = connection.lookupByUUIDString(domain_uuid)
-        if connection.getType() != "QEMU" or not domain.isActive():
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session" or not domain.isActive():
             raise RuntimeError("The enrolled QEMU VM is not active")
         active_id = domain.ID()
+        if expected_domain_id != "-" and active_id != int(expected_domain_id):
+            raise RuntimeError("The enrolled VM execution has changed")
         stream = connection.newStream(0)
         complete = False
         try:
