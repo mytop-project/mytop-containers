@@ -23,9 +23,9 @@ internal val libvirtDomainStates = """
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
-    private val executionObserver = LibvirtExecutionObserver()
+    private val executionObserver = LibvirtExecutionObserver(allowedId)
 
-    fun observeExecution(): VmExecution? = executionObserver.observe(allowedId)
+    fun observeExecution(): VmExecution? = executionObserver.observe()
 
     override fun close() = executionObserver.close()
 

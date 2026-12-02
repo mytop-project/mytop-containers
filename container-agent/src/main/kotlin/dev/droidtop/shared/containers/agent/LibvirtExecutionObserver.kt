@@ -16,7 +16,7 @@ import kotlin.concurrent.withLock
 internal data class VmExecution(val id: String, val domainId: Int)
 
 /** Active QEMU IDs are meaningful only while this private provider connection is alive. */
-internal class LibvirtExecutionObserver : Closeable {
+internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Closeable {
     private data class Session(val process: Process, val epoch: UUID)
 
     private val lock = ReentrantLock()
@@ -24,8 +24,8 @@ internal class LibvirtExecutionObserver : Closeable {
     private var retiring: Process? = null
     private var closed = false
 
-    fun observe(enrolledUuid: String): VmExecution? {
-        // A sibling VM may be checking its activation at the same time.
+    fun observe(): VmExecution? {
+        // Another request may be checking this VM at the same time.
         // Allow a brief handoff without blocking behind a stalled provider indefinitely.
         val acquired = try {
             lock.tryLock(1200, TimeUnit.MILLISECONDS)
@@ -43,7 +43,7 @@ internal class LibvirtExecutionObserver : Closeable {
             val line = FutureTask { readDomainId(process) }
             try {
                 thread(name = "libvirt-execution-observer", isDaemon = true) { line.run() }
-                process.outputStream.write("$enrolledUuid\n".toByteArray(Charsets.US_ASCII))
+                process.outputStream.write('\n'.code)
                 process.outputStream.flush()
                 val response = line.get(1200, TimeUnit.MILLISECONDS)
                 if (response == "-") return null
@@ -79,7 +79,7 @@ internal class LibvirtExecutionObserver : Closeable {
     }
 
     private fun openSession(): Session = Session(
-        ProcessBuilder("/usr/bin/python3", "-I", "-u", "-c", OBSERVE_EXECUTION)
+        ProcessBuilder("/usr/bin/python3", "-I", "-u", "-c", OBSERVE_EXECUTION, enrolledUuid)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start(),
         UUID.randomUUID(),
     )
@@ -110,12 +110,12 @@ private val OBSERVE_EXECUTION = """
     import sys
     import libvirt
 
+    uuid = sys.argv[1]
     connection = libvirt.openReadOnly("qemu:///session")
     try:
         if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The observer could not identify the local QEMU session")
-        for request in sys.stdin:
-            uuid = request.rstrip("\n")
+        for _ in sys.stdin:
             try:
                 domain = connection.lookupByUUIDString(uuid)
                 active_id = domain.ID() if domain.UUIDString() == uuid and domain.isActive() else -1
