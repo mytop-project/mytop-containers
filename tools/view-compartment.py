@@ -89,10 +89,21 @@ def open_view(args, libvirt):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("compartment")
-    parser.add_argument("instance")
-    parser.add_argument("execution")
+    parser.add_argument("--available", action="store_true", help="check that the graphical viewer dependencies are installed")
+    parser.add_argument("compartment", nargs="?")
+    parser.add_argument("instance", nargs="?")
+    parser.add_argument("execution", nargs="?")
     args = parser.parse_args()
+    if args.available:
+        try:
+            import gi
+            gi.require_version("Gtk", "3.0")
+            gi.require_version("GtkVnc", "2.0")
+        except (ImportError, ValueError):
+            return 1
+        return 0
+    if not all((args.compartment, args.instance, args.execution)):
+        parser.error("specify a compartment ID, VM UUID, and execution ID")
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", args.compartment):
         parser.error("use an enrolled compartment ID")
     if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", args.instance):

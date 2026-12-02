@@ -415,8 +415,9 @@ that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
 
-The optional Fedora package `mytop-container-agent-vm-display` provides
-`mytop-view-compartment ID UUID EXECUTION`. Use the execution ID from the
+The optional Fedora package `mytop-container-agent-vm` provides
+`mytop-view-compartment ID UUID EXECUTION`. Install `gtk-vnc2` and
+`python3-gobject` to enable live viewing. Use the execution ID from the
 VM's capability report. The command verifies the enrollment before and
 after opening a private libvirt socket and closes the view if a later
 verification fails. The VM must expose exactly one VNC graphics backend.

@@ -23,30 +23,19 @@ Requires:       python3
 Requires:       python3-libvirt
 Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
+Suggests:       gtk-vnc2
+Suggests:       python3-gobject
 
 %description vm
 Pulls in the local libvirt QEMU providers and virsh for managing virtual
 machines in the Mytop user's libvirt session.
-
-%package vm-display
-Summary:        Optional view-only Wayland display for Mytop session VMs
-Requires:       %{name}-vm = %{version}-%{release}
-Requires:       gtk-vnc2
-Requires:       gtk3
-Requires:       python3-gobject
-
-%description vm-display
-Opens the live VNC display of an enrolled VM on a private libvirt socket
-while the Mytop container agent confirms the selected execution.
 
 %prep
 %setup -q -n mytop-container-agent
 
 %install
 install -d %{buildroot}%{_libexecdir}/%{name} %{buildroot}%{_bindir}
-cp -a bin lib %{buildroot}%dir %{_libexecdir}/%{name}
-%{_libexecdir}/%{name}/bin/
-%{_libexecdir}/%{name}/lib/
+cp -a bin lib %{buildroot}%{_libexecdir}/%{name}/
 rm %{buildroot}%{_libexecdir}/%{name}/bin/*.bat
 ln -s ../libexec/%{name}/bin/%{name} %{buildroot}%{_bindir}/%{name}
 install -d %{buildroot}%{_userunitdir}
@@ -75,15 +64,13 @@ grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
 %files
 %license LICENSE
 %{_bindir}/%{name}
-%{_libexecdir}/%{name}/
+%dir %{_libexecdir}/%{name}
+%{_libexecdir}/%{name}/bin/
+%{_libexecdir}/%{name}/lib/
 %{_userunitdir}/%{name}.service
 
 %files vm
 %license LICENSE
 %{_bindir}/mytop-check-running-compartments
-
-
-%files vm-display
-%license LICENSE
 %{_bindir}/mytop-view-compartment
 %{_libexecdir}/%{name}/viewer/
