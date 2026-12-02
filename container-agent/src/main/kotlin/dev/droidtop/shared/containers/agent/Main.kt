@@ -43,7 +43,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | check-inventory | --help]"
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
@@ -54,6 +54,8 @@ fun main(args: Array<String>) {
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE to inspect runtime reachability and isolation.")
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
+        println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
+        println("Use check-inventory to check the configuration before starting the service.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -86,6 +88,13 @@ fun main(args: Array<String>) {
                 require(args.size <= 2) { USAGE }
                 val reply = queryManagedContainer(args.getOrNull(1)?.let { Path.of(it) })
                 println(json.encodeToString(ManagedContainer.serializer(), reply))
+            }
+            "check-inventory" -> {
+                require(args.size == 1) { USAGE }
+                val runtime = currentUserRuntime()
+                val compartments = configuredCompartments(runtime.uid, System.getenv("MYTOP_PODMAN_CONTAINER_ID") != null)
+                encodeCompartmentInventory(compartments)
+                println("Inventory valid: ${compartments.size} compartments.")
             }
             "compartments" -> {
                 require(args.size <= 2) { USAGE }
@@ -224,11 +233,15 @@ private fun printLifecycleReply(reply: ContainerLifecycleReply) {
     }
 }
 
+private fun encodeCompartmentInventory(compartments: List<Compartment>): String {
+    val record = json.encodeToString(compartments)
+    require(record.toByteArray(Charsets.UTF_8).size < MAX_REPLY_BYTES) { "Compartment list exceeds the reply limit" }
+    return record
+}
+
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
-    val compartmentFile = System.getenv("MYTOP_COMPARTMENTS_FILE")
-    val compartments = compartmentFile?.let { readCompartments(Path.of(it)) }.orEmpty()
-    require(backend == null || compartmentFile == null) { "Configure either compartments or a legacy managed container" }
-    require(runtime.uid != 0L || compartments.isEmpty()) { "Compartment runtimes require a non-root service user" }
+    val compartments = configuredCompartments(runtime.uid, backend != null)
+    val compartmentRecord = encodeCompartmentInventory(compartments)
     val bindings = compartments.associate { compartment ->
         val executor = when (compartment.runtime.backend) {
             CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(compartment.runtime.instanceId)
@@ -236,8 +249,6 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
         }
         compartment.id to Pair(compartment, executor)
     }
-    val compartmentRecord = json.encodeToString(compartments)
-    require(compartmentRecord.toByteArray(Charsets.UTF_8).size < MAX_REPLY_BYTES) { "Compartment list exceeds the reply limit" }
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
     } else {

@@ -65,8 +65,11 @@ information produces an `unavailable` reply.
 
 ### Compartment inventory
 
-Set `MYTOP_COMPARTMENTS_FILE` to the absolute path of a JSON array of
-compartment definitions. Each definition contains an `id`, a display
+Save the JSON array of compartment definitions at
+`$XDG_CONFIG_HOME/mytop/compartments.json`, or at
+`$HOME/.config/mytop/compartments.json` when `XDG_CONFIG_HOME` is unset
+or relative. The service continues with no configured compartments if
+the default file is absent. Each definition contains an `id`, a display
 `name`, a `runtime` with `backend` and `instanceId`, and an optional
 `requiredGuarantees` array. Use `ROOTLESS_PODMAN` with the full Podman container ID, or
 `LIBVIRT_QEMU_SESSION` with the canonical lowercase domain UUID from the
@@ -79,19 +82,27 @@ hardware-accelerated guests, or use `libvirt-daemon-qemu` for software
 emulation. The RPM marks these as suggestions so a Podman-only installation
 can omit them.
 
-For the packaged user service, set `MYTOP_COMPARTMENTS_FILE` in a
-`systemctl --user edit mytop-container-agent.service` drop-in. Use an
-absolute path readable by the session user:
+For another location, set `MYTOP_COMPARTMENTS_FILE` in a
+`systemctl --user edit mytop-container-agent.service` drop-in. The explicit
+path must exist and be absolute. The file must be a regular file owned
+by the service user and protected from writes by other users. Its
+containing path must also be protected from changes by other users:
 
 ```ini
 [Service]
-Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/compartments.json
+Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/custom-compartments.json
 ```
 
-Restart the service to load changes. Run `mytop-container-agent compartments`
-to read the inventory. Use `compartment-inspect`, `compartment-start`, and
+Run `mytop-container-agent check-inventory` before restarting the service.
+The check reads the invoking user's environment. If you configured a
+service-only override, supply the same environment variable when running
+the check. Restart the service to load changes, then run
+`mytop-container-agent compartments` to read the loaded inventory. Use
+`compartment-inspect`, `compartment-start`, and
 `compartment-stop` with the durable compartment ID. Leave the legacy
-single-container setting unset when using the inventory. The service
+single-container setting unset when using the inventory. An explicit
+legacy container setting takes precedence over the default inventory and
+cannot be combined with an explicit inventory override. The service
 resolves runtime IDs from the inventory and refuses to start compartments
 whose required guarantees it cannot establish. Rootless Podman shares
 the host kernel. The libvirt provider recognizes a separate guest kernel
