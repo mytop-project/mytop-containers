@@ -25,7 +25,15 @@ internal class LibvirtExecutionObserver : Closeable {
     private var closed = false
 
     fun observe(enrolledUuid: String): VmExecution? {
-        if (!lock.tryLock()) return null
+        // A sibling VM may be checking its activation at the same time.
+        // Allow a brief handoff without blocking behind a stalled provider indefinitely.
+        val acquired = try {
+            lock.tryLock(1200, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+        if (!acquired) return null
         try {
             if (closed || retiring?.isAlive == true) return null
             retiring = null
