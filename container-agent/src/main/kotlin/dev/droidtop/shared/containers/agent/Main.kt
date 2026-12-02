@@ -46,7 +46,7 @@ private const val MAX_STATUS_OVERVIEWS = 1
 // Leave room for independent requests across two containers and two VMs
 // even when every long-running preview and inventory status slot is occupied.
 private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS
-private const val PREVIEWS_BUSY = "Two VM previews are already open. Try again after one finishes."
+private const val PREVIEWS_BUSY = "Two VM captures are in progress. Wait a moment and try again."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
