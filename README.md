@@ -360,17 +360,27 @@ remote-input authority.
 Carabiner's compartment connector needs a provider-authenticated
 connection tied to one live execution of the enrolled workload. The
 existing `window_capture_grant` takes an already selected Wayland toplevel
-and gives its consumer a private view-only connection. It tracks one active
-grant and assumes the compositor has already selected the target. It has
-no workload identity input.
+and gives its consumer a private view-only connection. The staged Carabiner
+session can run up to four independent grants with separate trusted launchers.
+Each grant owns its client and capture interfaces. The compositor still
+selects the toplevel using desktop focus and has no workload identity input.
 
 For compartment windows, a session supervisor can hand Carabiner one end
 of a fresh private socket and bind the other end to the verified connector
 for that execution. Before granting capture, Carabiner can associate each
 toplevel with that exact connection. Wayland titles, application IDs,
 client-supplied compartment IDs, and Unix user IDs shared by several
-workloads cannot establish that association. Concurrent captures also need
-independent grant state so revoking one workload leaves the other active.
+workloads cannot establish that association. The connector must bind
+each workload execution to its own grant so revoking one leaves the others
+active.
+
+To verify the compositor half, open two distinct supported windows on
+the same workspace, start a share for each, and verify each trusted client
+can see only its own window. Close one and check the second continues.
+Reopen the first and confirm the new connection has a fresh grant. Then
+use **Ctrl+Super+Shift+S** and verify both clients lose capture. Repeat
+with a session lock. Continue to the four-workload acceptance case only
+after the provider connector can select these grants by execution.
 
 Each permission must identify the operation, authenticated recipient and
 live session. Revoke it on connector disconnect, workload exit, or
