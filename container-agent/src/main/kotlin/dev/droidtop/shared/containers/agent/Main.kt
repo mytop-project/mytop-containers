@@ -654,12 +654,12 @@ private fun servePeer(
             writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), reply))
             return
         }
-        inventory.withSnapshot { snapshot ->
+        val record = inventory.withSnapshot { snapshot ->
             val bindings = snapshot.bindings
             if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
                 // Keep workers available for lifecycle and inventory requests while previews run.
                 val allowed = previewSlots.tryAcquire()
-                val record = try {
+                return@withSnapshot try {
                     val arguments = command.substringAfter(' ')
                     if (command.startsWith("compartment-display ")) {
                         json.encodeToString(
@@ -687,11 +687,8 @@ private fun servePeer(
                 } finally {
                     if (allowed) previewSlots.release()
                 }
-                key.interestOps(SelectionKey.OP_WRITE)
-                writeRecord(peer, selector, record)
-                return@withSnapshot
             }
-            val record = when (command) {
+            when (command) {
                 "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
                 "compartments" -> snapshot.record
@@ -715,9 +712,9 @@ private fun servePeer(
                     )
                 }
             }
-            key.interestOps(SelectionKey.OP_WRITE)
-            writeRecord(peer, selector, record)
         }
+        key.interestOps(SelectionKey.OP_WRITE)
+        writeRecord(peer, selector, record)
     }
 }
 
