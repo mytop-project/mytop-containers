@@ -258,10 +258,20 @@ to pause and resume each one while confirming the other three stay running.
 The check attempts to resume any pause it confirms. Add
 `--restart-vm ID` to stop and start one of the two disposable VMs and verify
 that an old execution is refused for display, serial, isolation details,
-Stop and Pause. The check pauses the replacement VM to verify stale
-Resume and then restores it.
-If graceful shutdown fails or
-another workload changes state, inspect the four workloads before retrying.
+the live-view lease, Stop and Pause. The check pauses the replacement VM to
+verify stale Resume and then restores it. It binds the restart to the selected
+VM execution from the initial check. If graceful shutdown fails or another
+workload changes state, inspect the four workloads before retrying.
+
+In a Lavender session with Carabiner and the live viewer dependencies below,
+add `--open-live-views`. The command leaves two display windows and two
+read-only serial windows open. Carabiner confirms that each window mapped
+for its selected execution. Check each window for its guest's marker,
+then close one and confirm the other three remain active. To check revocation
+on VM exit, share views from both VMs, stop one disposable VM, and confirm
+that its two views close and its share ends while the other VM's views and
+share keep running. The command itself checks window admission and execution
+identity. Guest content and share revocation require observation in the session.
 
 Use four disposable workloads in the same login session as the agent: two
 rootless Podman containers that stay running, and two QEMU session VMs
