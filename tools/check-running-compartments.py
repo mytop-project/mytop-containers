@@ -140,24 +140,25 @@ def check_lifecycle(baseline, vm_rows, vms):
         require_same_vm_executions(vm_rows, vms)
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
-    podman = next(row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN")
-    pair = (podman, vm_rows[0])
+    podman_rows = [row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN"]
+    pairs = ((podman_rows[0], vm_rows[0]), tuple(podman_rows), tuple(vm_rows))
     with ThreadPoolExecutor(max_workers=2) as workers:
-        pauses = [workers.submit(lifecycle, "pause", row, executions.get(row["id"])) for row in pair]
-        try:
-            for pause in pauses:
-                pause.result()
-            wait_for_states(baseline, {row["id"]: "paused" for row in pair})
-        finally:
-            resumes = [
-                workers.submit(lifecycle, "resume", row, executions.get(row["id"]))
-                for row, pause in zip(pair, pauses) if pause.exception() is None
-            ]
-            for resume in resumes:
-                resume.result()
-    wait_for_states(baseline, {row["id"]: "running" for row in pair})
-    require_same_vm_executions(vm_rows, vms)
-    print("Concurrent container and VM lifecycle requests left both siblings running.")
+        for pair in pairs:
+            pauses = [workers.submit(lifecycle, "pause", row, executions.get(row["id"])) for row in pair]
+            try:
+                for pause in pauses:
+                    pause.result()
+                wait_for_states(baseline, {row["id"]: "paused" for row in pair})
+            finally:
+                resumes = [
+                    workers.submit(lifecycle, "resume", row, executions.get(row["id"]))
+                    for row, pause in zip(pair, pauses) if pause.exception() is None
+                ]
+                for resume in resumes:
+                    resume.result()
+            wait_for_states(baseline, {row["id"]: "running" for row in pair})
+            require_same_vm_executions(vm_rows, vms)
+            print(f"Concurrent lifecycle requests for {pair[0]['id']} and {pair[1]['id']} left both siblings running.")
 
 
 def check_vm_restart(baseline, vm_id, vm_rows, vms):
