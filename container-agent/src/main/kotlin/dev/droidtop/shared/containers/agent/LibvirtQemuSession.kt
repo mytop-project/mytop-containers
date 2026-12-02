@@ -250,7 +250,11 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     raise RuntimeError("The provider did not confirm the enrolled VM UUID")
                 if operation in ("start", "resume"):
                     if require_kernel == "true" or require_files == "true":
+                        if operation == "resume" and expected_domain_id != "-":
+                            domain = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         root = domain_configuration(connection, domain, inactive=operation == "start")
+                        if operation == "resume" and expected_domain_id != "-":
+                            domain = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         if require_files == "true":
                             exposures = filesystem_exposures(root)
                             if "host-filesystem" in exposures:
