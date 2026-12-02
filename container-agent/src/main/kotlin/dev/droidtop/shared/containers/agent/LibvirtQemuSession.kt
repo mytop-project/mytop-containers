@@ -46,9 +46,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         expectedExecution: String?,
     ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { domainId ->
-                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, domainId, ::startRuntimeProcess)) {
-                    is DisplayPreviewReply.Captured -> reply.copy(executionId = expectedExecution)
+            withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { execution ->
+                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                    is DisplayPreviewReply.Captured -> reply.copy(executionId = execution.id)
                     is DisplayPreviewReply.Unavailable -> reply
                 }
             }
@@ -60,9 +60,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         expectedExecution: String?,
     ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { domainId ->
-                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, domainId, ::startRuntimeProcess)) {
-                    is SerialConsoleReply.Captured -> reply.copy(executionId = expectedExecution)
+            withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { execution ->
+                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                    is SerialConsoleReply.Captured -> reply.copy(executionId = execution.id)
                     is SerialConsoleReply.Unavailable -> reply
                 }
             }
@@ -72,12 +72,12 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         observer: LibvirtExecutionObserver,
         expectedExecution: String?,
         unavailable: (String) -> T,
-        preview: (Int?) -> T,
+        preview: (VmExecution) -> T,
     ): T {
-        if (expectedExecution == null) return preview(null)
         val before = observer.observe(allowedId)
-        if (before == null || before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
-        val result = preview(before.domainId)
+        if (before == null) return unavailable("Could not verify the active VM execution. Refresh its status.")
+        if (expectedExecution != null && before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
+        val result = preview(before)
         return if (observer.observe(allowedId) == before) result else unavailable(EXECUTION_CHANGED)
     }
 

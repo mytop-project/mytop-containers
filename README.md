@@ -210,8 +210,9 @@ and changes after a provider disconnect or a new domain activation.
 Append `--execution EXECUTION` to a VM serial or display preview to
 require the observed activation. The helper matches the active domain ID
 before capture and the agent checks the observation connection again
-before returning bytes. A mismatch returns unavailable. Plain captures
-remain scoped to the existing enrolled UUID and their own live connection.
+before returning bytes. A mismatch returns unavailable. A preview without
+an explicit execution ID binds to the active execution observed at request
+time. Every successful preview reports the verified execution ID.
 The execution ID does not attest a guest OS boot or authorize a connector.
 
 The service can handle four client requests concurrently, with up to two
