@@ -260,11 +260,15 @@ Start with all four workloads stopped.
    old execution ID. Expect an unavailable reply. Verify a preview with the
    other VM's existing execution ID still succeeds. Refresh the restarted
    VM's capabilities and verify a preview works with its new execution ID.
-6. After the concurrent test, enroll a stopped disposable compartment with
-   an unmet requirement. For example, require `SEPARATE_KERNEL` for a
-   rootless Podman container and reload the inventory. Confirm the report
-   identifies the unmet requirement and start is refused. Unenroll it and
-   check that the underlying workload still exists and is stopped.
+6. Stop one of the two enrolled Podman containers and record its
+   compartment ID, name and full runtime ID. Add `SEPARATE_KERNEL` with
+   `set-requirements` and reload. Confirm the report identifies the unmet
+   requirement, Start is refused, and the other three are still running.
+   Unenroll the test container and check in Podman that its original runtime
+   ID still exists and remains stopped. Re-enroll that same runtime with
+   its original compartment ID and name without the test requirement,
+   reload, and restart it. Verify that one status reply shows all four
+   workloads running before continuing.
 7. With all four running again, pause the VM that already requires
    `SEPARATE_KERNEL`. Add `MEDIATED_FILES` with `set-requirements` and reload.
    Confirm both rules appear in `requiredGuarantees` and that
