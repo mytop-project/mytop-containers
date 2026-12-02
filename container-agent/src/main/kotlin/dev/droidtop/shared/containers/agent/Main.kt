@@ -659,9 +659,9 @@ private fun servePeer(
             if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
                 // Keep workers available for lifecycle and inventory requests while previews run.
                 val allowed = previewSlots.tryAcquire()
-                try {
+                val record = try {
                     val arguments = command.substringAfter(' ')
-                    val record = if (command.startsWith("compartment-display ")) {
+                    if (command.startsWith("compartment-display ")) {
                         json.encodeToString(
                             DisplayPreviewReply.serializer(),
                             if (allowed) {
@@ -684,11 +684,11 @@ private fun servePeer(
                             },
                         )
                     }
-                    key.interestOps(SelectionKey.OP_WRITE)
-                    writeRecord(peer, selector, record)
                 } finally {
                     if (allowed) previewSlots.release()
                 }
+                key.interestOps(SelectionKey.OP_WRITE)
+                writeRecord(peer, selector, record)
                 return@withSnapshot
             }
             val record = when (command) {
