@@ -391,6 +391,19 @@ is limited to 8 MiB and at most 4096 × 2160 pixels, with each side at most
 4096 pixels. The operation provides no input, continuous capture, guest
 compositor metadata, or graphics endpoint.
 
+To bind either preview to the VM execution you inspected, take
+`executionId` from `compartment-capabilities ID UUID` and pass it explicitly:
+
+```sh
+mytop-container-agent compartment-display ID UUID --execution EXECUTION
+mytop-container-agent compartment-console ID UUID --execution EXECUTION
+```
+
+In each captured reply, check that `compartmentId`, `instanceId`, and
+`executionId` match the corresponding capability report before decoding
+the content. If the VM has restarted, refresh its capabilities and use the
+new execution ID. Keep each VM's IDs with its own capture files.
+
 Serial and display previews share the enrolled VM's operation lock with
 its lifecycle requests. A competing request for that VM receives a
 retryable busy response. Operations on another VM can proceed
