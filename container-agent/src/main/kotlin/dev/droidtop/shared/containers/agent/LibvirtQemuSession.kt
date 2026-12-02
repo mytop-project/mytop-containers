@@ -27,6 +27,21 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     fun observeExecution(): VmExecution? = executionObserver.observe()
 
+    override fun inspectRuntime(): BackendInspection =
+        withRuntimeOperation({ BackendInspection(ContainerLifecycleReply.Failed(it), null) }) {
+            val before = observeExecution()
+            val inspection = super.inspectRuntime()
+            val observation = inspection.observation ?: return@withRuntimeOperation inspection
+            if (observation.providerDomainId == null) {
+                if (observation.state == "shutoff") executionObserver.invalidateActivation()
+                return@withRuntimeOperation inspection
+            }
+            val execution = before?.takeIf {
+                it.domainId == observation.providerDomainId && observeExecution() == it
+            }
+            inspection.copy(observation = observation.copy(executionId = execution?.id))
+        }
+
     override fun close() = executionObserver.close()
 
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())

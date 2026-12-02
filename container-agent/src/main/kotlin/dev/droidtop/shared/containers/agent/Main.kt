@@ -764,17 +764,9 @@ private fun compartmentCapabilities(
     if (expectedExecution != null && (vm == null || !isContainerId(expectedExecution))) {
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
-    val before = vm?.observeExecution()
-    if (expectedExecution != null && before?.id != expectedExecution) {
-        return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
-    }
     val inspection = backend.inspectRuntime()
     val observation = inspection.observation
-    val executionId = if (vm != null) {
-        before?.takeIf { it.domainId == observation?.providerDomainId && vm.observeExecution() == it }?.id
-    } else {
-        observation?.executionId
-    }
+    val executionId = observation?.executionId
     if (expectedExecution != null && executionId != expectedExecution) {
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
