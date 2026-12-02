@@ -136,6 +136,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         FILE_MEDIATION_UNVERIFIED_EXIT -> ContainerLifecycleReply.Unavailable(
             "Unmet guarantee: MEDIATED_FILES. Mytop has no verified file mediation for the enrolled VM.",
         )
+        EXTERNAL_FILESYSTEM_EXIT -> ContainerLifecycleReply.Unavailable(
+            "Unmet guarantee: MEDIATED_FILES. The enrolled VM uses an external filesystem service outside verified Mytop file mediation.",
+        )
         NOT_RESUMABLE_EXIT -> ContainerLifecycleReply.Unavailable(
             "The enrolled VM is no longer paused or suspended. Refresh its status.",
         )
@@ -151,6 +154,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val KERNEL_REQUIREMENT_EXIT = 77
         const val HOST_FILESYSTEM_EXIT = 78
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
+        const val EXTERNAL_FILESYSTEM_EXIT = 80
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
         const val NOT_STOPPABLE_EXIT = 83
@@ -214,7 +218,12 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     if require_kernel == "true" or require_files == "true":
                         root = domain_configuration(connection, domain, inactive=operation == "start")
                         if require_files == "true":
-                            sys.exit($HOST_FILESYSTEM_EXIT if "host-filesystem" in filesystem_exposures(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
+                            exposures = filesystem_exposures(root)
+                            if "host-filesystem" in exposures:
+                                sys.exit($HOST_FILESYSTEM_EXIT)
+                            if "external-filesystem" in exposures:
+                                sys.exit($EXTERNAL_FILESYSTEM_EXIT)
+                            sys.exit($FILE_MEDIATION_UNVERIFIED_EXIT)
                         if not full_system_guest(root):
                             sys.exit($KERNEL_REQUIREMENT_EXIT)
                     if operation == "start":
