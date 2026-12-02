@@ -45,12 +45,15 @@ internal abstract class ProcessLifecycleBackend(
     protected fun executeOperation(
         request: EngineRequest.Lifecycle,
         processBuilder: ProcessBuilder = command(request),
+        confirmsOutput: (String) -> Boolean = { true },
         onInspect: (RuntimeObservation) -> Unit = {},
     ): ContainerLifecycleReply {
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
         }
-        return executeRuntimeOperation(request.operation, processBuilder, { failedOperation(request, it) }, onInspect = onInspect)
+        return executeRuntimeOperation(
+            request.operation, processBuilder, { failedOperation(request, it) }, confirmsOutput, onInspect,
+        )
     }
 
     protected fun executeRuntimeOperation(

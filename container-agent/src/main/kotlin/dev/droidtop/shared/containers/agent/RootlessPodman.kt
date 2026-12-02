@@ -27,6 +27,9 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         return localPodmanCommand(args + listOf("--", allowedId))
     }
 
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply =
+        executeOperation(request, confirmsOutput = { request is EngineRequest.Inspect || it == allowedId })
+
     override fun pause(): ContainerLifecycleReply =
         changePauseState("pause", "pause", "running")
 
