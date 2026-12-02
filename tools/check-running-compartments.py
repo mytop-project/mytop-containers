@@ -109,7 +109,18 @@ def check_vm_restart(baseline, vm_id, vm_rows):
     before = vm_execution(selected)
     other = vm_execution(sibling)
     lifecycle("stop", selected, before[2])
-    wait_for_state(baseline, vm_id, "shutoff", timeout=60)
+    try:
+        wait_for_state(baseline, vm_id, "shutoff", timeout=60)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        # A sibling failure can abort the check after the selected guest stops.
+        # Restore only the original binding and preserve the verification error.
+        try:
+            current = statuses({vm_id}).get(vm_id)
+            if current and current["runtime"] == selected["runtime"] and current["state"] == "shutoff":
+                lifecycle("start", selected)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"Could not restore {vm_id} after the restart check failed: {error}", file=sys.stderr)
+        raise
     lifecycle("start", selected)
     wait_for_state(baseline, vm_id, "running")
     after = vm_execution(selected)
