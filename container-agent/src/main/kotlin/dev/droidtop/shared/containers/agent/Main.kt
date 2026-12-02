@@ -73,6 +73,7 @@ fun main(args: Array<String>) {
         println("Use check-inventory to check the configuration before starting the service.")
         println("Use discover BACKEND to list local workloads available for enrollment.")
         println("Use enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]... to enroll an existing Podman container or libvirt VM.")
+        println("Use set-requirements ID BACKEND INSTANCE [--require GUARANTEE]... to replace the rules for an enrolled workload.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -118,11 +119,7 @@ fun main(args: Array<String>) {
                 require(args.size >= 5 && (args.size - 5) % 2 == 0) {
                     "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]..."
                 }
-                val requirements = args.drop(5).chunked(2).map { (flag, name) ->
-                    require(flag == "--require") { "Expected --require GUARANTEE after the runtime ID" }
-                    CompartmentGuarantee.entries.firstOrNull { it.name == name }
-                        ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
-                }.toSet()
+                val requirements = parseRequirements(args.drop(5))
                 val runtime = inventoryEditingUser()
                 val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]), requirements)
                 val provider = compartmentBackend(compartment.runtime)
@@ -136,6 +133,17 @@ fun main(args: Array<String>) {
                 require(failure == null) { "Could not verify the workload: $failure" }
                 enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
                 println(json.encodeToString(InventoryEditReply(compartment.id, compartment.runtime.instanceId)))
+            }
+            "set-requirements" -> {
+                require(args.size >= 4 && (args.size - 4) % 2 == 0) {
+                    "Usage: mytop-container-agent set-requirements ID BACKEND INSTANCE [--require GUARANTEE]..."
+                }
+                val id = args[1].also(::validateCompartmentId)
+                val expected = parseCompartmentRuntime(args[2], args[3])
+                val requirements = parseRequirements(args.drop(4))
+                val runtime = inventoryEditingUser()
+                setCompartmentRequirements(id, expected, requirements, runtime.uid) { encodeCompartmentInventory(it) }
+                println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "unenroll" -> {
                 require(args.size == 4) { "Usage: mytop-container-agent unenroll ID BACKEND INSTANCE" }
@@ -372,6 +380,13 @@ private fun inventoryEditingUser(): UserRuntime {
 
 private fun parseCompartmentRuntime(backendName: String, instanceId: String): CompartmentRuntime =
     CompartmentRuntime(parseCompartmentBackend(backendName), instanceId)
+
+private fun parseRequirements(flags: List<String>): Set<CompartmentGuarantee> =
+    flags.chunked(2).map { (flag, name) ->
+        require(flag == "--require") { "Expected --require GUARANTEE after the runtime ID" }
+        CompartmentGuarantee.entries.firstOrNull { it.name == name }
+            ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
+    }.toSet()
 
 private fun parseCompartmentBackend(name: String): CompartmentBackend =
     CompartmentBackend.entries.firstOrNull { it.name == name }

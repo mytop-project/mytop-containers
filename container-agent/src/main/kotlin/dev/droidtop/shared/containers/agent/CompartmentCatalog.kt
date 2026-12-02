@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -91,6 +92,20 @@ internal fun unenrollCompartment(
         "Compartment $id is bound to a different runtime. Refresh the compartment list before removing it."
     }
     current - enrolled
+}
+
+internal fun setCompartmentRequirements(
+    id: String,
+    expectedRuntime: CompartmentRuntime,
+    requirements: Set<CompartmentGuarantee>,
+    ownerUid: Long,
+    validateReply: (List<Compartment>) -> Unit,
+) = updateInventory(ownerUid, createDefaultDirectory = false, validateReply = validateReply) { current ->
+    val enrolled = current.firstOrNull { it.id == id } ?: error("Compartment ID $id is not enrolled")
+    require(enrolled.runtime == expectedRuntime) {
+        "Compartment $id is bound to a different runtime. Refresh the compartment list before changing its requirements."
+    }
+    current.map { if (it.id == id) it.copy(requiredGuarantees = requirements) else it }
 }
 
 /** Serialize inventory changes so every writer sees the latest committed records. */
