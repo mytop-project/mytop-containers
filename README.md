@@ -25,8 +25,10 @@ systemd user unit. The `mytop-container-tools` package adds the **Mytop
 Containers** desktop launcher. After installing the packages, configure
 the per-user inventory below or enroll an existing workload in Mytop
 Containers. Start the service from the desktop recovery menu or with
-`systemctl --user start mytop-container-agent.service`, and restart it
-after an inventory change. The Fedora package selects Java 21 or newer.
+`systemctl --user start mytop-container-agent.service`. On agents that
+support live reload, apply inventory changes with
+`mytop-container-agent reload-inventory`. The Fedora package selects Java
+21 or newer.
 
 ### Running from source
 
@@ -79,10 +81,17 @@ service user's local `qemu:///session`. Configure the same user and session
 for provisioning and lifecycle operations. The VM provider needs
 `/usr/bin/python3`, the distro's `python3-libvirt` binding, and a working
 libvirt QEMU session. Each runtime can appear in the inventory only once.
-On Fedora, install `python3-libvirt` and `libvirt-daemon-kvm` for
-hardware-accelerated guests, or use `libvirt-daemon-qemu` for software
-emulation. The RPM marks these as suggestions so a Podman-only installation
-can omit them.
+On Fedora, install the optional `mytop-container-agent-vm` RPM from the
+Mytop Unstable repository to add VM support. It installs the Python binding,
+`virsh`, and a QEMU daemon provider. For hardware acceleration, select
+Fedora's `libvirt-daemon-kvm` package. Fedora's `libvirt-daemon-qemu` can
+run software-emulated guests. The base `mytop-container-agent` RPM is
+sufficient for Podman-only use.
+
+As the same desktop user that runs Mytop Containers, check the provider
+with `virsh --connect qemu:///session list --all`. Create or import the VM
+into this session, then discover it in Mytop Containers. VMs defined in
+the separate `qemu:///system` connection do not appear in this inventory.
 
 For another location, set `MYTOP_COMPARTMENTS_FILE` in a
 `systemctl --user edit mytop-container-agent.service` drop-in. The explicit

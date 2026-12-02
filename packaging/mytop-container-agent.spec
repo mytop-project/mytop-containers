@@ -10,12 +10,22 @@ BuildRequires:  systemd-rpm-macros
 Requires:       java-headless >= 21
 Requires:       podman
 Requires:       systemd
-Suggests:       python3-libvirt
-Suggests:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
+Suggests:       %{name}-vm
 
 %description
 Mytop user-session lifecycle service and client for rootless Podman
 containers and optional libvirt QEMU session virtual machines.
+
+%package vm
+Summary:        Optional libvirt QEMU support for the Mytop container agent
+Requires:       %{name} = %{version}-%{release}
+Requires:       python3-libvirt
+Requires:       libvirt-client
+Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
+
+%description vm
+Pulls in the local libvirt QEMU providers and virsh for managing virtual
+machines in the Mytop user's libvirt session.
 
 %prep
 %setup -q -n mytop-container-agent
@@ -34,3 +44,6 @@ sed 's|^ExecStart=[^ ]*|ExecStart=%{_bindir}/%{name}|' \
 %{_bindir}/%{name}
 %{_libexecdir}/%{name}/
 %{_userunitdir}/%{name}.service
+
+%files vm
+%license LICENSE
