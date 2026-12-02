@@ -434,12 +434,13 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
         ::encodeCompartmentInventory,
         ::compartmentBackend,
     )
-    val temporaryDirectory = if (requestedSocket == null) {
-        Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
-    } else {
-        null
-    }
+    var temporaryDirectory: Path? = null
     try {
+        temporaryDirectory = if (requestedSocket == null) {
+            Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
+        } else {
+            null
+        }
         val socket = endpointInRuntime(runtime, requestedSocket ?: checkNotNull(temporaryDirectory).resolve("agent.sock"))
         ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { listener ->
             // Binding is exclusive. Never unlink a path on startup, even after a crash.
@@ -509,8 +510,12 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             }
         }
     } finally {
-        // A failed startup can leave an empty temporary directory.
-        temporaryDirectory?.let { runCatching { Files.deleteIfExists(it) } }
+        try {
+            // Startup can fail before the listener registers a shutdown hook.
+            inventory.close()
+        } finally {
+            temporaryDirectory?.let { runCatching { Files.deleteIfExists(it) } }
+        }
     }
 }
 
