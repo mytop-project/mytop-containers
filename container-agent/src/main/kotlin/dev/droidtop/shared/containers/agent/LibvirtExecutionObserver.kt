@@ -118,7 +118,7 @@ private val OBSERVE_EXECUTION = """
             uuid = request.rstrip("\n")
             try:
                 domain = connection.lookupByUUIDString(uuid)
-                active_id = domain.ID() if domain.isActive() else -1
+                active_id = domain.ID() if domain.UUIDString() == uuid and domain.isActive() else -1
             except libvirt.libvirtError as error:
                 if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
                     raise
