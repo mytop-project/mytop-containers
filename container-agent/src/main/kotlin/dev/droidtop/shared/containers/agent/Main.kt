@@ -764,7 +764,7 @@ private fun compartmentCapabilities(
     if (expectedExecution != null && (vm == null || !isContainerId(expectedExecution))) {
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
-    val inspection = backend.inspectRuntime()
+    val inspection = vm?.inspectExecution(expectedExecution) ?: backend.inspectRuntime()
     val observation = inspection.observation
     val executionId = observation?.executionId
     if (expectedExecution != null && executionId != expectedExecution) {
