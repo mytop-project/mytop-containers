@@ -39,6 +39,13 @@ install -d %{buildroot}%{_userunitdir}
 sed 's|^ExecStart=[^ ]*|ExecStart=%{_bindir}/%{name}|' \
     share/systemd/user/%{name}.service > %{buildroot}%{_userunitdir}/%{name}.service
 
+%check
+test -x %{buildroot}%{_bindir}/%{name}
+grep -Fx 'ExecStart=%{_bindir}/%{name} --listen %%t/mytop-container-agent/agent.sock' \
+    %{buildroot}%{_userunitdir}/%{name}.service
+grep -Fx 'RuntimeDirectory=mytop-container-agent' %{buildroot}%{_userunitdir}/%{name}.service
+grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
+
 %files
 %license LICENSE
 %{_bindir}/%{name}
