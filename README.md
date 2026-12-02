@@ -245,7 +245,9 @@ data to the terminal. With disposable workloads, add `--exercise-lifecycle`
 to pause and resume each one while confirming the other three stay running.
 The check attempts to resume any pause it confirms. Add
 `--restart-vm ID` to stop and start one of the two disposable VMs and verify
-that the old execution cannot be captured. If graceful shutdown fails or
+that the old execution cannot be captured, paused, or resumed. The check
+pauses the replacement VM to verify stale Resume and then restores it.
+If graceful shutdown fails or
 another workload changes state, inspect the four workloads before retrying.
 
 Use four disposable workloads in the same login session as the agent: two
