@@ -10,9 +10,12 @@ BuildRequires:  systemd-rpm-macros
 Requires:       java-headless >= 21
 Requires:       podman
 Requires:       systemd
+Suggests:       python3-libvirt
+Suggests:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
 
 %description
-Mytop's local container lifecycle service and client for rootless Podman.
+Mytop user-session lifecycle service and client for rootless Podman
+containers and optional libvirt QEMU session virtual machines.
 
 %prep
 %setup -q -n mytop-container-agent

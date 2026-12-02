@@ -74,6 +74,19 @@ service user's local `qemu:///session`. Configure the same user and session
 for provisioning and lifecycle operations. The VM provider needs
 `/usr/bin/python3`, the distro's `python3-libvirt` binding, and a working
 libvirt QEMU session. Each runtime can appear in the inventory only once.
+On Fedora, install `python3-libvirt` and `libvirt-daemon-kvm` for
+hardware-accelerated guests, or use `libvirt-daemon-qemu` for software
+emulation. The RPM marks these as suggestions so a Podman-only installation
+can omit them.
+
+For the packaged user service, set `MYTOP_COMPARTMENTS_FILE` in a
+`systemctl --user edit mytop-container-agent.service` drop-in. Use an
+absolute path readable by the session user:
+
+```ini
+[Service]
+Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/compartments.json
+```
 
 Restart the service to load changes. Run `mytop-container-agent compartments`
 to read the inventory. Use `compartment-inspect`, `compartment-start`, and
