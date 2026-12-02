@@ -25,6 +25,7 @@ internal sealed interface DisplayPreviewReply {
         val instanceId: String,
         val mimeType: String,
         val imageBase64: String,
+        val executionId: String? = null,
     ) : DisplayPreviewReply
 
     @Serializable

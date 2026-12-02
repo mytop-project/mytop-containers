@@ -231,6 +231,9 @@ fun main(args: Array<String>) {
                     ) {
                         throw UnconfirmedAgentReply("The agent returned a different VM or unsupported display image")
                     }
+                    if (reply is DisplayPreviewReply.Captured && executionId != null && reply.executionId != executionId) {
+                        throw UnconfirmedAgentReply("The agent did not confirm the selected VM execution for the display preview")
+                    }
                     println(record)
                     if (reply is DisplayPreviewReply.Unavailable) exitProcess(2)
                 } else {
@@ -241,6 +244,9 @@ fun main(args: Array<String>) {
                     }
                     if (reply is SerialConsoleReply.Captured && (reply.compartmentId != id || reply.instanceId != instanceId)) {
                         throw UnconfirmedAgentReply("The agent returned output for a different compartment or VM")
+                    }
+                    if (reply is SerialConsoleReply.Captured && executionId != null && reply.executionId != executionId) {
+                        throw UnconfirmedAgentReply("The agent did not confirm the selected VM execution for the serial preview")
                     }
                     println(json.encodeToString(SerialConsoleReply.serializer(), reply))
                     if (reply is SerialConsoleReply.Unavailable) exitProcess(2)

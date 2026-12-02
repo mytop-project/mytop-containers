@@ -14,6 +14,7 @@ internal sealed interface SerialConsoleReply {
         val compartmentId: String,
         val instanceId: String,
         val outputBase64: String,
+        val executionId: String? = null,
     ) : SerialConsoleReply
 
     @Serializable

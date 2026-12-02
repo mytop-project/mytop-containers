@@ -47,7 +47,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
             withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { domainId ->
-                captureLibvirtDisplay(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, domainId, ::startRuntimeProcess)) {
+                    is DisplayPreviewReply.Captured -> reply.copy(executionId = expectedExecution)
+                    is DisplayPreviewReply.Unavailable -> reply
+                }
             }
         }
 
@@ -58,7 +61,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
             withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { domainId ->
-                sampleLibvirtSerialConsole(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, domainId, ::startRuntimeProcess)) {
+                    is SerialConsoleReply.Captured -> reply.copy(executionId = expectedExecution)
+                    is SerialConsoleReply.Unavailable -> reply
+                }
             }
         }
 
