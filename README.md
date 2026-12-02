@@ -379,8 +379,9 @@ the same workspace, start a share for each, and verify each trusted client
 can see only its own window. Close one and check the second continues.
 Reopen the first and confirm the new connection has a fresh grant. Then
 use **Ctrl+Super+Shift+S** and verify both clients lose capture. Repeat
-with a session lock. Continue to the four-workload acceptance case only
-after the provider connector can select these grants by execution.
+with a session lock. The local four-workload acceptance case above can
+run independently. To verify routed captures, repeat the isolation checks
+using windows that the provider connector binds to their executions.
 
 Each permission must identify the operation, authenticated recipient and
 live session. Revoke it on connector disconnect, workload exit, or
