@@ -180,6 +180,7 @@ def check_vm_restart(baseline, vm_id, vm_rows):
             lifecycle("resume", selected, after[2])
     wait_for_state(baseline, vm_id, "running")
     print(f"Restarting {vm_id} changed its execution while its siblings kept running.")
+    return after
 
 
 def check_serial_markers(vms, samples, markers):
@@ -261,10 +262,11 @@ def main():
     if options.exercise_lifecycle:
         check_lifecycle(running, vm_rows, vms)
     if options.restart_vm:
-        check_vm_restart(running, options.restart_vm, vm_rows)
+        replacement = check_vm_restart(running, options.restart_vm, vm_rows)
+        vms = [replacement if vm[0] == options.restart_vm else vm for vm in vms]
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
     if options.open_live_views:
-        vms = [vm_execution(row) for row in vm_rows]
+        require_same_vm_executions(vm_rows, vms)
         with ThreadPoolExecutor(max_workers=2) as workers:
             for serial in (False, True):
                 list(workers.map(lambda vm: open_live_view(vm, serial=serial), vms))
