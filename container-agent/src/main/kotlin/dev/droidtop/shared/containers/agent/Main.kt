@@ -74,6 +74,7 @@ fun main(args: Array<String>) {
         println("Use discover BACKEND to list local workloads available for enrollment.")
         println("Use enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]... to enroll an existing Podman container or libvirt VM.")
         println("Use set-requirements ID BACKEND INSTANCE [--require GUARANTEE]... to replace the rules for an enrolled workload.")
+        println("Use set-requirements ID BACKEND INSTANCE --add GUARANTEE or --remove GUARANTEE to change one rule.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -140,9 +141,21 @@ fun main(args: Array<String>) {
                 }
                 val id = args[1].also(::validateCompartmentId)
                 val expected = parseCompartmentRuntime(args[2], args[3])
-                val requirements = parseRequirements(args.drop(4))
+                val flag = args.getOrNull(4)
+                val update: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> =
+                    if (flag == "--add" || flag == "--remove") {
+                        require(args.size == 6) { "Specify exactly one rule with --add or --remove" }
+                        val rule = parseRequirement(args[5])
+                        val change: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> =
+                            { current -> if (flag == "--add") current + rule else current - rule }
+                        change
+                    } else {
+                        val requirements = parseRequirements(args.drop(4))
+                        val replace: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> = { requirements }
+                        replace
+                    }
                 val runtime = inventoryEditingUser()
-                setCompartmentRequirements(id, expected, requirements, runtime.uid) { encodeCompartmentInventory(it) }
+                setCompartmentRequirements(id, expected, update, runtime.uid) { encodeCompartmentInventory(it) }
                 println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "unenroll" -> {
@@ -384,9 +397,12 @@ private fun parseCompartmentRuntime(backendName: String, instanceId: String): Co
 private fun parseRequirements(flags: List<String>): Set<CompartmentGuarantee> =
     flags.chunked(2).map { (flag, name) ->
         require(flag == "--require") { "Expected --require GUARANTEE after the runtime ID" }
-        CompartmentGuarantee.entries.firstOrNull { it.name == name }
-            ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
+        parseRequirement(name)
     }.toSet()
+
+private fun parseRequirement(name: String): CompartmentGuarantee =
+    CompartmentGuarantee.entries.firstOrNull { it.name == name }
+        ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
 
 private fun parseCompartmentBackend(name: String): CompartmentBackend =
     CompartmentBackend.entries.firstOrNull { it.name == name }

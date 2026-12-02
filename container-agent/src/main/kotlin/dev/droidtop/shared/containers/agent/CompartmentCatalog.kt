@@ -97,7 +97,7 @@ internal fun unenrollCompartment(
 internal fun setCompartmentRequirements(
     id: String,
     expectedRuntime: CompartmentRuntime,
-    requirements: Set<CompartmentGuarantee>,
+    update: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee>,
     ownerUid: Long,
     validateReply: (List<Compartment>) -> Unit,
 ) = updateInventory(ownerUid, createDefaultDirectory = false, validateReply = validateReply) { current ->
@@ -105,7 +105,7 @@ internal fun setCompartmentRequirements(
     require(enrolled.runtime == expectedRuntime) {
         "Compartment $id is bound to a different runtime. Refresh the compartment list before changing its requirements."
     }
-    current.map { if (it.id == id) it.copy(requiredGuarantees = requirements) else it }
+    current.map { if (it.id == id) it.copy(requiredGuarantees = update(it.requiredGuarantees)) else it }
 }
 
 /** Serialize inventory changes so every writer sees the latest committed records. */
