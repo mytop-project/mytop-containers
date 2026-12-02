@@ -137,7 +137,18 @@ the reload is rejected. Requests already accepted can finish using their
 original binding. Runtime provider locks survive a reload for continuing
 workloads and retired workloads with pending requests. Changes to which
 file the systemd service uses still need a service restart.
-To add required guarantees, edit the saved inventory before reloading.
+To change a single requirement for an enrolled workload, use the same
+binding as enrollment and reload the inventory:
+
+```sh
+mytop-container-agent set-requirements dev-vm LIBVIRT_QEMU_SESSION DOMAIN_UUID --add SEPARATE_KERNEL
+mytop-container-agent reload-inventory
+mytop-container-agent compartment-capabilities dev-vm DOMAIN_UUID
+```
+
+The capabilities reply should list the rule under `requiredGuarantees`.
+Use `--remove SEPARATE_KERNEL` to clear that rule while keeping any others.
+Policy edits take effect on future starts and resumes after reload.
 
 Run `mytop-container-agent check-inventory` before applying changes.
 The check reads the invoking user's environment. If you configured a
@@ -169,9 +180,12 @@ enrollment and see its effective guarantees, recorded residual authority,
 and requirements unmet in the current runtime. An inactive VM can list
 `SEPARATE_KERNEL` under `plannedGuarantees` after the next-start check.
 Only active VM evidence appears under `effectiveGuarantees`. Libvirt XML
-with a direct host directory mount, including a read-only mount, reports
-`HOST_FILESYSTEM_PASSTHROUGH` under active `residualAuthority` or under
-`plannedResidualAuthority` for an inactive VM. A start that requires
+with a direct host directory mount, including a read-only mount, and
+Podman with a host bind mount report `HOST_FILESYSTEM_PASSTHROUGH`.
+Libvirt filesystem devices backed by an external socket report
+`EXTERNAL_FILESYSTEM_SERVICE`. Active evidence appears under
+`residualAuthority`, and configured startup access appears under
+`plannedResidualAuthority`. A start that requires
 `MEDIATED_FILES` refuses a directly mapped host directory and also refuses
 when no file mediation has been verified. The report shares no host
 directory paths. An empty residual-authority set leaves any other
