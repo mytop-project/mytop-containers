@@ -96,9 +96,10 @@ private val LIBVIRT_DISCOVERY = """
     sys.stdout.reconfigure(encoding="utf-8")
     connection = libvirt.openReadOnly("qemu:///session")
     try:
-        if connection.getType() != "QEMU":
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
-        for domain in connection.listAllDomains(0)[:${MAX_WORKLOADS + 1}]:
+        found = 0
+        for domain in connection.listAllDomains(0):
             try:
                 name = domain.name().replace("\n", " ").replace("\r", " ")[:128]
                 instance_id = domain.UUIDString()
@@ -107,6 +108,9 @@ private val LIBVIRT_DISCOVERY = """
                     continue
                 raise
             print(instance_id, name)
+            found += 1
+            if found > $MAX_WORKLOADS:
+                break
     finally:
         connection.close()
 """.trimIndent()
