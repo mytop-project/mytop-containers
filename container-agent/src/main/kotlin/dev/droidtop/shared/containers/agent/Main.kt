@@ -405,20 +405,27 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
-                    workers.shutdownNow()
                     try {
                         listener.close()
-                        try {
-                            workers.awaitTermination(2, TimeUnit.SECONDS)
-                        } catch (_: InterruptedException) {
-                            // Still retire the socket so a later start can bind it.
-                            Thread.currentThread().interrupt()
-                        }
-                        executionObserver.close()
-                        if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
-                        temporaryDirectory?.let { Files.deleteIfExists(it) }
                     } catch (error: IOException) {
-                        System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
+                        System.err.println("mytop-container-agent: could not close the listener: ${error.message}")
+                    }
+                    workers.shutdownNow()
+                    try {
+                        workers.awaitTermination(2, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        // Still retire the socket so a later start can bind it.
+                        Thread.currentThread().interrupt()
+                    }
+                    try {
+                        executionObserver.close()
+                    } finally {
+                        try {
+                            if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
+                            temporaryDirectory?.let { Files.deleteIfExists(it) }
+                        } catch (error: IOException) {
+                            System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
+                        }
                     }
                 }
             }, "mytop-container-agent-cleanup")
