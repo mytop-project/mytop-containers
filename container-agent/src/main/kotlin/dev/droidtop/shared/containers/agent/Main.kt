@@ -760,7 +760,14 @@ private fun compartmentCapabilities(
         return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
     val vm = backend as? LibvirtQemuSession
+    val expectedExecution = fields.getOrNull(2)
+    if (expectedExecution != null && (vm == null || !isContainerId(expectedExecution))) {
+        return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
+    }
     val before = vm?.observeExecution()
+    if (expectedExecution != null && before?.id != expectedExecution) {
+        return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
+    }
     val inspection = backend.inspectRuntime()
     val observation = inspection.observation
     val executionId = if (vm != null) {
@@ -768,8 +775,7 @@ private fun compartmentCapabilities(
     } else {
         observation?.executionId
     }
-    val expectedExecution = fields.getOrNull(2)
-    if (expectedExecution != null && (!isContainerId(expectedExecution) || executionId != expectedExecution)) {
+    if (expectedExecution != null && executionId != expectedExecution) {
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
     val baseline = capabilitiesFor(runtime)
