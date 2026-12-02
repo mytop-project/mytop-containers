@@ -842,6 +842,7 @@ private fun writeRecord(peer: SocketChannel, selector: Selector, record: String)
     val bytes = ByteBuffer.wrap((record + "\n").toByteArray(Charsets.UTF_8))
     val deadline = System.nanoTime() + IO_TIMEOUT_NS
     while (bytes.hasRemaining()) {
+        if (System.nanoTime() - deadline >= 0) return false
         if (peer.write(bytes) == 0 && !waitReady(selector, deadline)) return false
     }
     return true
@@ -852,6 +853,7 @@ private fun readRecord(peer: SocketChannel, selector: Selector, maxBytes: Int, t
     val deadline = System.nanoTime() + timeout
     var checked = 0
     while (bytes.hasRemaining()) {
+        if (System.nanoTime() - deadline >= 0) return null
         when (peer.read(bytes)) {
             -1 -> return null
             0 -> if (!waitReady(selector, deadline)) return null
