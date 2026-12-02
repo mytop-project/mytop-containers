@@ -212,7 +212,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     root = domain_configuration(connection, domain, inactive=not active)
                     mode = "unconfirmed"
                     current = connection.lookupByUUIDString(domain_uuid)
-                    if root is not None and active == current.isActive() and (not active or active_id == current.ID()):
+                    same_execution = active == current.isActive() and (not active or active_id == current.ID())
+                    if not same_execution:
+                        state = "unknown"
+                    elif root is not None:
                         mode = "active" if active else "inactive"
                     kernel = "full-system" if full_system_guest(root) else "unconfirmed"
                     filesystem = "host-filesystem" if has_host_filesystem(root) else "unconfirmed"
