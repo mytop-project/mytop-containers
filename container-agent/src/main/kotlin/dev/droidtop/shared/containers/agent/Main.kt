@@ -34,6 +34,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import jdk.net.ExtendedSocketOptions.SO_PEERCRED
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
@@ -57,6 +58,7 @@ fun main(args: Array<String>) {
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
         println("Use check-inventory to check the configuration before starting the service.")
+        println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -89,6 +91,28 @@ fun main(args: Array<String>) {
                 require(args.size <= 2) { USAGE }
                 val reply = queryManagedContainer(args.getOrNull(1)?.let { Path.of(it) })
                 println(json.encodeToString(ManagedContainer.serializer(), reply))
+            }
+            "enroll" -> {
+                require(args.size == 5) { "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE" }
+                val runtime = currentUserRuntime()
+                require(runtime.uid != 0L) { "Enroll workloads as the non-root session user" }
+                require(System.getenv("MYTOP_PODMAN_CONTAINER_ID") == null) {
+                    "Remove the legacy MYTOP_PODMAN_CONTAINER_ID setting before enrolling compartments"
+                }
+                val backend = CompartmentBackend.entries.firstOrNull { it.name == args[3] }
+                    ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
+                val compartment = Compartment(args[1], args[2], CompartmentRuntime(backend, args[4]))
+                val provider = compartmentBackend(compartment.runtime)
+                val inspect = provider.execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                val failure = when (inspect) {
+                    is ContainerLifecycleReply.Completed -> null
+                    is ContainerLifecycleReply.Invalid -> inspect.reason
+                    is ContainerLifecycleReply.Unavailable -> inspect.reason
+                    is ContainerLifecycleReply.Failed -> inspect.reason
+                }
+                require(failure == null) { "Could not verify the workload: $failure" }
+                enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                println(json.encodeToString(EnrollmentReply(compartment.id, compartment.runtime.instanceId)))
             }
             "check-inventory" -> {
                 require(args.size == 1) { USAGE }
@@ -254,21 +278,29 @@ private fun printLifecycleReply(reply: ContainerLifecycleReply) {
     }
 }
 
+@Serializable
+private data class EnrollmentReply(
+    val compartmentId: String,
+    val instanceId: String,
+    val restartRequired: Boolean = true,
+)
+
 private fun encodeCompartmentInventory(compartments: List<Compartment>): String {
     val record = json.encodeToString(compartments)
     require(record.toByteArray(Charsets.UTF_8).size < MAX_REPLY_BYTES) { "Compartment list exceeds the reply limit" }
     return record
 }
 
+private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
+    CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(runtime.instanceId)
+    CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(runtime.instanceId)
+}
+
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
     val compartments = configuredCompartments(runtime.uid, backend != null)
     val compartmentRecord = encodeCompartmentInventory(compartments)
     val bindings = compartments.associate { compartment ->
-        val executor = when (compartment.runtime.backend) {
-            CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(compartment.runtime.instanceId)
-            CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(compartment.runtime.instanceId)
-        }
-        compartment.id to Pair(compartment, executor)
+        compartment.id to Pair(compartment, compartmentBackend(compartment.runtime))
     }
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))

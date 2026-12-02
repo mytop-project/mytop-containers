@@ -1,10 +1,19 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermissions
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private const val FILE_TYPE_MASK = 0xf000
@@ -28,15 +37,8 @@ private fun absoluteEnvironmentPath(name: String): Path? =
 private fun readCompartments(path: Path, ownerUid: Long, optional: Boolean = false): List<Compartment> {
     require(path.isAbsolute && path.fileName != null) { "Use an absolute compartment configuration file path" }
     val bytes = try {
-        val directory = path.parent
-        checkInventoryDirectories(directory, ownerUid, allowSymlinks = true)
-        val resolvedDirectory = directory.toRealPath()
-        checkInventoryDirectories(resolvedDirectory, ownerUid, allowSymlinks = false)
-        val file = resolvedDirectory.resolve(path.fileName)
-        val metadata = inventoryMetadata(file)
-        require(metadata.type == REGULAR_FILE && metadata.uid == ownerUid && !metadata.sharedWritable) {
-            "The compartment configuration at $file must be a regular file owned by the service user without group or other write permissions"
-        }
+        val file = trustedInventoryDirectory(path.parent, ownerUid).resolve(path.fileName)
+        requirePrivateInventoryFile(file, ownerUid)
         Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(MAX_INVENTORY_BYTES + 1) }
     } catch (error: NoSuchFileException) {
         if (optional) return emptyList()
@@ -59,6 +61,93 @@ internal fun configuredCompartments(ownerUid: Long, hasLegacyContainer: Boolean)
     }
     require(ownerUid != 0L || compartments.isEmpty()) { "Compartment runtimes require a non-root service user" }
     return compartments
+}
+
+/** Add a record to the same inventory the service reads. Other enroll commands serialize on the lock file. */
+internal fun enrollCompartment(
+    compartment: Compartment,
+    ownerUid: Long,
+    validateReply: (List<Compartment>) -> Unit,
+) {
+    val explicit = System.getenv("MYTOP_COMPARTMENTS_FILE")
+    val path = explicit?.let { Path.of(it) } ?: defaultCompartmentInventory()
+    require(path.isAbsolute && path.fileName != null) { "Use an absolute compartment configuration file path" }
+    val directory = try {
+        if (explicit == null) createInventoryDirectory(path.parent, ownerUid)
+        else trustedInventoryDirectory(path.parent, ownerUid)
+    } catch (error: NoSuchFileException) {
+        throw IOException("Create a user-owned inventory directory at ${path.parent} before enrolling", error)
+    }
+    val metadata = inventoryMetadata(directory)
+    require(metadata.uid == ownerUid && !metadata.sharedWritable) {
+        "The enrollment directory $directory must be owned by you without group or other write permissions"
+    }
+    val file = directory.resolve(path.fileName)
+    val lockPath = directory.resolve(".${path.fileName}.lock")
+    openInventoryLock(lockPath, ownerUid).use { lockFile ->
+        val lock = lockFile.tryLock() ?: error("Another enrollment is updating the inventory. Try again.")
+        lock.use {
+            val current = readCompartments(file, ownerUid, optional = true)
+            require(current.none { it.id == compartment.id }) { "Compartment ID ${compartment.id} is already enrolled" }
+            val previous = current.firstOrNull { it.runtime == compartment.runtime }
+            require(previous == null) { "This runtime is already enrolled as ${previous?.id}" }
+            val updated = current + compartment
+            validateReply(updated)
+            val bytes = (Json.encodeToString(updated) + "\n").toByteArray(Charsets.UTF_8)
+            require(bytes.size <= MAX_INVENTORY_BYTES) { "Compartment configuration exceeds 8 KiB" }
+
+            val tempFile = Files.createTempFile(directory, ".enrollment-", ".tmp", ownerOnlyFilePermissions)
+            try {
+                FileChannel.open(tempFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { output ->
+                    val buffer = ByteBuffer.wrap(bytes)
+                    while (buffer.hasRemaining()) output.write(buffer)
+                    output.force(true)
+                }
+                Files.move(tempFile, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (error: AtomicMoveNotSupportedException) {
+                throw IOException("The inventory directory does not support atomic updates. Choose a local path.", error)
+            } finally {
+                Files.deleteIfExists(tempFile)
+            }
+        }
+    }
+}
+
+private val ownerOnlyFilePermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+private val ownerOnlyDirectoryPermissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+
+private fun openInventoryLock(path: Path, ownerUid: Long): FileChannel = try {
+    FileChannel.open(path, setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS), ownerOnlyFilePermissions)
+} catch (_: FileAlreadyExistsException) {
+    requirePrivateInventoryFile(path, ownerUid)
+    FileChannel.open(path, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+}
+
+private fun createInventoryDirectory(directory: Path, ownerUid: Long): Path = try {
+    trustedInventoryDirectory(directory, ownerUid)
+} catch (error: NoSuchFileException) {
+    val parent = directory.parent ?: throw error
+    val resolved = createInventoryDirectory(parent, ownerUid).resolve(directory.fileName)
+    try {
+        Files.createDirectory(resolved, ownerOnlyDirectoryPermissions)
+    } catch (_: FileAlreadyExistsException) {
+        // Another enrollment created it. Validate it before using it.
+    }
+    trustedInventoryDirectory(resolved, ownerUid)
+}
+
+private fun trustedInventoryDirectory(directory: Path, ownerUid: Long): Path {
+    checkInventoryDirectories(directory, ownerUid, allowSymlinks = true)
+    val resolved = directory.toRealPath()
+    checkInventoryDirectories(resolved, ownerUid, allowSymlinks = false)
+    return resolved
+}
+
+private fun requirePrivateInventoryFile(file: Path, ownerUid: Long) {
+    val metadata = inventoryMetadata(file)
+    require(metadata.type == REGULAR_FILE && metadata.uid == ownerUid && !metadata.sharedWritable) {
+        "The compartment configuration at $file must be a regular file owned by the service user without group or other write permissions"
+    }
 }
 
 private fun checkInventoryDirectories(directory: Path, ownerUid: Long, allowSymlinks: Boolean) {

@@ -93,6 +93,23 @@ containing path must also be protected from changes by other users:
 Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/custom-compartments.json
 ```
 
+Enroll an existing workload from your session without editing JSON:
+
+```sh
+mytop-container-agent enroll work "Work environment" ROOTLESS_PODMAN CONTAINER_ID
+mytop-container-agent enroll dev-vm "Development VM" LIBVIRT_QEMU_SESSION DOMAIN_UUID
+```
+
+Use a full ID from `podman ps -a --no-trunc` or a domain UUID from
+`virsh --connect qemu:///session list --all --uuid`. The enrollment command
+checks the workload through its provider, then adds it to the selected
+inventory. It creates missing default directories, or uses an existing
+per-user directory for an explicit inventory. It preserves existing
+records, rejects duplicate IDs and runtimes, and never starts a workload.
+Concurrent enrollment commands use a lock and can be retried if busy.
+After a successful enrollment, restart the user service to load it.
+To add required guarantees, edit the saved inventory before restarting.
+
 Run `mytop-container-agent check-inventory` before restarting the service.
 The check reads the invoking user's environment. If you configured a
 service-only override, supply the same environment variable when running
