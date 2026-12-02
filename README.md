@@ -63,6 +63,38 @@ filesystems, whether controllers could be read for the agent's current cgroup, a
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply.
 
+### Compartment inventory
+
+Set `MYTOP_COMPARTMENTS_FILE` to the absolute path of a JSON array of
+compartment definitions. Each definition contains an `id`, a display
+`name`, a `runtime` with `backend` and `instanceId`, and an optional
+`requiredGuarantees` array. Use `ROOTLESS_PODMAN` with the full Podman container ID, or
+`LIBVIRT_QEMU_SESSION` with the canonical lowercase domain UUID from the
+service user's local `qemu:///session`. Configure the same user and session
+for provisioning and lifecycle operations. The VM provider needs
+`/usr/bin/python3`, the distro's `python3-libvirt` binding, and a working
+libvirt QEMU session. Each runtime can appear in the inventory only once.
+
+Restart the service to load changes. Run `mytop-container-agent compartments`
+to read the inventory. Use `compartment-inspect`, `compartment-start`, and
+`compartment-stop` with the durable compartment ID. Leave the legacy
+single-container setting unset when using the inventory. The service
+resolves runtime IDs from the inventory and refuses to start compartments
+whose required guarantees it cannot establish. Neither provider currently
+attests guarantees. Rootless Podman shares the host kernel.
+
+The service can handle four client requests concurrently. Lifecycle calls
+against different enrolled runtimes can run in parallel. Calls against the
+same runtime are serialized by rejecting competing operations. A successful
+VM stop means libvirt accepted a graceful shutdown request. Inspect the VM
+until its state is `shutoff` to confirm completion.
+
+To validate independent management, enroll two running-capable rootless
+Podman containers and two QEMU session VMs that support guest shutdown. Start
+all four concurrently and inspect each until it reports `running`. Stop
+each in turn, check its state, and confirm the other three are unaffected
+before restarting it and proceeding to the next compartment.
+
 ### Rootless Podman lifecycle
 
 Provision a container separately in the session user's rootless Podman store. To opt in,
@@ -90,7 +122,7 @@ absolute path. The backend does not expose container provisioning, exec or mount
 Lifecycle clients print a typed JSON reply. Exit status 0 indicates Podman completed the
 operation, 1 indicates invalid input or transport failure, 2 indicates an unavailable backend,
 and 3 indicates a failed or timed-out Podman operation. A timeout can leave the state unconfirmed.
-The service handles up to four client connections concurrently. Podman operations
+The service handles up to four client connections concurrently. Operations on the legacy managed container
 run one at a time, so a competing lifecycle request returns a retryable failure.
 For details about a rejected operation, see the service log with
 `journalctl --user -u mytop-container-agent.service`.

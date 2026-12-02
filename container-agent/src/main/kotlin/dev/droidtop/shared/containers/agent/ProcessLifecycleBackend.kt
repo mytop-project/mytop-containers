@@ -1,0 +1,98 @@
+package dev.droidtop.shared.containers.agent
+
+import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
+import dev.droidtop.shared.containers.engine.EngineRequest
+import java.io.IOException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.thread
+
+private const val MAX_OUTPUT = 4096
+
+/** A bounded subprocess provider with one operation in flight per runtime. */
+internal abstract class ProcessLifecycleBackend(
+    final override val allowedId: String,
+    private val providerName: String,
+) : ManagedContainerBackend {
+    private val operationLock = ReentrantLock()
+    private var activeProcess: Process? = null
+
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+        if (request.containers.singleOrNull() != allowedId) {
+            return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
+        }
+        if (!operationLock.tryLock()) {
+            return ContainerLifecycleReply.Failed("A $providerName operation is already running. Try again after it completes")
+        }
+        return try {
+            if (activeProcess?.isAlive == true) {
+                ContainerLifecycleReply.Failed("The previous $providerName process is still stopping. Try again once it exits")
+            } else {
+                activeProcess = null
+                runOperation(request)
+            }
+        } finally {
+            operationLock.unlock()
+        }
+    }
+
+    protected abstract fun command(request: EngineRequest.Lifecycle): ProcessBuilder
+
+    protected abstract fun inspectState(output: String): String?
+
+    protected abstract fun failureReason(request: EngineRequest.Lifecycle): String
+
+    private fun runOperation(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+        val operation = request.operation
+        val process = try {
+            command(request)
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+        } catch (_: IOException) {
+            return ContainerLifecycleReply.Unavailable("Could not start the local $providerName provider")
+        }
+
+        activeProcess = process
+        val output = FutureTask {
+            process.inputStream.use { stream ->
+                stream.readNBytes(MAX_OUTPUT + 1).also { if (it.size > MAX_OUTPUT) process.destroyForcibly() }
+            }
+        }
+        try {
+            process.outputStream.close()
+            thread(name = "runtime-output", isDaemon = true) { output.run() }
+            val timeoutSeconds = if (request is EngineRequest.Inspect) 5L else 25L
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                return ContainerLifecycleReply.Failed("$providerName timed out. The runtime state is unconfirmed")
+            }
+            val bytes = output.get(1, TimeUnit.SECONDS)
+            if (bytes.size > MAX_OUTPUT) return ContainerLifecycleReply.Failed("$providerName exceeded the output limit")
+            val code = process.exitValue()
+            if (code != 0) {
+                return ContainerLifecycleReply.Failed(failureReason(request), code)
+            }
+            val state = if (operation == "inspect") {
+                inspectState(bytes.toString(Charsets.UTF_8).trim())
+                    ?: return ContainerLifecycleReply.Failed("$providerName returned an invalid runtime state")
+            } else null
+            return ContainerLifecycleReply.Completed(operation, allowedId, state)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return ContainerLifecycleReply.Failed("The $providerName request was interrupted. Refresh the runtime state before retrying")
+        } catch (_: TimeoutException) {
+            return ContainerLifecycleReply.Failed("$providerName output did not close. The runtime state is unconfirmed")
+        } catch (_: java.util.concurrent.ExecutionException) {
+            return ContainerLifecycleReply.Failed("Could not read ${providerName}'s result. The runtime state is unconfirmed")
+        } catch (_: IOException) {
+            return ContainerLifecycleReply.Failed("Could not exchange data with $providerName")
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+            // Forced termination is asynchronous. Leave the process tracked
+            // until it exits so a retry cannot overlap the previous operation.
+            if (!process.isAlive) activeProcess = null
+            output.cancel(true)
+        }
+    }
+}

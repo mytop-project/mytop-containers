@@ -1,5 +1,9 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentBackend
+import dev.droidtop.shared.containers.engine.CompartmentCapabilities
+import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
@@ -27,6 +31,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import jdk.net.ExtendedSocketOptions.SO_PEERCRED
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
 
@@ -35,7 +40,7 @@ private const val MAX_REPLY_BYTES = 16 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container) [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
+private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | --help]"
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
@@ -43,6 +48,7 @@ private val json = Json { encodeDefaults = true }
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
+        println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID for configured compartments.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -76,18 +82,33 @@ fun main(args: Array<String>) {
                 val reply = queryManagedContainer(args.getOrNull(1)?.let { Path.of(it) })
                 println(json.encodeToString(ManagedContainer.serializer(), reply))
             }
+            "compartments" -> {
+                require(args.size <= 2) { USAGE }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val entries = json.decodeFromString<List<Compartment>>(exchange(runtime, socket, "compartments", IO_TIMEOUT_NS))
+                println(json.encodeToString(entries))
+            }
+            "compartment-start", "compartment-inspect", "compartment-stop" -> {
+                require(args.size in 2..3 && Regex("[a-z][a-z0-9-]{0,63}").matches(args.last())) {
+                    "Specify one compartment ID, optionally preceded by the socket path"
+                }
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val budget = if (args[0] == "compartment-inspect") 10L else 30L
+                val record = exchange(runtime, socket, "${args[0]} ${args.last()}", budget * 1_000_000_000L)
+                val reply = decodeLifecycleReply(record)
+                val operation = args[0].removePrefix("compartment-")
+                if (reply is ContainerLifecycleReply.Completed) {
+                    validateLifecycleReply(reply, operation)
+                }
+                printLifecycleReply(reply)
+            }
             "start", "inspect", "stop" -> {
                 require(args.size in 2..3 && isContainerId(args.last())) { "Specify one full lowercase container ID, optionally preceded by the socket path" }
                 val socket = if (args.size == 3) Path.of(args[1]) else null
                 val request = checkNotNull(lifecycleRequest(args[0], args.last()))
-                val reply = executeLinuxContainerRequest(request, socket)
-                println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
-                when (reply) {
-                    is ContainerLifecycleReply.Completed -> Unit
-                    is ContainerLifecycleReply.Invalid -> exitProcess(1)
-                    is ContainerLifecycleReply.Unavailable -> exitProcess(2)
-                    is ContainerLifecycleReply.Failed -> exitProcess(3)
-                }
+                printLifecycleReply(executeLinuxContainerRequest(request, socket))
             }
             else -> error(USAGE)
         }
@@ -139,7 +160,30 @@ private fun endpointInRuntime(runtime: UserRuntime, socket: Path): Path {
     return endpoint
 }
 
+private fun printLifecycleReply(reply: ContainerLifecycleReply) {
+    println(json.encodeToString(ContainerLifecycleReply.serializer(), reply))
+    when (reply) {
+        is ContainerLifecycleReply.Completed -> Unit
+        is ContainerLifecycleReply.Invalid -> exitProcess(1)
+        is ContainerLifecycleReply.Unavailable -> exitProcess(2)
+        is ContainerLifecycleReply.Failed -> exitProcess(3)
+    }
+}
+
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
+    val compartmentFile = System.getenv("MYTOP_COMPARTMENTS_FILE")
+    val compartments = compartmentFile?.let { readCompartments(Path.of(it)) }.orEmpty()
+    require(backend == null || compartmentFile == null) { "Configure either compartments or a legacy managed container" }
+    require(runtime.uid != 0L || compartments.isEmpty()) { "Compartment runtimes require a non-root service user" }
+    val bindings = compartments.associate { compartment ->
+        val executor = when (compartment.runtime.backend) {
+            CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(compartment.runtime.instanceId)
+            CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(compartment.runtime.instanceId)
+        }
+        compartment.id to Pair(compartment, executor)
+    }
+    val compartmentRecord = json.encodeToString(compartments)
+    require(compartmentRecord.toByteArray(Charsets.UTF_8).size < MAX_REPLY_BYTES) { "Compartment list exceeds the reply limit" }
     val temporaryDirectory = if (requestedSocket == null) {
         Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
     } else {
@@ -187,7 +231,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend)
+                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -264,20 +308,30 @@ fun executeLinuxContainerRequest(request: EngineRequest, socket: Path? = null): 
         runtime, socket ?: runtime.path.resolve(SERVICE_SOCKET), "$verb $id",
         replyTimeoutSeconds * 1_000_000_000L,
     )
-    val reply = try {
-        json.decodeFromString(ContainerLifecycleReply.serializer(), record)
-    } catch (error: kotlinx.serialization.SerializationException) {
-        throw UnconfirmedAgentReply("The container service returned an invalid lifecycle reply", error)
-    }
+    val reply = decodeLifecycleReply(record)
     if (reply is ContainerLifecycleReply.Completed) {
-        if (reply.operation != verb || reply.containerId != id) {
-            throw UnconfirmedAgentReply("The container service confirmed a different operation or container")
-        }
-        if (request is EngineRequest.Inspect && reply.state?.matches(containerStateName) != true) {
-            throw UnconfirmedAgentReply("The container service did not confirm a valid container state")
-        }
+        validateLifecycleReply(reply, verb, id)
     }
     return reply
+}
+
+private fun decodeLifecycleReply(record: String): ContainerLifecycleReply = try {
+    json.decodeFromString(ContainerLifecycleReply.serializer(), record)
+} catch (error: kotlinx.serialization.SerializationException) {
+    throw UnconfirmedAgentReply("The container service returned an invalid lifecycle reply", error)
+}
+
+private fun validateLifecycleReply(
+    reply: ContainerLifecycleReply.Completed,
+    operation: String,
+    expectedRuntimeId: String? = null,
+) {
+    if (reply.operation != operation || (expectedRuntimeId != null && reply.containerId != expectedRuntimeId)) {
+        throw UnconfirmedAgentReply("The container service confirmed a different operation or runtime")
+    }
+    if (operation == "inspect" && reply.state?.matches(containerStateName) != true) {
+        throw UnconfirmedAgentReply("The container service did not confirm a valid runtime state")
+    }
 }
 
 private class UnconfirmedAgentReply(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -312,7 +366,13 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
     }
 }
 
-private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: ManagedContainerBackend?) {
+private fun servePeer(
+    peer: SocketChannel,
+    owner: UserPrincipal,
+    backend: ManagedContainerBackend?,
+    compartmentRecord: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
     peer.configureBlocking(false)
@@ -322,11 +382,38 @@ private fun servePeer(peer: SocketChannel, owner: UserPrincipal, backend: Manage
         val record = when (command) {
             "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
             "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
-            else -> json.encodeToString(ContainerLifecycleReply.serializer(), lifecycle(command, backend))
+            "compartments" -> compartmentRecord
+            else -> json.encodeToString(
+                ContainerLifecycleReply.serializer(),
+                if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+            )
         }
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)
     }
+}
+
+private fun compartmentLifecycle(
+    command: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+): ContainerLifecycleReply {
+    val id = command.substringAfter(' ', "")
+    val (compartment, backend) = bindings[id] ?: return ContainerLifecycleReply.Invalid("Unknown compartment ID")
+    val verb = command.substringBefore(' ').removePrefix("compartment-")
+    val request = lifecycleRequest(verb, compartment.runtime.instanceId)
+        ?: return ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, or compartment-stop")
+    if (request is EngineRequest.Start) {
+        val residualAuthority = when (compartment.runtime.backend) {
+            CompartmentBackend.ROOTLESS_PODMAN -> setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
+            CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
+        }
+        val report = CompartmentCapabilities(compartment.runtime, emptySet(), residualAuthority)
+        val unmet = compartment.unmetRequirements(report)
+        if (unmet.isNotEmpty()) {
+            return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
+        }
+    }
+    return backend.execute(request)
 }
 
 private fun lifecycle(command: String, backend: ManagedContainerBackend?): ContainerLifecycleReply {
