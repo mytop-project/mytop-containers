@@ -265,6 +265,15 @@ Start with all four workloads stopped.
    rootless Podman container and reload the inventory. Confirm the report
    identifies the unmet requirement and start is refused. Unenroll it and
    check that the underlying workload still exists and is stopped.
+7. With all four running again, pause the VM that already requires
+   `SEPARATE_KERNEL`. Add `MEDIATED_FILES` with `set-requirements` and reload.
+   Confirm both rules appear in `requiredGuarantees` and that
+   `MEDIATED_FILES` is absent from `effectiveGuarantees`. Attempt Resume
+   and confirm it is refused, the VM stays paused, and the other three
+   still report `running`. Remove only `MEDIATED_FILES`, reload, verify
+   `SEPARATE_KERNEL` is still required, and resume the VM. Repeat with the
+   same VM shut off to verify that Start is refused while file mediation
+   is required and succeeds once that test requirement is cleared.
 
 Save the package revisions, four lifecycle replies and observed states for
 each check. This procedure covers local daemon previews. The Carabiner
