@@ -31,6 +31,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
 
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+        if (request !is EngineRequest.Stop) return super.execute(request)
+        return withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+            executeOperation(request).also(::invalidateAfterStop)
+        }
+    }
+
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeOperation(request, providerCommand(request.operation, requirements))
 
@@ -61,7 +68,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                 operation == "resume" -> activationFailure(code)
                 else -> ContainerLifecycleReply.Failed("Libvirt could not $operation the selected VM. Refresh its status.", code)
             }
-        })
+        }).also { reply ->
+            if (operation == "stop") invalidateAfterStop(reply)
+        }
+    }
+
+    private fun invalidateAfterStop(reply: ContainerLifecycleReply) {
+        if (reply is ContainerLifecycleReply.Completed) executionObserver.invalidateActivation()
     }
 
     fun previewDisplay(

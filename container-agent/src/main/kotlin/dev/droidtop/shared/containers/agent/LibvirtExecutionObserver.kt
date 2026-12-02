@@ -82,6 +82,10 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
         }
     }
 
+    fun invalidateActivation() = lock.withLock {
+        session?.activation = null
+    }
+
     override fun close() = lock.withLock {
         closed = true
         retireSession()
