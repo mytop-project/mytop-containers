@@ -99,6 +99,10 @@ def lifecycle(operation, row, execution=None):
 
 
 def wait_for_state(baseline, target, state, timeout=15):
+    wait_for_states(baseline, {target: state}, timeout)
+
+
+def wait_for_states(baseline, targets, timeout=15):
     deadline = time.monotonic() + timeout
     while True:
         current = statuses(baseline)
@@ -108,12 +112,13 @@ def wait_for_state(baseline, target, state, timeout=15):
             "A workload binding changed during the lifecycle check",
         )
         require(
-            all(row["state"] == "running" for key, row in current.items() if key != target),
-            f"A sibling stopped reporting running while checking {target}",
+            all(row["state"] == "running" for key, row in current.items() if key not in targets),
+            f"A sibling stopped reporting running while checking {', '.join(targets)}",
         )
-        if current[target]["state"] == state:
+        pending = [f"{key} did not reach {state}" for key, state in targets.items() if current[key]["state"] != state]
+        if not pending:
             return
-        require(time.monotonic() < deadline, f"{target} did not reach {state}")
+        require(time.monotonic() < deadline, "; ".join(pending))
         time.sleep(0.5)
 
 
@@ -134,6 +139,25 @@ def check_lifecycle(baseline, vm_rows, vms):
         wait_for_state(baseline, key, "running")
         require_same_vm_executions(vm_rows, vms)
         print(f"Pausing and resuming {key} left the other three workloads running.")
+
+    podman = next(row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN")
+    pair = (podman, vm_rows[0])
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        pauses = [workers.submit(lifecycle, "pause", row, executions.get(row["id"])) for row in pair]
+        try:
+            for pause in pauses:
+                pause.result()
+            wait_for_states(baseline, {row["id"]: "paused" for row in pair})
+        finally:
+            resumes = [
+                workers.submit(lifecycle, "resume", row, executions.get(row["id"]))
+                for row, pause in zip(pair, pauses) if pause.exception() is None
+            ]
+            for resume in resumes:
+                resume.result()
+    wait_for_states(baseline, {row["id"]: "running" for row in pair})
+    require_same_vm_executions(vm_rows, vms)
+    print("Concurrent container and VM lifecycle requests left both siblings running.")
 
 
 def check_vm_restart(baseline, vm_id, vm_rows, vms):

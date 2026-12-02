@@ -254,7 +254,8 @@ image bytes of an independently identified reference capture in the same
 format, with animated elements disabled. This catches swapped display
 payloads even when both replies report the expected VM IDs.
 With disposable workloads, add `--exercise-lifecycle`
-to pause and resume each one while confirming the other three stay running.
+to pause and resume each workload while confirming the other three stay running.
+It also pauses one container and one VM concurrently while both siblings stay running.
 The check attempts to resume any pause it confirms. Add
 `--restart-vm ID` to stop and start one of the two disposable VMs and verify
 that an old execution is refused for display, serial, isolation details,
