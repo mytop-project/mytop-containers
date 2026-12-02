@@ -63,16 +63,18 @@ private val SERIAL_CONSOLE = """
     import time
     import libvirt
 
+    domain_uuid = sys.argv[1]
     connection = libvirt.open("qemu:///session")
     try:
-        domain = connection.lookupByUUIDString(sys.argv[1])
+        domain = connection.lookupByUUIDString(domain_uuid)
         if not domain.isActive():
             raise RuntimeError("The enrolled VM is not active")
         active_id = domain.ID()
         stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
         try:
             domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
-            if domain.ID() != active_id:
+            current = connection.lookupByUUIDString(domain_uuid)
+            if not current.isActive() or current.ID() != active_id:
                 raise RuntimeError("The enrolled VM restarted during console attachment")
             deadline = time.monotonic() + 3.0
             remaining = $MAX_CONSOLE_BYTES
@@ -85,6 +87,9 @@ private val SERIAL_CONSOLE = """
                 else:
                     sys.stdout.buffer.write(chunk)
                     remaining -= len(chunk)
+            current = connection.lookupByUUIDString(domain_uuid)
+            if not current.isActive() or current.ID() != active_id:
+                raise RuntimeError("The enrolled VM changed during serial output sampling")
         finally:
             stream.abort()
     finally:

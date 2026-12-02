@@ -233,6 +233,15 @@ compartment and runtime UUID and encodes the bytes as Base64. Empty output
 means the console attached but emitted no bytes during the sample.
 Display the decoded guest output as untrusted text.
 
-The current one-window sharing path is available for a locally selected
-window and proves no workload identity. Compartment display and interactive
-console routing require a verified connector.
+Use `mytop-container-agent compartment-display ID UUID` to capture one
+view-only frame of the active enrolled VM's primary screen. Libvirt returns
+PNG or binary PPM, and the daemon verifies the selected runtime and active
+domain ID before returning the image. The JSON reply contains
+`compartmentId`, `instanceId`, `mimeType` and `imageBase64`. A preview
+is limited to 8 MiB and at most 4096 × 2160 pixels, with each side at most
+4096 pixels. The operation provides no input, continuous capture, guest
+compositor metadata, or graphics endpoint.
+
+The existing one-window sharing path covers operator-selected local
+windows. Compartment window routing, continuous VM display and interactive
+console routing still require a verified connector.

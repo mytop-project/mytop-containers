@@ -53,6 +53,7 @@ fun main(args: Array<String>) {
         println(USAGE)
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE to inspect runtime reachability and isolation.")
+        println("Use compartment-display [SOCKET] ID UUID to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
         println("Use check-inventory to check the configuration before starting the service.")
@@ -122,6 +123,26 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(CompartmentCapabilitiesReply.serializer(), reply))
                 if (reply is CompartmentCapabilitiesReply.Unavailable) exitProcess(2)
+            }
+            "compartment-display" -> {
+                require(args.size in 3..4) { "Specify a compartment ID and expected VM UUID, optionally preceded by the socket path" }
+                val id = args[args.lastIndex - 1].also(::validateCompartmentId)
+                val instanceId = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args.last()).instanceId
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-display $id $instanceId", 12_000_000_000L, MAX_DISPLAY_REPLY_BYTES)
+                val reply = try {
+                    json.decodeFromString(DisplayPreviewReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid display reply", error)
+                }
+                if (reply is DisplayPreviewReply.Captured &&
+                    (reply.compartmentId != id || reply.instanceId != instanceId || reply.mimeType !in supportedDisplayFormats)
+                ) {
+                    throw UnconfirmedAgentReply("The agent returned a different VM or unsupported display image")
+                }
+                println(record)
+                if (reply is DisplayPreviewReply.Unavailable) exitProcess(2)
             }
             "compartment-console" -> {
                 require(args.size in 3..4) { "Specify a compartment ID and expected VM UUID, optionally preceded by the socket path" }
@@ -401,7 +422,13 @@ private fun validateLifecycleReply(
 
 private class UnconfirmedAgentReply(message: String, cause: Throwable? = null) : IOException(message, cause)
 
-private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyTimeout: Long): String {
+private fun exchange(
+    runtime: UserRuntime,
+    socket: Path,
+    command: String,
+    replyTimeout: Long,
+    maxReplyBytes: Int = MAX_REPLY_BYTES,
+): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
@@ -422,7 +449,7 @@ private fun exchange(runtime: UserRuntime, socket: Path, command: String, replyT
             check(writeRecord(peer, selector, command)) { "The agent did not read the request" }
             key.interestOps(SelectionKey.OP_READ)
             val reply = try {
-                readRecord(peer, selector, MAX_REPLY_BYTES, replyTimeout)
+                readRecord(peer, selector, maxReplyBytes, replyTimeout)
             } catch (error: IOException) {
                 throw UnconfirmedAgentReply("The agent connection failed before a reply was confirmed", error)
             }
@@ -453,20 +480,20 @@ private fun servePeer(
                     CompartmentCapabilitiesReply.serializer(),
                     compartmentCapabilities(command.substringAfter(' '), bindings),
                 )
-                command.startsWith("compartment-console ") -> {
-                    val arguments = command.substringAfter(' ')
-                    val compartment = bindings[arguments.substringBefore(' ')]?.first
-                    val expectedInstanceId = arguments.substringAfter(' ', "")
-                    val reply = when {
-                        compartment == null -> SerialConsoleReply.Unavailable("Unknown compartment ID")
-                        compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION ->
-                            SerialConsoleReply.Unavailable("Serial output requires an enrolled libvirt VM")
-                        compartment.runtime.instanceId != expectedInstanceId ->
-                            SerialConsoleReply.Unavailable("The selected VM differs from the enrolled UUID. Refresh the compartment list.")
-                        else -> sampleLibvirtSerialConsole(compartment)
-                    }
-                    json.encodeToString(SerialConsoleReply.serializer(), reply)
-                }
+                command.startsWith("compartment-display ") -> json.encodeToString(
+                    DisplayPreviewReply.serializer(),
+                    forSelectedVm(
+                        command.substringAfter(' '), bindings,
+                        { DisplayPreviewReply.Unavailable(it) }, ::captureLibvirtDisplay,
+                    ),
+                )
+                command.startsWith("compartment-console ") -> json.encodeToString(
+                    SerialConsoleReply.serializer(),
+                    forSelectedVm(
+                        command.substringAfter(' '), bindings,
+                        { SerialConsoleReply.Unavailable(it) }, ::sampleLibvirtSerialConsole,
+                    ),
+                )
                 else -> json.encodeToString(
                     ContainerLifecycleReply.serializer(),
                     if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
@@ -476,6 +503,22 @@ private fun servePeer(
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)
     }
+}
+
+private fun <T> forSelectedVm(
+    arguments: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    unavailable: (String) -> T,
+    onMatch: (Compartment) -> T,
+): T {
+    val compartment = bindings[arguments.substringBefore(' ')]?.first ?: return unavailable("Unknown compartment ID")
+    if (compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION) {
+        return unavailable("A session VM is required")
+    }
+    if (compartment.runtime.instanceId != arguments.substringAfter(' ', "")) {
+        return unavailable("The selected VM differs from the enrolled UUID. Refresh the compartment list.")
+    }
+    return onMatch(compartment)
 }
 
 private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilities {
