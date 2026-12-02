@@ -1,6 +1,5 @@
 package dev.droidtop.shared.containers.agent
 
-import dev.droidtop.shared.containers.engine.Compartment
 import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -25,11 +24,13 @@ internal sealed interface SerialConsoleReply {
 private const val MAX_CONSOLE_BYTES = 1024
 
 /** Observe the configured serial device of one active, enrolled VM. */
-internal fun sampleLibvirtSerialConsole(compartment: Compartment): SerialConsoleReply {
+internal fun sampleLibvirtSerialConsole(
+    compartmentId: String,
+    instanceId: String,
+    startProcess: (ProcessBuilder) -> Process,
+): SerialConsoleReply {
     val process = try {
-        ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, compartment.runtime.instanceId)
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, instanceId))
     } catch (_: IOException) {
         return SerialConsoleReply.Unavailable("Could not start the local libvirt console provider")
     }
@@ -44,7 +45,7 @@ internal fun sampleLibvirtSerialConsole(compartment: Compartment): SerialConsole
             if (bytes.size > MAX_CONSOLE_BYTES) {
                 SerialConsoleReply.Unavailable("The libvirt console output exceeded its limit")
             } else {
-                SerialConsoleReply.Captured(compartment.id, compartment.runtime.instanceId, Base64.getEncoder().encodeToString(bytes))
+                SerialConsoleReply.Captured(compartmentId, instanceId, Base64.getEncoder().encodeToString(bytes))
             }
         }
     } catch (_: IOException) {

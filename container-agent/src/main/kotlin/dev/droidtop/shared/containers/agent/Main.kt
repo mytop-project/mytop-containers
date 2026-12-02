@@ -551,14 +551,24 @@ private fun servePeer(
                 val record = if (command.startsWith("compartment-display ")) {
                     json.encodeToString(
                         DisplayPreviewReply.serializer(),
-                        if (allowed) forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }, ::captureLibvirtDisplay)
-                        else DisplayPreviewReply.Unavailable(PREVIEWS_BUSY),
+                        if (allowed) {
+                            forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }) { compartment, vm ->
+                                vm.previewDisplay(compartment.id)
+                            }
+                        } else {
+                            DisplayPreviewReply.Unavailable(PREVIEWS_BUSY)
+                        },
                     )
                 } else {
                     json.encodeToString(
                         SerialConsoleReply.serializer(),
-                        if (allowed) forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }, ::sampleLibvirtSerialConsole)
-                        else SerialConsoleReply.Unavailable(PREVIEWS_BUSY),
+                        if (allowed) {
+                            forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }) { compartment, vm ->
+                                vm.previewSerial(compartment.id)
+                            }
+                        } else {
+                            SerialConsoleReply.Unavailable(PREVIEWS_BUSY)
+                        },
                     )
                 }
                 key.interestOps(SelectionKey.OP_WRITE)
@@ -592,16 +602,14 @@ private fun <T> forSelectedVm(
     arguments: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
     unavailable: (String) -> T,
-    onMatch: (Compartment) -> T,
+    onMatch: (Compartment, LibvirtQemuSession) -> T,
 ): T {
-    val compartment = bindings[arguments.substringBefore(' ')]?.first ?: return unavailable("Unknown compartment ID")
-    if (compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION) {
-        return unavailable("A session VM is required")
-    }
+    val (compartment, backend) = bindings[arguments.substringBefore(' ')] ?: return unavailable("Unknown compartment ID")
+    val vm = backend as? LibvirtQemuSession ?: return unavailable("A session VM is required")
     if (compartment.runtime.instanceId != arguments.substringAfter(' ', "")) {
         return unavailable("The selected VM differs from the enrolled UUID. Refresh the compartment list.")
     }
-    return onMatch(compartment)
+    return onMatch(compartment, vm)
 }
 
 private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilities {

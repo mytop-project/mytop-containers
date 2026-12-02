@@ -12,6 +12,16 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeOperation(request, providerCommand(request, requirements))
 
+    fun previewDisplay(compartmentId: String): DisplayPreviewReply =
+        withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
+            captureLibvirtDisplay(compartmentId, allowedId, ::startRuntimeProcess)
+        }
+
+    fun previewSerial(compartmentId: String): SerialConsoleReply =
+        withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
+            sampleLibvirtSerialConsole(compartmentId, allowedId, ::startRuntimeProcess)
+        }
+
     private fun providerCommand(request: EngineRequest.Lifecycle, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
         ProcessBuilder(
             "/usr/bin/python3", "-I", "-c", LIFECYCLE, request.operation, allowedId,

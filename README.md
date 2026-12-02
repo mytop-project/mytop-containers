@@ -287,6 +287,11 @@ is limited to 8 MiB and at most 4096 × 2160 pixels, with each side at most
 4096 pixels. The operation provides no input, continuous capture, guest
 compositor metadata, or graphics endpoint.
 
+Serial and display previews share the enrolled VM's operation lock with
+its lifecycle requests. A competing request for that VM receives a
+retryable busy response. Operations on another VM can proceed
+independently, subject to the service's worker and preview limits.
+
 The existing one-window sharing path covers operator-selected local
 windows. Compartment window routing, continuous VM display and interactive
 console routing still require a verified connector.

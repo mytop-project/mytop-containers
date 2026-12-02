@@ -46,19 +46,32 @@ internal abstract class ProcessLifecycleBackend(
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
         }
+        return withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+            runOperation(request, processBuilder, onInspect)
+        }
+    }
+
+    /** Own one runtime operation until its helper exits, including after forced cancellation. */
+    protected fun <T> withRuntimeOperation(busy: (String) -> T, operation: () -> T): T {
         if (!operationLock.tryLock()) {
-            return ContainerLifecycleReply.Failed("A $providerName operation is already running. Try again after it completes")
+            return busy("A $providerName operation is already running. Try again after it completes")
         }
         return try {
             if (activeProcess?.isAlive == true) {
-                ContainerLifecycleReply.Failed("The previous $providerName process is still stopping. Try again once it exits")
+                busy("The previous $providerName process is still stopping. Try again once it exits")
             } else {
                 activeProcess = null
-                runOperation(request, processBuilder, onInspect)
+                operation()
             }
         } finally {
+            if (activeProcess?.isAlive != true) activeProcess = null
             operationLock.unlock()
         }
+    }
+
+    protected fun startRuntimeProcess(command: ProcessBuilder): Process {
+        check(operationLock.isHeldByCurrentThread && activeProcess == null)
+        return command.redirectError(ProcessBuilder.Redirect.INHERIT).start().also { activeProcess = it }
     }
 
     protected abstract fun command(request: EngineRequest.Lifecycle): ProcessBuilder
@@ -78,14 +91,11 @@ internal abstract class ProcessLifecycleBackend(
     ): ContainerLifecycleReply {
         val operation = request.operation
         val process = try {
-            processBuilder
-                .redirectError(ProcessBuilder.Redirect.INHERIT)
-                .start()
+            startRuntimeProcess(processBuilder)
         } catch (_: IOException) {
             return ContainerLifecycleReply.Unavailable("Could not start the local $providerName provider")
         }
 
-        activeProcess = process
         val output = FutureTask {
             process.inputStream.use { stream ->
                 stream.readNBytes(MAX_OUTPUT + 1).also { if (it.size > MAX_OUTPUT) process.destroyForcibly() }
@@ -122,9 +132,6 @@ internal abstract class ProcessLifecycleBackend(
             return ContainerLifecycleReply.Failed("Could not exchange data with $providerName")
         } finally {
             if (process.isAlive) process.destroyForcibly()
-            // Forced termination is asynchronous. Leave the process tracked
-            // until it exits so a retry cannot overlap the previous operation.
-            if (!process.isAlive) activeProcess = null
             output.cancel(true)
         }
     }

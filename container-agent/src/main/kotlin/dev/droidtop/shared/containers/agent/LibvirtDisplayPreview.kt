@@ -1,6 +1,5 @@
 package dev.droidtop.shared.containers.agent
 
-import dev.droidtop.shared.containers.engine.Compartment
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Base64
@@ -34,11 +33,13 @@ internal sealed interface DisplayPreviewReply {
 }
 
 /** Capture screen zero from one active, enrolled VM on its libvirt session connection. */
-internal fun captureLibvirtDisplay(compartment: Compartment): DisplayPreviewReply {
+internal fun captureLibvirtDisplay(
+    compartmentId: String,
+    instanceId: String,
+    startProcess: (ProcessBuilder) -> Process,
+): DisplayPreviewReply {
     val process = try {
-        ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, compartment.runtime.instanceId)
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
-            .start()
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId))
     } catch (_: IOException) {
         return DisplayPreviewReply.Unavailable("Could not start the local libvirt display provider")
     }
@@ -70,8 +71,8 @@ internal fun captureLibvirtDisplay(compartment: Compartment): DisplayPreviewRepl
         val image = preparePreviewImage(bytes, imageStart, mime)
             ?: return DisplayPreviewReply.Unavailable("The VM display is invalid or exceeds the preview dimension limit")
         DisplayPreviewReply.Captured(
-            compartment.id,
-            compartment.runtime.instanceId,
+            compartmentId,
+            instanceId,
             mime,
             Base64.getEncoder().encodeToString(image),
         )
