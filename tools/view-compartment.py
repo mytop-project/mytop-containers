@@ -168,14 +168,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", action="store_true", help="view serial output with no guest input")
     parser.add_argument("--through-compositor", action="store_true", help="request a private Wayland viewer from Carabiner")
-    parser.add_argument("--available", action="store_true", help="check that the graphical viewer dependencies are installed")
+    parser.add_argument("--available", action="store_true", help="check that the viewer and its dependencies are installed")
     parser.add_argument("compartment", nargs="?")
     parser.add_argument("instance", nargs="?")
     parser.add_argument("execution", nargs="?")
     args = parser.parse_args()
     if args.available:
+        if not os.access(AGENT, os.X_OK) or not VIEWER.is_file():
+            return 1
         try:
             import gi
+            import libvirt
             gi.require_version("Gtk", "3.0")
             if not args.serial:
                 gi.require_version("GtkVnc", "2.0")
@@ -199,7 +202,8 @@ def main():
         except libvirt.libvirtError as error:
             raise RuntimeError(str(error)) from error
     except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError, ElementTree.ParseError) as error:
-        print(f"Could not open the VM display: {error}", file=sys.stderr)
+        kind = "serial output" if args.serial else "display"
+        print(f"Could not open the VM {kind}: {error}", file=sys.stderr)
         return 1
 
 
