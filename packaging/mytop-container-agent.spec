@@ -19,6 +19,7 @@ containers and optional libvirt QEMU session virtual machines.
 %package vm
 Summary:        Optional libvirt QEMU support for the Mytop container agent
 Requires:       %{name} = %{version}-%{release}
+Requires:       python3
 Requires:       python3-libvirt
 Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
@@ -39,6 +40,9 @@ install -d %{buildroot}%{_userunitdir}
 sed 's|^ExecStart=[^ ]*|ExecStart=%{_bindir}/%{name}|' \
     share/systemd/user/%{name}.service > %{buildroot}%{_userunitdir}/%{name}.service
 
+install -m 755 share/mytop-container-agent/check-running-compartments.py \
+    %{buildroot}%{_bindir}/mytop-check-running-compartments
+
 %check
 test -x %{buildroot}%{_bindir}/%{name}
 grep -Fx 'ExecStart=%{_bindir}/%{name} --listen %%t/mytop-container-agent/agent.sock' \
@@ -54,3 +58,4 @@ grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
 
 %files vm
 %license LICENSE
+%{_bindir}/mytop-check-running-compartments

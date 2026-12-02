@@ -237,8 +237,10 @@ the enrolled UUID because a stopped VM has no live execution.
 #### Four-workload acceptance
 
 After the four workloads are running, run
-`python3 tools/check-running-compartments.py ID1 ID2 ID3 ID4` in the same
-login session as the installed agent. The check reads status and requests
+`mytop-check-running-compartments ID1 ID2 ID3 ID4` in the same login
+session as the installed agent. Fedora installs this command with
+`mytop-container-agent-vm`. From a source checkout, the equivalent is
+`python3 tools/check-running-compartments.py ID1 ID2 ID3 ID4`. The check reads status and requests
 both VM display previews concurrently, followed by both serial previews.
 It checks the returned VM and execution identities without writing guest
 data to the terminal. With disposable workloads, add `--exercise-lifecycle`
