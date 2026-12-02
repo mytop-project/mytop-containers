@@ -45,7 +45,12 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
             return@mapNotNull null
         }
         val label = line.substringAfter(' ', "").map { character ->
-            if (character.isISOControl() || Character.getType(character) == Character.FORMAT.toInt()) ' ' else character
+            when {
+                character.isISOControl() -> ' '
+                Character.getType(character) == Character.FORMAT.toInt() -> ' '
+                character == '\u2028' || character == '\u2029' -> ' '
+                else -> character
+            }
         }.joinToString("").take(128).trimEnd { Character.isHighSurrogate(it) }.trim().ifBlank { id }
         DiscoveredWorkload(id, label, enrolled[runtime]?.id)
     }.distinctBy(DiscoveredWorkload::instanceId).take(MAX_WORKLOADS + 1).toList()
