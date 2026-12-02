@@ -45,6 +45,7 @@ private const val SERVICE_WORKERS = 4
 private const val MAX_VM_PREVIEWS = 2
 private const val PREVIEWS_BUSY = "Two VM previews are already open. Try again after one finishes."
 private const val MAX_REPLY_BYTES = 16 * 1024
+private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
@@ -56,6 +57,7 @@ private val json = Json { encodeDefaults = true }
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
+        println("Use compartment-statuses [SOCKET] to list configured workloads with current status.")
         println("Use compartment-start, compartment-inspect, or compartment-stop [SOCKET] ID [--instance INSTANCE] for configured compartments.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-display [SOCKET] ID UUID to preview the active enrolled VM display.")
@@ -135,6 +137,18 @@ fun main(args: Array<String>) {
                 val compartments = configuredCompartments(runtime.uid, System.getenv("MYTOP_PODMAN_CONTAINER_ID") != null)
                 encodeCompartmentInventory(compartments)
                 println("Inventory valid: ${compartments.size} compartments.")
+            }
+            "compartment-statuses" -> {
+                require(args.size <= 2) { USAGE }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-statuses", 10_000_000_000L, MAX_STATUS_REPLY_BYTES)
+                val states = try {
+                    json.decodeFromString<List<CompartmentStatus>>(record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid workload status list", error)
+                }
+                println(json.encodeToString(states))
             }
             "compartments" -> {
                 require(args.size <= 2) { USAGE }
@@ -353,6 +367,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
             val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
             val previewSlots = Semaphore(MAX_VM_PREVIEWS)
+            val statusOverviewSlot = Semaphore(1)
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
@@ -388,7 +403,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings, previewSlots)
+                                    servePeer(peer, runtime.owner, backend, compartmentRecord, bindings, previewSlots, statusOverviewSlot)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -536,6 +551,7 @@ private fun servePeer(
     compartmentRecord: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
     previewSlots: Semaphore,
+    statusOverviewSlot: Semaphore,
 ) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
@@ -582,6 +598,15 @@ private fun servePeer(
             "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
             "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
             "compartments" -> compartmentRecord
+            "compartment-statuses" -> {
+                val observe = statusOverviewSlot.tryAcquire()
+                try {
+                    val statuses = compartmentStatuses(bindings.values.map { it.first }, observe)
+                    json.encodeToString(statuses)
+                } finally {
+                    if (observe) statusOverviewSlot.release()
+                }
+            }
             else -> when {
                 command.startsWith("compartment-capabilities ") -> json.encodeToString(
                     CompartmentCapabilitiesReply.serializer(),

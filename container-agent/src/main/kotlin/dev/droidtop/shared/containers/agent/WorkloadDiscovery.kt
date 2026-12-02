@@ -36,7 +36,7 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
     val enrolled = inventory.associateBy(Compartment::runtime)
-    val records = readDiscoveryOutput(process, backend).lineSequence().filter { it.isNotBlank() }.map { line ->
+    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.map { line ->
         val id = line.substringBefore(' ')
         val runtime = CompartmentRuntime(backend, id)
         val label = line.substringAfter(' ', "").map { character ->
@@ -49,11 +49,11 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
     return WorkloadDiscovery(backend, sorted, records.size > MAX_WORKLOADS)
 }
 
-private fun readDiscoveryOutput(command: ProcessBuilder, backend: CompartmentBackend): String {
+internal fun readWorkloadProviderOutput(command: ProcessBuilder, backend: CompartmentBackend): String {
     val process = try {
         command.redirectError(ProcessBuilder.Redirect.INHERIT).start()
     } catch (error: IOException) {
-        throw IOException("Could not launch the $backend discovery provider", error)
+        throw IOException("Could not launch the $backend workload provider", error)
     }
     val output = FutureTask {
         process.inputStream.use { stream ->
@@ -65,19 +65,19 @@ private fun readDiscoveryOutput(command: ProcessBuilder, backend: CompartmentBac
 
     return try {
         process.outputStream.close()
-        thread(name = "workload-discovery-output", isDaemon = true) { output.run() }
-        check(process.waitFor(5, TimeUnit.SECONDS)) { "$backend discovery timed out. Enter a runtime ID manually or retry." }
+        thread(name = "workload-provider-output", isDaemon = true) { output.run() }
+        check(process.waitFor(5, TimeUnit.SECONDS)) { "$backend workload lookup timed out" }
         val bytes = output.get(1, TimeUnit.SECONDS)
-        check(bytes.size <= MAX_PROVIDER_BYTES) { "$backend returned too many discovery bytes. Enter a runtime ID manually." }
+        check(bytes.size <= MAX_PROVIDER_BYTES) { "$backend workload lookup exceeded the reply limit" }
         check(process.exitValue() == 0) { "$backend could not list local workloads. Check that the provider is installed and available." }
         bytes.decodeToString(throwOnInvalidSequence = true)
     } catch (error: InterruptedException) {
         Thread.currentThread().interrupt()
-        throw IOException("$backend discovery was interrupted", error)
+        throw IOException("$backend workload lookup was interrupted", error)
     } catch (error: ExecutionException) {
-        throw IOException("Could not read the $backend discovery results", error)
+        throw IOException("Could not read the $backend workload lookup results", error)
     } catch (error: TimeoutException) {
-        throw IOException("$backend discovery did not finish delivering results", error)
+        throw IOException("$backend workload lookup did not finish delivering results", error)
     } finally {
         if (process.isAlive) process.destroyForcibly()
         output.cancel(true)

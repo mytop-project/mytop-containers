@@ -129,7 +129,10 @@ Run `mytop-container-agent check-inventory` before restarting the service.
 The check reads the invoking user's environment. If you configured a
 service-only override, supply the same environment variable when running
 the check. Restart the service to load changes, then run
-`mytop-container-agent compartments` to read the loaded inventory. Use
+`mytop-container-agent compartments` to read the loaded inventory. Run
+`mytop-container-agent compartment-statuses` for a point-in-time list
+with status. It queries Podman and libvirt concurrently and returns a
+null state where a provider does not report one. Use
 `compartment-inspect`, `compartment-start`, and
 `compartment-stop` with the durable compartment ID. Leave the legacy
 single-container setting unset when using the inventory. An explicit
