@@ -5,6 +5,22 @@ import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 
+// Keep the status list and lifecycle inspection on the same state names.
+internal val libvirtDomainStates = """
+    import libvirt
+
+    DOMAIN_STATES = {
+        libvirt.VIR_DOMAIN_NOSTATE: "unknown",
+        libvirt.VIR_DOMAIN_RUNNING: "running",
+        libvirt.VIR_DOMAIN_BLOCKED: "blocked",
+        libvirt.VIR_DOMAIN_PAUSED: "paused",
+        libvirt.VIR_DOMAIN_SHUTDOWN: "shutting-down",
+        libvirt.VIR_DOMAIN_SHUTOFF: "shutoff",
+        libvirt.VIR_DOMAIN_CRASHED: "crashed",
+        libvirt.VIR_DOMAIN_PMSUSPENDED: "suspended",
+    }
+""".trimIndent() + "\n"
+
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
@@ -124,10 +140,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
 
-        val LIFECYCLE = """
+        val LIFECYCLE = libvirtDomainStates + """
             import sys
             import xml.etree.ElementTree as xml
-            import libvirt
 
             def domain_configuration(connection, domain, *, inactive):
                 try:
@@ -191,19 +206,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                 elif operation == "stop":
                     domain.shutdown()
                 elif operation == "inspect":
-                    states = {
-                        libvirt.VIR_DOMAIN_NOSTATE: "unknown",
-                        libvirt.VIR_DOMAIN_RUNNING: "running",
-                        libvirt.VIR_DOMAIN_BLOCKED: "blocked",
-                        libvirt.VIR_DOMAIN_PAUSED: "paused",
-                        libvirt.VIR_DOMAIN_SHUTDOWN: "shutting-down",
-                        libvirt.VIR_DOMAIN_SHUTOFF: "shutoff",
-                        libvirt.VIR_DOMAIN_CRASHED: "crashed",
-                        libvirt.VIR_DOMAIN_PMSUSPENDED: "suspended",
-                    }
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
-                    state = states.get(domain.state()[0], "unknown")
+                    state = DOMAIN_STATES.get(domain.state()[0], "unknown")
                     root = domain_configuration(connection, domain, inactive=not active)
                     mode = "unconfirmed"
                     current = connection.lookupByUUIDString(domain_uuid)

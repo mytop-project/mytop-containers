@@ -74,30 +74,19 @@ private fun observeProviderStates(backend: CompartmentBackend, instances: Set<St
     }.toMap()
 }
 
-private val LIBVIRT_STATES = """
+private val LIBVIRT_STATES = libvirtDomainStates + """
     import sys
-    import libvirt
 
     expected = set(sys.argv[1:])
     connection = libvirt.openReadOnly("qemu:///session")
     try:
         if connection.getType() != "QEMU":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
-        states = {
-            libvirt.VIR_DOMAIN_NOSTATE: "unknown",
-            libvirt.VIR_DOMAIN_RUNNING: "running",
-            libvirt.VIR_DOMAIN_BLOCKED: "blocked",
-            libvirt.VIR_DOMAIN_PAUSED: "paused",
-            libvirt.VIR_DOMAIN_SHUTDOWN: "shutting-down",
-            libvirt.VIR_DOMAIN_SHUTOFF: "shutoff",
-            libvirt.VIR_DOMAIN_CRASHED: "crashed",
-            libvirt.VIR_DOMAIN_PMSUSPENDED: "suspended",
-        }
         stats = connection.getAllDomainStats(libvirt.VIR_DOMAIN_STATS_STATE, libvirt.VIR_CONNECT_GET_ALL_DOMAINS_STATS_NOWAIT)
         for domain, values in stats:
             uuid = domain.UUIDString()
             if uuid in expected and "state.state" in values:
-                print(uuid, states.get(values["state.state"], "unknown"))
+                print(uuid, DOMAIN_STATES.get(values["state.state"], "unknown"))
     finally:
         connection.close()
 """.trimIndent()
