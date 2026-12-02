@@ -67,11 +67,20 @@ private fun observeProviderStates(backend: CompartmentBackend, instances: Set<St
         System.err.println("mytop-container-agent: ${error.message}")
         return emptyMap()
     }
-    return output.lineSequence().mapNotNull { line ->
+    val states = mutableMapOf<CompartmentRuntime, String>()
+    val conflicting = mutableSetOf<CompartmentRuntime>()
+    for (line in output.lineSequence()) {
         val id = line.substringBefore(' ')
-        val state = line.substringAfter(' ', "").trim().takeIf(containerStateName::matches)
-        if (id in instances && state != null) CompartmentRuntime(backend, id) to state else null
-    }.toMap()
+        if (id !in instances) continue
+        val state = line.substringAfter(' ', "").trim().takeIf(containerStateName::matches) ?: continue
+        val runtime = CompartmentRuntime(backend, id)
+        val previous = states.putIfAbsent(runtime, state)
+        if (previous != null && previous != state) {
+            conflicting.add(runtime)
+        }
+    }
+    states.keys.removeAll(conflicting)
+    return states
 }
 
 private val LIBVIRT_STATES = libvirtDomainStates + """
