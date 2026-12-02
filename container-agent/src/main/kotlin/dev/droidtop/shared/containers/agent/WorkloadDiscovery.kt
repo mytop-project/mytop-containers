@@ -31,7 +31,7 @@ internal data class DiscoveredWorkload(
 internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Compartment>): WorkloadDiscovery {
     val process = when (backend) {
         CompartmentBackend.ROOTLESS_PODMAN -> localPodmanCommand(
-            listOf("ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format", "{{range .}}{{.ID}} {{.Names}}\n{{end}}"),
+            listOf("ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format", "{{.ID}} {{.Names}}"),
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
