@@ -75,7 +75,7 @@ private val SERIAL_CONSOLE = """
         if domain.UUIDString() != domain_uuid or not domain.isActive():
             raise RuntimeError("The enrolled VM is not active")
         active_id = domain.ID()
-        if expected_domain_id != "-" and active_id != int(expected_domain_id):
+        if active_id <= 0 or (expected_domain_id != "-" and active_id != int(expected_domain_id)):
             raise RuntimeError("The enrolled VM execution has changed")
         stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
         try:
