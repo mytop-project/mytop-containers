@@ -157,6 +157,15 @@ private val OBSERVE_EXECUTION = """
         if not query:
             running = False
 
+    def dispatch_queued_events():
+        # A synchronous lookup can queue lifecycle callbacks on this connection.
+        # Run an additional event-loop pass before committing that observation.
+        timer = libvirt.virEventAddTimeout(0, lambda *_: None, None)
+        try:
+            libvirt.virEventRunDefaultImpl()
+        finally:
+            libvirt.virEventRemoveTimeout(timer)
+
     libvirt.virEventRegisterDefaultImpl()
     connection = libvirt.openReadOnly("qemu:///session")
     try:
@@ -167,10 +176,12 @@ private val OBSERVE_EXECUTION = """
         watch = libvirt.virEventAddHandle(sys.stdin.fileno(), libvirt.VIR_EVENT_HANDLE_READABLE, request, None)
         try:
             while running:
-                libvirt.virEventRunDefaultImpl()
+                if not query:
+                    libvirt.virEventRunDefaultImpl()
                 if not running or not query:
                     continue
                 query = False
+                observed_generation = generation
                 try:
                     domain = connection.lookupByUUIDString(uuid)
                     active_id = domain.ID() if domain.UUIDString() == uuid and domain.isActive() else -1
@@ -178,6 +189,13 @@ private val OBSERVE_EXECUTION = """
                     if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
                         raise
                     active_id = -1
+                dispatch_queued_events()
+                if not running:
+                    break
+                if observed_generation != generation:
+                    # Re-read after the event rather than pairing an old lookup with it.
+                    query = True
+                    continue
                 print(f"{active_id}:{generation}" if active_id > 0 else "-")
         finally:
             libvirt.virEventRemoveHandle(watch)
