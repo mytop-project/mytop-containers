@@ -224,7 +224,10 @@ Start with all four workloads stopped.
 1. Discover both backends, enroll the workloads with distinct compartment
    IDs, and run `reload-inventory`. Record each compartment ID and full
    runtime ID from `compartments`. Check that each entry points to the
-   intended workload.
+   intended workload. For one VM, use `enroll ID NAME LIBVIRT_QEMU_SESSION
+   UUID --require SEPARATE_KERNEL` or choose that requirement in Lavender.
+   Compare its planned isolation while stopped with effective isolation once
+   it is running.
 2. Run `compartment-start ID --instance INSTANCE` for all four in parallel,
    using a separate terminal or job for each request. Save all four replies.
    Poll `compartment-inspect ID --instance INSTANCE` until every workload
@@ -243,6 +246,11 @@ Start with all four workloads stopped.
    old execution ID. Expect an unavailable reply. Verify a preview with the
    other VM's existing execution ID still succeeds. Refresh the restarted
    VM's capabilities and verify a preview works with its new execution ID.
+6. After the concurrent test, enroll a stopped disposable compartment with
+   an unmet requirement. For example, require `SEPARATE_KERNEL` for a
+   rootless Podman container and reload the inventory. Confirm the report
+   identifies the unmet requirement and start is refused. Unenroll it and
+   check that the underlying workload still exists and is stopped.
 
 Save the package revisions, four lifecycle replies and observed states for
 each check. This procedure covers local daemon previews. The Carabiner
