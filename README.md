@@ -213,11 +213,40 @@ container or resume a paused or power-management-suspended libvirt VM.
 Resume verifies the expected runtime binding and required isolation before
 requesting the provider action. Inspect again to confirm the new state.
 
-To validate independent management, enroll two running-capable rootless
-Podman containers and two QEMU session VMs that support guest shutdown. Start
-all four concurrently and inspect each until it reports `running`. Stop
-each in turn, check its state, and confirm the other three are unaffected
-before restarting it and proceeding to the next compartment.
+#### Four-workload acceptance
+
+Use four disposable workloads in the same login session as the agent: two
+rootless Podman containers that stay running, and two QEMU session VMs
+configured for graceful guest shutdown. Configure a graphical display on
+each VM and arrange for both serial consoles to emit distinguishable text.
+Start with all four workloads stopped.
+
+1. Discover both backends, enroll the workloads with distinct compartment
+   IDs, and run `reload-inventory`. Record each compartment ID and full
+   runtime ID from `compartments`. Check that each entry points to the
+   intended workload.
+2. Run `compartment-start ID --instance INSTANCE` for all four in parallel,
+   using a separate terminal or job for each request. Save all four replies.
+   Poll `compartment-inspect ID --instance INSTANCE` until every workload
+   reports `running`. One `compartment-statuses` reply must then show all four
+   running together.
+3. For each workload in turn, pause it, inspect it, and check that the other
+   three still report `running`. Resume it and confirm all four are running.
+   Repeat with `compartment-stop` and `compartment-start`. Allow the guest to
+   reach `shutoff` after the VM stop acknowledgement before restarting it.
+4. Read each VM's execution ID with `compartment-capabilities ID UUID`.
+   Request a bound display preview for both VMs concurrently and confirm
+   each reply names the intended compartment, UUID and execution ID.
+   Repeat with both serial previews. Check the decoded output against the
+   two VMs' distinct content.
+5. Shut down and restart one VM externally, then retry its preview with the
+   old execution ID. Expect an unavailable reply. Verify a preview with the
+   other VM's existing execution ID still succeeds. Refresh the restarted
+   VM's capabilities and verify a preview works with its new execution ID.
+
+Save the package revisions, four lifecycle replies and observed states for
+each check. This procedure covers local daemon previews. The Carabiner
+console and display connector requires its own end-to-end acceptance.
 
 ### Rootless Podman lifecycle
 
