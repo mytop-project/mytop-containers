@@ -72,7 +72,7 @@ fun main(args: Array<String>) {
         println("Use reload-inventory [SOCKET] to apply the saved inventory without restarting the service.")
         println("Use check-inventory to check the configuration before starting the service.")
         println("Use discover BACKEND to list local workloads available for enrollment.")
-        println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
+        println("Use enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]... to enroll an existing Podman container or libvirt VM.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -115,9 +115,16 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(discoverWorkloads(backend, inventory)))
             }
             "enroll" -> {
-                require(args.size == 5) { "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE" }
+                require(args.size >= 5 && (args.size - 5) % 2 == 0) {
+                    "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]..."
+                }
+                val requirements = args.drop(5).chunked(2).map { (flag, name) ->
+                    require(flag == "--require") { "Expected --require GUARANTEE after the runtime ID" }
+                    CompartmentGuarantee.entries.firstOrNull { it.name == name }
+                        ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
+                }.toSet()
                 val runtime = inventoryEditingUser()
-                val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]))
+                val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]), requirements)
                 val provider = compartmentBackend(compartment.runtime)
                 val inspect = provider.execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
                 val failure = when (inspect) {
