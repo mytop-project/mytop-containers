@@ -109,11 +109,19 @@ def check_vm_restart(baseline, vm_id, vm_rows):
     after = vm_execution(selected)
     require(after[:2] == before[:2] and after[2] != before[2], f"{vm_id} did not report a fresh execution")
     require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
-    stale = request("compartment-display", *before[:2], "--execution", before[2], expected_exit=2)
-    require(
-        stale.get("type") == "unavailable" and "selected execution has changed" in stale.get("reason", ""),
-        "The agent did not refuse the old execution as stale",
+    stale_requests = (
+        ("compartment-display", *before[:2], "--execution", before[2]),
+        ("compartment-pause", before[0], "--instance", before[1], "--execution", before[2]),
     )
+    for verb, *args in stale_requests:
+        stale = request(verb, *args, expected_exit=2)
+        require(
+            stale.get("type") == "unavailable" and "selected execution has changed" in stale.get("reason", ""),
+            f"{verb} did not refuse the old execution as stale",
+        )
+    wait_for_state(baseline, vm_id, "running")
+    require(vm_execution(selected) == after, "The replacement VM did not keep its execution")
+    require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
     print(f"Restarting {vm_id} changed its execution while its siblings kept running.")
 
 

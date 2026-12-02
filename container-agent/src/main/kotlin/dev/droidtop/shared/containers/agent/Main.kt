@@ -303,7 +303,6 @@ fun main(args: Array<String>) {
                 val socket = if (positionalCount == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
                 val command = listOfNotNull(args[0], id, instanceId, execution).joinToString(" ")
                 val budget = if (args[0] == "compartment-inspect") 10L else 30L
-                val command = if (instanceId == null) "${args[0]} $id" else "${args[0]} $id $instanceId"
                 val record = exchange(runtime, socket, command, budget * 1_000_000_000L)
                 val reply = decodeLifecycleReply(record)
                 if (reply is ContainerLifecycleReply.Completed) {
