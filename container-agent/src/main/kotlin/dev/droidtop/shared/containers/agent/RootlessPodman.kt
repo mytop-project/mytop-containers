@@ -57,6 +57,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val state = fields[0]
         val pid = fields[1].toLongOrNull()
         val startedAt = fields[2].toLongOrNull()
+        val active = state == "running" || state == "paused" || (pid != null && pid > 0)
         val executionId = if ((state == "running" || state == "paused") &&
             pid != null && pid > 0 && startedAt != null && startedAt > 0
         ) {
@@ -67,8 +68,8 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val bindMount = if (fields[3] == "x-") setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH) else emptySet()
         return RuntimeObservation(
             state,
-            residualAuthority = if (executionId != null) bindMount else emptySet(),
-            plannedResidualAuthority = if (executionId == null) bindMount else emptySet(),
+            residualAuthority = if (active) bindMount else emptySet(),
+            plannedResidualAuthority = if (active) emptySet() else bindMount,
             executionId = executionId,
         )
     }
