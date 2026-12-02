@@ -40,6 +40,25 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeRuntimeOperation("resume", providerCommand("resume", requirements), ::activationFailure)
 
+    fun mutateObserved(
+        operation: String,
+        requirements: Set<CompartmentGuarantee>,
+        observer: LibvirtExecutionObserver,
+        executionId: String,
+    ): ContainerLifecycleReply = withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+        val observed = observer.observe(allowedId)
+        if (observed == null || observed.id != executionId) {
+            return@withRuntimeOperation ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
+        }
+        executeRuntimeOperation(operation, providerCommand(operation, requirements, observed.domainId), { code ->
+            when {
+                code == EXECUTION_CHANGED_EXIT -> ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
+                operation == "resume" -> activationFailure(code)
+                else -> ContainerLifecycleReply.Failed("Libvirt could not $operation the selected VM. Refresh its status.", code)
+            }
+        })
+    }
+
     fun previewDisplay(
         compartmentId: String,
         observer: LibvirtExecutionObserver,
@@ -81,11 +100,16 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         return if (observer.observe(allowedId) == before) result else unavailable(EXECUTION_CHANGED)
     }
 
-    private fun providerCommand(operation: String, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
+    private fun providerCommand(
+        operation: String,
+        requirements: Set<CompartmentGuarantee>,
+        expectedDomainId: Int? = null,
+    ): ProcessBuilder =
         ProcessBuilder(
             "/usr/bin/python3", "-I", "-c", LIFECYCLE, operation, allowedId,
             (CompartmentGuarantee.SEPARATE_KERNEL in requirements).toString(),
             (CompartmentGuarantee.MEDIATED_FILES in requirements).toString(),
+            expectedDomainId?.toString() ?: "-",
         )
 
     override fun decodeObservation(output: String): RuntimeObservation? {
@@ -158,6 +182,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
         const val NOT_STOPPABLE_EXIT = 83
+        const val EXECUTION_CHANGED_EXIT = 84
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
@@ -198,6 +223,8 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
             def same_active_domain(connection, domain_uuid, domain, unavailable):
                 previous_id = domain.ID()
+                if expected_domain_id != "-" and previous_id != int(expected_domain_id):
+                    sys.exit($EXECUTION_CHANGED_EXIT)
                 if previous_id <= 0:
                     sys.exit(unavailable)
                 try:
@@ -210,7 +237,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     sys.exit(unavailable)
                 return current
 
-            operation, domain_uuid, require_kernel, require_files = sys.argv[1:]
+            operation, domain_uuid, require_kernel, require_files, expected_domain_id = sys.argv[1:]
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
                 if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":

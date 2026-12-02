@@ -66,6 +66,7 @@ fun main(args: Array<String>) {
         println("Use compartment-start or compartment-stop [SOCKET] ID --instance INSTANCE for configured compartments.")
         println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
+        println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID [--execution EXECUTION] to preview serial output from an active enrolled VM.")
@@ -282,17 +283,25 @@ fun main(args: Array<String>) {
                 }
             }
             "compartment-start", "compartment-inspect", "compartment-stop", "compartment-pause", "compartment-resume" -> {
-                val hasInstance = args.size >= 4 && args[args.lastIndex - 1] == "--instance"
-                val instanceId = if (hasInstance) args.last().also(::validateRuntimeId) else null
+                val hasExecution = args.size >= 6 && args[args.lastIndex - 1] == "--execution"
+                val instanceEnd = if (hasExecution) args.size - 2 else args.size
+                val hasInstance = instanceEnd >= 4 && args[instanceEnd - 2] == "--instance"
+                val instanceId = if (hasInstance) args[instanceEnd - 1].also(::validateRuntimeId) else null
                 val operation = args[0].removePrefix("compartment-")
+                val execution = if (hasExecution) args.last().also {
+                    require(operation in setOf("pause", "resume", "stop") && hasInstance && isContainerId(it)) {
+                        "Use --execution EXECUTION with --instance for VM pause, resume, or stop"
+                    }
+                } else null
                 require(operation == "inspect" || instanceId != null) {
                     "$operation requires --instance INSTANCE from the selected compartment"
                 }
-                val positionalCount = if (hasInstance) args.size - 2 else args.size
+                val positionalCount = if (hasInstance) instanceEnd - 2 else instanceEnd
                 require(positionalCount in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
                 val id = args[positionalCount - 1].also(::validateCompartmentId)
                 val runtime = currentUserRuntime()
                 val socket = if (positionalCount == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val command = listOfNotNull(args[0], id, instanceId, execution).joinToString(" ")
                 val budget = if (args[0] == "compartment-inspect") 10L else 30L
                 val command = if (instanceId == null) "${args[0]} $id" else "${args[0]} $id $instanceId"
                 val record = exchange(runtime, socket, command, budget * 1_000_000_000L)
@@ -705,7 +714,7 @@ private fun servePeer(
                     )
                     else -> json.encodeToString(
                         ContainerLifecycleReply.serializer(),
-                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings, executionObserver) else lifecycle(command, backend),
                     )
                 }
             }
@@ -793,21 +802,29 @@ private fun compartmentCapabilities(
 private fun compartmentLifecycle(
     command: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    executionObserver: LibvirtExecutionObserver,
 ): ContainerLifecycleReply {
-    val arguments = command.substringAfter(' ', "")
-    val id = arguments.substringBefore(' ')
+    val arguments = command.substringAfter(' ', "").split(' ', limit = 3)
+    val id = arguments[0]
     val (compartment, backend) = bindings[id] ?: return ContainerLifecycleReply.Invalid("Unknown compartment ID")
-    if (' ' in arguments && arguments.substringAfter(' ') != compartment.runtime.instanceId) {
+    if (arguments.size > 1 && arguments[1] != compartment.runtime.instanceId) {
         return ContainerLifecycleReply.Invalid("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
     val verb = command.substringBefore(' ').removePrefix("compartment-")
-    if (verb != "inspect" && ' ' !in arguments) {
+    val execution = arguments.getOrNull(2)
+    val vm = backend as? LibvirtQemuSession
+    if (execution != null && (vm == null || verb !in setOf("pause", "resume", "stop") || !isContainerId(execution))) {
+        return ContainerLifecycleReply.Invalid("Execution binding is available only for VM pause, resume, and stop")
+    }
+    if (verb != "inspect" && arguments.size < 2) {
         return ContainerLifecycleReply.Invalid("$verb requires the expected runtime ID")
+    }
+    if (execution != null && vm != null && verb != "resume") {
+        return vm.mutateObserved(verb, emptySet(), executionObserver, execution)
     }
     if (verb == "pause") return backend.pause()
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
     if (verb == "resume" || request is EngineRequest.Start) {
-        val vm = backend as? LibvirtQemuSession
         val checks = if (vm == null) emptySet() else compartment.requiredGuarantees.intersect(
             setOf(CompartmentGuarantee.SEPARATE_KERNEL, CompartmentGuarantee.MEDIATED_FILES),
         )
@@ -815,7 +832,13 @@ private fun compartmentLifecycle(
         if (unmet.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
         }
-        if (verb == "resume") return backend.resume(checks)
+        if (verb == "resume") {
+            return if (execution != null && vm != null) {
+                vm.mutateObserved(verb, checks, executionObserver, execution)
+            } else {
+                backend.resume(checks)
+            }
+        }
         if (request is EngineRequest.Start && vm != null && checks.isNotEmpty()) return vm.startWithChecks(request, checks)
     }
     return request?.let(backend::execute)

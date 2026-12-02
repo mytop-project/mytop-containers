@@ -228,6 +228,12 @@ container or resume a paused or power-management-suspended libvirt VM.
 Resume verifies the expected runtime binding and required isolation before
 requesting the provider action. Inspect again to confirm the new state.
 
+For a VM's Stop, Pause, or Resume action, append `--execution EXECUTION`
+after `--instance UUID` to require the execution ID from its capability
+report. The daemon checks the observation and the provider compares the
+active QEMU ID immediately before the operation. Start still targets
+the enrolled UUID because a stopped VM has no live execution.
+
 #### Four-workload acceptance
 
 After the four workloads are running, run
