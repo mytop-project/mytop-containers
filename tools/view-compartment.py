@@ -38,6 +38,17 @@ def verify(compartment, instance, execution):
         raise RuntimeError("the selected VM is no longer active")
 
 
+def verify_lease(compartment, instance, execution):
+    reply = subprocess.run(
+        [AGENT, "compartment-execution-current", compartment, instance, execution],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=6,
+    )
+    if reply.returncode != 0:
+        raise RuntimeError("the container agent could no longer confirm this VM viewer's execution")
+
+
 def start_viewer(label, arguments, *, graphics_fd=None, stdin=None):
     inherited = [] if graphics_fd is None else [graphics_fd]
     wayland_socket = os.environ.get("WAYLAND_SOCKET")
@@ -76,7 +87,7 @@ def view_serial(args, libvirt, connection, domain, selection):
             check_again = time.monotonic() + 5
             while viewer.poll() is None:
                 if time.monotonic() >= check_again:
-                    verify(*selection)
+                    verify_lease(*selection)
                     check_again = time.monotonic() + 5
                 if not pending:
                     data = stream.recv(4096)
@@ -131,7 +142,7 @@ def open_view(args, libvirt):
                     try:
                         return viewer.wait(timeout=5)
                     except subprocess.TimeoutExpired:
-                        verify(*selection)
+                        verify_lease(*selection)
             finally:
                 stop_viewer(viewer)
     finally:

@@ -68,6 +68,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
+        println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID [--execution EXECUTION] to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
@@ -206,6 +207,18 @@ fun main(args: Array<String>) {
                 val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
                 val entries = json.decodeFromString<List<Compartment>>(exchange(runtime, socket, "compartments", IO_TIMEOUT_NS))
                 println(json.encodeToString(entries))
+            }
+            "compartment-execution-current" -> {
+                require(args.size == 4) { "Specify one compartment ID, VM UUID, and execution ID" }
+                validateCompartmentId(args[1])
+                CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args[2])
+                require(isContainerId(args[3])) { "Use the full execution ID from the previous report" }
+                val runtime = currentUserRuntime()
+                when (exchange(runtime, runtime.path.resolve(SERVICE_SOCKET), args.joinToString(" "), 4_000_000_000L)) {
+                    "current" -> Unit
+                    "unavailable" -> exitProcess(2)
+                    else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
+                }
             }
             "compartment-capabilities" -> {
                 val hasExecution = args.size >= 5 && args[args.lastIndex - 1] == "--execution"
@@ -707,6 +720,12 @@ private fun servePeer(
                     }
                 }
                 else -> when {
+                    command.startsWith("compartment-execution-current ") -> {
+                        val current = forSelectedVm(command.substringAfter(' '), bindings, { false }) { _, vm, expected ->
+                            expected != null && vm.observeExecution()?.id == expected
+                        }
+                        if (current) "current" else "unavailable"
+                    }
                     command.startsWith("compartment-capabilities ") -> json.encodeToString(
                         CompartmentCapabilitiesReply.serializer(),
                         compartmentCapabilities(command.substringAfter(' '), bindings),
