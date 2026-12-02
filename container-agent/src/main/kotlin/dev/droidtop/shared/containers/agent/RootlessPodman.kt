@@ -21,7 +21,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val args = when (request) {
             is EngineRequest.Inspect -> listOf(
                 operation, "--format",
-                "{{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
+                "{{.ID}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
                     "{{range .Mounts}}{{if eq .Type \"bind\"}}x{{break}}{{end}}{{end}}-",
             )
             is EngineRequest.Stop -> listOf(operation, "--time", "10")
@@ -53,10 +53,12 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size != 4 || !containerStateName.matches(fields[0]) || fields[3] !in setOf("-", "x-")) return null
-        val state = fields[0]
-        val pid = fields[1].toLongOrNull()
-        val startedAt = fields[2].toLongOrNull()
+        if (fields.size != 5 || fields[0] != allowedId ||
+            !containerStateName.matches(fields[1]) || fields[4] !in setOf("-", "x-")
+        ) return null
+        val state = fields[1]
+        val pid = fields[2].toLongOrNull()
+        val startedAt = fields[3].toLongOrNull()
         val active = state == "running" || state == "paused" || (pid != null && pid > 0)
         val executionId = if ((state == "running" || state == "paused") &&
             pid != null && pid > 0 && startedAt != null && startedAt > 0
@@ -65,7 +67,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         } else {
             null
         }
-        val bindMount = if (fields[3] == "x-") setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH) else emptySet()
+        val bindMount = if (fields[4] == "x-") setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH) else emptySet()
         return RuntimeObservation(
             state,
             residualAuthority = if (active) bindMount else emptySet(),
