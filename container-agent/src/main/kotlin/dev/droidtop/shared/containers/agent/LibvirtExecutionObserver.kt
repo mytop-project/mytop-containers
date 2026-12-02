@@ -17,7 +17,10 @@ internal data class VmExecution(val id: String, val domainId: Int)
 
 /** Active QEMU IDs are meaningful only while this private provider connection is alive. */
 internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Closeable {
-    private data class Session(val process: Process, val epoch: UUID)
+    private data class Session(
+        val process: Process,
+        var activation: VmExecution? = null,
+    )
 
     private val lock = ReentrantLock()
     private var session: Session? = null
@@ -46,12 +49,18 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
                 process.outputStream.write('\n'.code)
                 process.outputStream.flush()
                 val response = line.get(1200, TimeUnit.MILLISECONDS)
-                if (response == "-") return null
+                if (response == "-") {
+                    current.activation = null
+                    return null
+                }
                 val domainId = response.toIntOrNull()?.takeIf { it > 0 }
                     ?: throw IOException("Invalid provider activation")
-                val evidence = "libvirt-qemu-session:${current.epoch}:$enrolledUuid:$domainId"
+                current.activation?.takeIf { it.domainId == domainId }?.let { return it }
+                val evidence = "libvirt-qemu-session:${UUID.randomUUID()}:$enrolledUuid:$domainId"
                 val digest = MessageDigest.getInstance("SHA-256").digest(evidence.toByteArray(Charsets.US_ASCII))
-                return VmExecution(HexFormat.of().formatHex(digest), domainId)
+                return VmExecution(HexFormat.of().formatHex(digest), domainId).also {
+                    current.activation = it
+                }
             } finally {
                 line.cancel(true)
             }
@@ -81,7 +90,6 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
     private fun openSession(): Session = Session(
         ProcessBuilder("/usr/bin/python3", "-I", "-u", "-c", OBSERVE_EXECUTION, enrolledUuid)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start(),
-        UUID.randomUUID(),
     )
 
     private fun retireSession() {
