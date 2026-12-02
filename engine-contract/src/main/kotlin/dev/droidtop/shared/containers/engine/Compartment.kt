@@ -83,6 +83,7 @@ sealed interface CompartmentCapabilitiesReply {
         val unmetGuarantees: Set<CompartmentGuarantee>,
         val runtimeState: String?,
         val runtimeUnavailableReason: String?,
+        val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
     ) : CompartmentCapabilitiesReply
 
     @Serializable

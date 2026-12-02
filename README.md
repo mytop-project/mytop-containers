@@ -93,13 +93,20 @@ to read the inventory. Use `compartment-inspect`, `compartment-start`, and
 `compartment-stop` with the durable compartment ID. Leave the legacy
 single-container setting unset when using the inventory. The service
 resolves runtime IDs from the inventory and refuses to start compartments
-whose required guarantees it cannot establish. Neither provider currently
-attests guarantees. Rootless Podman shares the host kernel.
+whose required guarantees it cannot establish. Rootless Podman shares
+the host kernel. The libvirt provider recognizes a separate guest kernel
+boundary when the enrolled domain's XML describes full-system QEMU or
+KVM virtualization. For a start that requires it, the provider checks
+the next-start configuration or managed save XML immediately before
+invoking libvirt. The check does not establish file, clipboard, service
+or window mediation.
 
 Use `compartment-capabilities [SOCKET] ID INSTANCE` to inspect the selected
 enrollment and see its effective guarantees, recorded residual authority,
-and unmet requirements. An empty guarantee set means the service has
-attested none. An empty residual-authority set does not establish that
+and requirements unmet in the current runtime. An inactive VM can list
+`SEPARATE_KERNEL` under `plannedGuarantees` after the next-start check.
+Only active VM evidence appears under `effectiveGuarantees`. An empty
+residual-authority set does not establish that
 the runtime has no residual authority. The report also includes a
 point-in-time runtime state or explains why it could not be observed.
 Append `--instance INSTANCE` to compartment start, stop, or inspect to

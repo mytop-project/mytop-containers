@@ -4,6 +4,7 @@ import dev.droidtop.shared.containers.engine.Compartment
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
 import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
+import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
@@ -484,8 +485,9 @@ private fun compartmentCapabilities(
     if (arguments.substringAfter(' ', "") != runtime.instanceId) {
         return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
-    val capabilities = capabilitiesFor(runtime)
-    val inspection = backend.execute(EngineRequest.Inspect(listOf(runtime.instanceId)))
+    val observation = backend.inspectRuntime()
+    val capabilities = capabilitiesFor(runtime).copy(effectiveGuarantees = observation.effectiveGuarantees)
+    val inspection = observation.reply
     val unavailableReason = when (inspection) {
         is ContainerLifecycleReply.Completed -> if (inspection.state == null) "The backend returned no runtime state" else null
         is ContainerLifecycleReply.Invalid -> inspection.reason
@@ -499,6 +501,7 @@ private fun compartmentCapabilities(
         compartment.unmetRequirements(capabilities),
         (inspection as? ContainerLifecycleReply.Completed)?.state,
         unavailableReason,
+        observation.plannedGuarantees,
     )
 }
 
@@ -516,10 +519,14 @@ private fun compartmentLifecycle(
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
         ?: return ContainerLifecycleReply.Invalid("Expected compartment-start, compartment-inspect, or compartment-stop")
     if (request is EngineRequest.Start) {
-        val unmet = compartment.unmetRequirements(capabilitiesFor(compartment.runtime))
+        val checkedVm = (backend as? LibvirtQemuSession)
+            ?.takeIf { CompartmentGuarantee.SEPARATE_KERNEL in compartment.requiredGuarantees }
+        val unverifiable = compartment.unmetRequirements(capabilitiesFor(compartment.runtime))
+        val unmet = if (checkedVm == null) unverifiable else unverifiable - CompartmentGuarantee.SEPARATE_KERNEL
         if (unmet.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
         }
+        if (checkedVm != null) return checkedVm.startWithSeparateKernel(request)
     }
     return backend.execute(request)
 }

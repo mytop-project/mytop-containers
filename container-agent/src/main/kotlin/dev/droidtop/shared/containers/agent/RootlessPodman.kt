@@ -22,8 +22,6 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
             }
     }
 
-    override fun inspectState(output: String): String? = output.takeIf(containerStateName::matches)
-
     override fun failureReason(request: EngineRequest.Lifecycle): String = when (request) {
         is EngineRequest.Inspect ->
             "Podman could not inspect this container. Check that the configured ID exists in the service user's rootless Podman store"

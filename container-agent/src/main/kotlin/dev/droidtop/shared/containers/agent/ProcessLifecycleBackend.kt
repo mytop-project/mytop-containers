@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import java.io.IOException
@@ -11,6 +12,12 @@ import kotlin.concurrent.thread
 
 private const val MAX_OUTPUT = 4096
 
+internal data class RuntimeObservation(
+    val state: String,
+    val effectiveGuarantees: Set<CompartmentGuarantee> = emptySet(),
+    val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
+)
+
 /** A bounded subprocess provider with one operation in flight per runtime. */
 internal abstract class ProcessLifecycleBackend(
     final override val allowedId: String,
@@ -19,7 +26,19 @@ internal abstract class ProcessLifecycleBackend(
     private val operationLock = ReentrantLock()
     private var activeProcess: Process? = null
 
-    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply = executeOperation(request)
+
+    override fun inspectRuntime(): BackendInspection {
+        var observation: RuntimeObservation? = null
+        val reply = executeOperation(EngineRequest.Inspect(listOf(allowedId))) { observation = it }
+        return BackendInspection(reply, observation?.effectiveGuarantees.orEmpty(), observation?.plannedGuarantees.orEmpty())
+    }
+
+    protected fun executeOperation(
+        request: EngineRequest.Lifecycle,
+        processBuilder: ProcessBuilder = command(request),
+        onInspect: (RuntimeObservation) -> Unit = {},
+    ): ContainerLifecycleReply {
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
         }
@@ -31,7 +50,7 @@ internal abstract class ProcessLifecycleBackend(
                 ContainerLifecycleReply.Failed("The previous $providerName process is still stopping. Try again once it exits")
             } else {
                 activeProcess = null
-                runOperation(request)
+                runOperation(request, processBuilder, onInspect)
             }
         } finally {
             operationLock.unlock()
@@ -40,14 +59,22 @@ internal abstract class ProcessLifecycleBackend(
 
     protected abstract fun command(request: EngineRequest.Lifecycle): ProcessBuilder
 
-    protected abstract fun inspectState(output: String): String?
+    protected open fun decodeObservation(output: String): RuntimeObservation? =
+        output.takeIf(containerStateName::matches)?.let { RuntimeObservation(it) }
 
     protected abstract fun failureReason(request: EngineRequest.Lifecycle): String
 
-    private fun runOperation(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+    protected open fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
+        ContainerLifecycleReply.Failed(failureReason(request), code)
+
+    private fun runOperation(
+        request: EngineRequest.Lifecycle,
+        processBuilder: ProcessBuilder,
+        onInspect: (RuntimeObservation) -> Unit,
+    ): ContainerLifecycleReply {
         val operation = request.operation
         val process = try {
-            command(request)
+            processBuilder
                 .redirectError(ProcessBuilder.Redirect.INHERIT)
                 .start()
         } catch (_: IOException) {
@@ -71,11 +98,13 @@ internal abstract class ProcessLifecycleBackend(
             if (bytes.size > MAX_OUTPUT) return ContainerLifecycleReply.Failed("$providerName exceeded the output limit")
             val code = process.exitValue()
             if (code != 0) {
-                return ContainerLifecycleReply.Failed(failureReason(request), code)
+                return failedOperation(request, code)
             }
             val state = if (operation == "inspect") {
-                inspectState(bytes.toString(Charsets.UTF_8).trim())
-                    ?: return ContainerLifecycleReply.Failed("$providerName returned an invalid runtime state")
+                val observation = decodeObservation(bytes.toString(Charsets.UTF_8).trim())
+                    ?: return ContainerLifecycleReply.Failed("$providerName returned an invalid runtime observation")
+                onInspect(observation)
+                observation.state
             } else null
             return ContainerLifecycleReply.Completed(operation, allowedId, state)
         } catch (_: InterruptedException) {
