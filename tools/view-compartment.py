@@ -1,0 +1,114 @@
+#!/usr/bin/python3 -I
+"""Open the live display of one enrolled libvirt execution."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+from xml.etree import ElementTree
+
+AGENT = "/usr/bin/mytop-container-agent"
+VIEWER = Path(__file__).resolve().with_name("view-compartment-graphics.py")
+
+
+def verify(compartment, instance, execution):
+    reply = subprocess.run(
+        [AGENT, "compartment-capabilities", compartment, instance, "--execution", execution],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if reply.returncode != 0:
+        raise RuntimeError("the container agent could not confirm the VM execution")
+    report = json.loads(reply.stdout)
+    runtime = report.get("capabilities", {}).get("runtime", {})
+    if (report.get("type") != "report"
+            or report.get("compartmentId") != compartment
+            or report.get("executionId") != execution
+            or runtime.get("backend") != "LIBVIRT_QEMU_SESSION"
+            or runtime.get("instanceId") != instance
+            or report.get("runtimeState") not in ("running", "blocked", "paused")):
+        raise RuntimeError("the selected VM is no longer active")
+
+
+def open_view(args, libvirt):
+    selection = (args.compartment, args.instance, args.execution)
+    verify(*selection)
+    connection = libvirt.open("qemu:///session")
+    try:
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+            raise RuntimeError("expected a local QEMU user session")
+        domain = connection.lookupByUUIDString(args.instance)
+        if domain.UUIDString() != args.instance or not domain.isActive() or domain.ID() <= 0:
+            raise RuntimeError("libvirt did not confirm the selected active VM")
+        graphics = ElementTree.fromstring(domain.XMLDesc(0)).findall("./devices/graphics")
+        indices = [index for index, entry in enumerate(graphics) if entry.get("type") == "vnc"]
+        if len(indices) != 1:
+            raise RuntimeError("the selected VM needs exactly one VNC display")
+        viewer_socket, provider_socket = socket.socketpair()
+        with viewer_socket, provider_socket:
+            # Authentication remains in force. Libvirt receives only this peer.
+            domain.openGraphics(indices[0], provider_socket.fileno(), 0)
+            provider_socket.close()
+            verify(*selection)
+            graphics_fd = viewer_socket.fileno()
+            inherited = [graphics_fd]
+            wayland_socket = os.environ.get("WAYLAND_SOCKET")
+            if wayland_socket is not None:
+                wayland_fd = int(wayland_socket)
+                if wayland_fd < 3 or wayland_fd == graphics_fd:
+                    raise RuntimeError("invalid private Wayland descriptor")
+                inherited.append(wayland_fd)
+            viewer = subprocess.Popen(
+                ["/usr/bin/python3", "-I", str(VIEWER), "--graphics-fd", str(graphics_fd),
+                 "--label", args.compartment],
+                pass_fds=tuple(inherited),
+            )
+            viewer_socket.close()
+            try:
+                while True:
+                    try:
+                        return viewer.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        verify(*selection)
+            finally:
+                if viewer.poll() is None:
+                    viewer.terminate()
+                    try:
+                        viewer.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        viewer.kill()
+                        viewer.wait()
+    finally:
+        connection.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compartment")
+    parser.add_argument("instance")
+    parser.add_argument("execution")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", args.compartment):
+        parser.error("use an enrolled compartment ID")
+    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", args.instance):
+        parser.error("use the VM UUID from the compartment inventory")
+    if not re.fullmatch(r"[0-9a-f]{64}", args.execution):
+        parser.error("use the execution ID from the compartment capability report")
+    try:
+        import libvirt
+        try:
+            return open_view(args, libvirt)
+        except libvirt.libvirtError as error:
+            raise RuntimeError(str(error)) from error
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError, ElementTree.ParseError) as error:
+        print(f"Could not open the VM display: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

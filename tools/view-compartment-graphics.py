@@ -17,7 +17,7 @@ def check_graphics_fd(fd):
     os.set_inheritable(fd, False)
 
 
-def view(fd):
+def view(fd, label):
     os.environ["GDK_BACKEND"] = "wayland"
     import gi
 
@@ -33,7 +33,7 @@ def view(fd):
     display.set_shared_flag(True)
     display.set_scaling(True)
     display.set_keep_aspect_ratio(True)
-    window = Gtk.Window(title="VM display · View only")
+    window = Gtk.Window(title=f"{label} · VM display · View only")
     window.set_default_size(880, 560)
     window.add(display)
     initialized = False
@@ -69,10 +69,11 @@ def view(fd):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graphics-fd", required=True, type=int)
+    parser.add_argument("--label", default="Compartment")
     args = parser.parse_args()
     try:
         check_graphics_fd(args.graphics_fd)
-        view(args.graphics_fd)
+        view(args.graphics_fd, args.label)
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         print(f"Could not display the VM: {error}", file=sys.stderr)
         return 1

@@ -13,7 +13,8 @@ application {
 distributions {
     main {
         contents {
-            from(rootProject.layout.projectDirectory.file("tools/check-running-compartments.py")) {
+            from(rootProject.layout.projectDirectory.dir("tools")) {
+                include("check-running-compartments.py", "view-compartment.py", "view-compartment-graphics.py")
                 into("share/mytop-container-agent")
             }
         }

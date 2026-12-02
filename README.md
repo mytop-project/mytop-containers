@@ -415,6 +415,16 @@ that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
 
+The optional Fedora package `mytop-container-agent-vm-display` provides
+`mytop-view-compartment ID UUID EXECUTION`. Use the execution ID from the
+VM's capability report. The command verifies the enrollment before and
+after opening a private libvirt socket and closes the view if a later
+verification fails. The VM must expose exactly one VNC graphics backend.
+The viewer provides a live view without keyboard, mouse, or clipboard
+handoff. It inherits its Wayland connection from the launcher. The
+Carabiner session supervisor still needs to assign and register a private
+Wayland connection for the viewer before offering a workload-bound share.
+
 For local diagnostics, run `mytop-container-agent compartment-console ID UUID`
 against an active enrolled libvirt VM with a configured serial console.
 Use the expected UUID from the inventory so a changed binding is rejected
