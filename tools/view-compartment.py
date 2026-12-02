@@ -152,8 +152,18 @@ def request_session_view(args):
         fields += ("serial",)
     record = " ".join(fields).encode("ascii")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as request:
-        request.settimeout(1)
-        request.sendto(record, str(endpoint))
+        request.settimeout(2)
+        request.bind(b"\0mytop-view-" + os.urandom(16).hex().encode("ascii"))
+        request.connect(str(endpoint))
+        request.send(record)
+        reply = request.recv(32)
+    if reply != b"accepted":
+        reasons = {
+            b"busy": "all four live VM viewing slots are in use",
+            b"locked": "unlock Lavender before opening a live VM view",
+            b"invalid": "Carabiner refused the selected workload identity",
+        }
+        raise RuntimeError(reasons.get(reply, "Carabiner could not start the private viewer"))
     return 0
 
 

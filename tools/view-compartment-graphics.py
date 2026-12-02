@@ -35,6 +35,8 @@ def view(fd, label):
     display.set_scaling(True)
     display.set_keep_aspect_ratio(True)
     window = Gtk.Window(title=f"{label} · VM display · View only")
+    # Draw one surface without hidden decoration margins, so it can be shared.
+    window.set_decorated(False)
     window.set_default_size(880, 560)
     window.add(display)
     initialized = False
@@ -77,6 +79,8 @@ def view_serial(label):
     if not Gtk.init_check()[0]:
         raise RuntimeError("cannot connect the serial viewer to Wayland")
     window = Gtk.Window(title=f"{label} · VM serial · View only")
+    # Draw one surface without hidden decoration margins, so it can be shared.
+    window.set_decorated(False)
     window.set_default_size(880, 560)
     text = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
     buffer = text.get_buffer()
