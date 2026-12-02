@@ -40,6 +40,8 @@ internal fun sampleLibvirtSerialConsole(
         process.outputStream.close()
         if (!process.waitFor(8, TimeUnit.SECONDS)) {
             SerialConsoleReply.Unavailable("The libvirt console request timed out")
+        } else if (process.exitValue() == EXECUTION_CHANGED_EXIT) {
+            SerialConsoleReply.Unavailable(EXECUTION_CHANGED)
         } else if (process.exitValue() != 0) {
             SerialConsoleReply.Unavailable("Could not read a safe serial console from the active VM. See the service log.")
         } else {
@@ -73,16 +75,16 @@ private val SERIAL_CONSOLE = """
             raise RuntimeError("The connection is not the expected QEMU user session")
         domain = connection.lookupByUUIDString(domain_uuid)
         if domain.UUIDString() != domain_uuid or not domain.isActive():
-            raise RuntimeError("The enrolled VM is not active")
+            sys.exit($EXECUTION_CHANGED_EXIT)
         active_id = domain.ID()
         if active_id <= 0 or active_id != int(expected_domain_id):
-            raise RuntimeError("The enrolled VM execution has changed")
+            sys.exit($EXECUTION_CHANGED_EXIT)
         stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
         try:
             domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
             current = connection.lookupByUUIDString(domain_uuid)
             if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
-                raise RuntimeError("The enrolled VM restarted during console attachment")
+                sys.exit($EXECUTION_CHANGED_EXIT)
             deadline = time.monotonic() + 3.0
             remaining = $MAX_CONSOLE_BYTES
             output = bytearray()
@@ -97,7 +99,7 @@ private val SERIAL_CONSOLE = """
                     remaining -= len(chunk)
             current = connection.lookupByUUIDString(domain_uuid)
             if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
-                raise RuntimeError("The enrolled VM changed during serial output sampling")
+                sys.exit($EXECUTION_CHANGED_EXIT)
             sys.stdout.buffer.write(output)
         finally:
             stream.abort()

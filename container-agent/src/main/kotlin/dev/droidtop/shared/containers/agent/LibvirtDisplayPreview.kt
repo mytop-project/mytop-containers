@@ -59,6 +59,7 @@ internal fun captureLibvirtDisplay(
         if (code == IMAGE_TOO_LARGE_EXIT || bytes.size > MAX_IMAGE_BYTES + MAX_HEADER_BYTES) {
             return DisplayPreviewReply.Unavailable("The VM display exceeded the 8 MiB preview limit")
         }
+        if (code == EXECUTION_CHANGED_EXIT) return DisplayPreviewReply.Unavailable(EXECUTION_CHANGED)
         if (code != 0) {
             return DisplayPreviewReply.Unavailable("Could not capture the active VM display. See the service log.")
         }
@@ -145,10 +146,10 @@ private val SCREENSHOT = """
             raise RuntimeError("The connection is not the expected QEMU user session")
         domain = connection.lookupByUUIDString(domain_uuid)
         if domain.UUIDString() != domain_uuid or not domain.isActive():
-            raise RuntimeError("The enrolled QEMU VM is not active")
+            sys.exit($EXECUTION_CHANGED_EXIT)
         active_id = domain.ID()
         if active_id <= 0 or active_id != int(expected_domain_id):
-            raise RuntimeError("The enrolled VM execution has changed")
+            sys.exit($EXECUTION_CHANGED_EXIT)
         stream = connection.newStream(0)
         complete = False
         try:
@@ -169,7 +170,7 @@ private val SCREENSHOT = """
             complete = True
             current = connection.lookupByUUIDString(domain_uuid)
             if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
-                raise RuntimeError("The enrolled VM changed during display capture")
+                sys.exit($EXECUTION_CHANGED_EXIT)
         finally:
             if not complete:
                 stream.abort()

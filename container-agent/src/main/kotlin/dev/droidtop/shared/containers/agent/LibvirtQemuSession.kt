@@ -184,7 +184,6 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
         const val NOT_STOPPABLE_EXIT = 83
-        const val EXECUTION_CHANGED_EXIT = 84
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
@@ -304,4 +303,5 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     }
 }
 
+internal const val EXECUTION_CHANGED_EXIT = 84
 internal const val EXECUTION_CHANGED = "The selected execution has changed or cannot be verified. Refresh the compartment state."
