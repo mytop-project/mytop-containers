@@ -266,7 +266,7 @@ workload changes state, inspect the four workloads before retrying.
 In a Lavender session with Carabiner and the live viewer dependencies below,
 add `--open-live-views`. The command leaves two display windows and two
 read-only serial windows open. Carabiner confirms that each window mapped
-for its selected execution. Check each window for its guest's marker,
+for its selected execution. The verifier then checks all four leases concurrently. Check each window for its guest's marker,
 then close one and confirm the other three remain active. To check revocation
 on VM exit, share views from both VMs, stop one disposable VM, and confirm
 that its two views close and its share ends while the other VM's views and

@@ -287,6 +287,10 @@ def main():
             # Check before all slots fill, so a generic busy reply cannot pass.
             open_live_view(vms[0], expected_exit=3)
             list(workers.map(lambda vm: open_live_view(vm, serial=True), vms))
+        # Run one check per open window, including simultaneous requests for
+        # the display and serial leases of the same VM execution.
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(check_viewer_lease, vms + vms))
         require(statuses(ids) == running, "The workload inventory or states changed while opening live viewers")
         require_same_vm_executions(vm_rows, vms)
         print("Carabiner confirmed four live VM windows. Check the guest markers and capture revocation in the session.")
