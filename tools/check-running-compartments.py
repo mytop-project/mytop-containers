@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 
 def request(*args):
@@ -46,12 +47,58 @@ def preview(verb, payload_key, vm):
     return data
 
 
+def statuses(ids):
+    return {row["id"]: row for row in request("compartment-statuses") if row["id"] in ids}
+
+
+def lifecycle(operation, row):
+    instance = row["runtime"]["instanceId"]
+    reply = request(f"compartment-{operation}", row["id"], "--instance", instance)
+    require(
+        reply.get("type") == "completed" and reply.get("operation") == operation
+        and reply.get("containerId") == instance,
+        f"The agent did not confirm {operation} for {row['id']}",
+    )
+
+
+def wait_for_state(baseline, target, state):
+    deadline = time.monotonic() + 15
+    while True:
+        current = statuses(baseline)
+        require(current.keys() == baseline.keys(), "A workload disappeared during the lifecycle check")
+        require(
+            all(row["runtime"] == baseline[key]["runtime"] for key, row in current.items()),
+            "A workload binding changed during the lifecycle check",
+        )
+        require(
+            all(row["state"] == "running" for key, row in current.items() if key != target),
+            f"A sibling stopped reporting running while checking {target}",
+        )
+        if current[target]["state"] == state:
+            return
+        require(time.monotonic() < deadline, f"{target} did not reach {state}")
+        time.sleep(0.5)
+
+
+def check_lifecycle(baseline):
+    for key, row in baseline.items():
+        lifecycle("pause", row)
+        try:
+            wait_for_state(baseline, key, "paused")
+        finally:
+            lifecycle("resume", row)
+        wait_for_state(baseline, key, "running")
+        print(f"Pausing and resuming {key} left the other three workloads running.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
-    ids = set(parser.parse_args().compartment)
+    parser.add_argument("--exercise-lifecycle", action="store_true", help="Pause and resume each disposable workload")
+    options = parser.parse_args()
+    ids = set(options.compartment)
     require(len(ids) == 4, "Supply four distinct compartment IDs")
-    running = {row["id"]: row for row in request("compartment-statuses") if row["id"] in ids}
+    running = statuses(ids)
     require(set(running) == ids, "The agent did not report all four selected workloads")
     require(all(row["state"] == "running" for row in running.values()), "All four workloads must be running")
     by_backend = {"ROOTLESS_PODMAN": [], "LIBVIRT_QEMU_SESSION": []}
@@ -70,8 +117,10 @@ def main():
             first, second = workers.map(lambda vm: preview(verb, key, vm), vms)
             require(first != second, f"{verb} produced identical data. Configure distinct content on the two test VMs.")
 
-    after = {row["id"]: row for row in request("compartment-statuses") if row["id"] in ids}
+    after = statuses(ids)
     require(after == running, "Workload state or identity changed during the preview checks")
+    if options.exercise_lifecycle:
+        check_lifecycle(running)
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
 
 

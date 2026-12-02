@@ -235,8 +235,10 @@ After the four workloads are running, run
 login session as the installed agent. The check reads status and requests
 both VM display previews concurrently, followed by both serial previews.
 It checks the returned VM and execution identities without writing guest
-data to the terminal. Use the lifecycle steps below to verify independent
-control and recovery after a restart.
+data to the terminal. With disposable workloads, add `--exercise-lifecycle`
+to pause and resume each one while confirming the other three stay running.
+The check attempts to resume any pause it confirms. Use the remaining manual
+lifecycle steps below to verify stop, start, and recovery after a restart.
 
 Use four disposable workloads in the same login session as the agent: two
 rootless Podman containers that stay running, and two QEMU session VMs
