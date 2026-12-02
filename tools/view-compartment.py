@@ -57,11 +57,16 @@ def start_viewer(label, arguments, *, graphics_fd=None, stdin=None):
         if wayland_fd < 3 or wayland_fd in inherited:
             raise RuntimeError("invalid private Wayland descriptor")
         inherited.append(wayland_fd)
-    return subprocess.Popen(
+    viewer = subprocess.Popen(
         ["/usr/bin/python3", "-I", str(VIEWER), "--label", label, *arguments],
         pass_fds=tuple(inherited),
         stdin=stdin,
     )
+    if wayland_socket is not None:
+        # Only the UI child should keep this connection alive.
+        del os.environ["WAYLAND_SOCKET"]
+        os.close(wayland_fd)
+    return viewer
 
 
 def stop_viewer(viewer):
