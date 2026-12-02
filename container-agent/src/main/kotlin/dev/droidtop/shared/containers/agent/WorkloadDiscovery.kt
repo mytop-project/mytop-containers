@@ -36,9 +36,14 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
     val enrolled = inventory.associateBy(Compartment::runtime)
-    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.map { line ->
+    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
         val id = line.substringBefore(' ')
-        val runtime = CompartmentRuntime(backend, id)
+        val runtime = try {
+            CompartmentRuntime(backend, id)
+        } catch (_: IllegalArgumentException) {
+            // A malformed provider row cannot be enrolled. Keep the valid rows.
+            return@mapNotNull null
+        }
         val label = line.substringAfter(' ', "").map { character ->
             if (character.isISOControl() || Character.getType(character) == Character.FORMAT.toInt()) ' ' else character
         }.joinToString("").take(128).trimEnd { Character.isHighSurrogate(it) }.trim().ifBlank { id }
