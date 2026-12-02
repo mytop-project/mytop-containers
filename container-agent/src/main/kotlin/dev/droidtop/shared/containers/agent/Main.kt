@@ -43,9 +43,9 @@ import kotlin.system.exitProcess
 private const val MAX_REQUEST_BYTES = 224
 private const val MAX_VM_PREVIEWS = 2
 private const val MAX_STATUS_OVERVIEWS = 1
-// Leave room for independent requests across two containers and two VMs
-// even when every long-running preview and inventory status slot is occupied.
-private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS
+// Budget for two containers and two VMs changing state, their snapshots,
+// one overview, and four lease checks from the two display and two serial viewers.
+private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS + 4
 private const val PREVIEWS_BUSY = "Two VM captures are in progress. Wait a moment and try again."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
