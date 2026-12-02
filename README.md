@@ -311,14 +311,20 @@ to serve a single stream. The compositor closes the grant when the window
 or desktop session ends or the user revokes it. The grant carries no
 remote-input authority.
 
-A future compartment connector, including Carabiner if implemented, needs
-a provider-authenticated connection tied to one live execution of the
-enrolled workload. A session supervisor can hand the compositor one end
+Carabiner's compartment connector needs a provider-authenticated
+connection tied to one live execution of the enrolled workload. The
+existing `window_capture_grant` takes an already selected Wayland toplevel
+and gives its consumer a private view-only connection. It tracks one active
+grant and assumes the compositor has already selected the target. It has
+no workload identity input.
+
+For compartment windows, a session supervisor can hand Carabiner one end
 of a fresh private socket and bind the other end to the verified connector
-for that execution. The compositor can associate each toplevel with that
-exact connection before issuing its existing view-only grant. Wayland
-titles, application IDs, client-supplied compartment IDs, and Unix user
-IDs shared by several workloads cannot establish that association.
+for that execution. Before granting capture, Carabiner can associate each
+toplevel with that exact connection. Wayland titles, application IDs,
+client-supplied compartment IDs, and Unix user IDs shared by several
+workloads cannot establish that association. Concurrent captures also need
+independent grant state so revoking one workload leaves the other active.
 
 Each permission must identify the operation, authenticated recipient and
 live session. Revoke it on connector disconnect, workload exit, or
