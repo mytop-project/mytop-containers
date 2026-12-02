@@ -23,8 +23,10 @@ carry intent. The host still checks authorization and backend capabilities befor
 The Fedora Unstable package set builds `mytop-container-agent` with its
 systemd user unit. The `mytop-container-tools` package adds the **Mytop
 Containers** desktop launcher. After installing the packages, configure
-the container ID with the user-service drop-in below and start the service
-with `systemctl --user start mytop-container-agent.service`.
+the per-user inventory below or enroll an existing workload in Mytop
+Containers. Start the service from the desktop recovery menu or with
+`systemctl --user start mytop-container-agent.service`, and restart it
+after an inventory change. The Fedora package selects Java 21 or newer.
 
 ### Running from source
 
