@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-"""Display a private, already-connected VM VNC stream on Wayland."""
+"""Show an already-connected VM display or serial stream on Wayland."""
 
 import argparse
+import codecs
 import os
 import socket
 import sys
@@ -66,14 +67,56 @@ def view(fd, label):
         raise RuntimeError("the graphics stream closed before sending an image")
 
 
+def view_serial(label):
+    os.environ["GDK_BACKEND"] = "wayland"
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import GLib, Gtk
+
+    if not Gtk.init_check()[0]:
+        raise RuntimeError("cannot connect the serial viewer to Wayland")
+    window = Gtk.Window(title=f"{label} · VM serial · View only")
+    window.set_default_size(880, 560)
+    text = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+    buffer = text.get_buffer()
+    scroll = Gtk.ScrolledWindow()
+    scroll.add(text)
+    window.add(scroll)
+    window.connect("destroy", lambda *_: Gtk.main_quit())
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def append(fd, condition):
+        data = os.read(fd, 4096) if condition & GLib.IO_IN else b""
+        if not data:
+            Gtk.main_quit()
+            return False
+        rendered = "".join(char for char in decoder.decode(data) if char.isprintable() or char in "\n\t")
+        buffer.insert(buffer.get_end_iter(), rendered)
+        excess = buffer.get_char_count() - 65_536
+        if excess > 0:
+            buffer.delete(buffer.get_start_iter(), buffer.get_iter_at_offset(excess))
+        text.scroll_to_iter(buffer.get_end_iter(), 0.0, False, 0.0, 0.0)
+        return True
+
+    GLib.io_add_watch(sys.stdin.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, append)
+    window.show_all()
+    Gtk.main()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--graphics-fd", required=True, type=int)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--graphics-fd", type=int)
+    mode.add_argument("--serial", action="store_true")
     parser.add_argument("--label", default="Compartment")
     args = parser.parse_args()
     try:
-        check_graphics_fd(args.graphics_fd)
-        view(args.graphics_fd, args.label)
+        if args.serial:
+            view_serial(args.label)
+        else:
+            check_graphics_fd(args.graphics_fd)
+            view(args.graphics_fd, args.label)
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         print(f"Could not display the VM: {error}", file=sys.stderr)
         return 1

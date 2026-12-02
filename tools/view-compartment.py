@@ -1,15 +1,17 @@
 #!/usr/bin/python3 -I
-"""Open the live display of one enrolled libvirt execution."""
+"""Open a read-only view of one enrolled libvirt execution."""
 
 import argparse
 import json
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import stat
 import subprocess
 import sys
+import time
 from xml.etree import ElementTree
 
 AGENT = "/usr/bin/mytop-container-agent"
@@ -36,6 +38,69 @@ def verify(compartment, instance, execution):
         raise RuntimeError("the selected VM is no longer active")
 
 
+def start_viewer(label, arguments, *, graphics_fd=None, stdin=None):
+    inherited = [] if graphics_fd is None else [graphics_fd]
+    wayland_socket = os.environ.get("WAYLAND_SOCKET")
+    if wayland_socket is not None:
+        wayland_fd = int(wayland_socket)
+        if wayland_fd < 3 or wayland_fd in inherited:
+            raise RuntimeError("invalid private Wayland descriptor")
+        inherited.append(wayland_fd)
+    return subprocess.Popen(
+        ["/usr/bin/python3", "-I", str(VIEWER), "--label", label, *arguments],
+        pass_fds=tuple(inherited),
+        stdin=stdin,
+    )
+
+
+def stop_viewer(viewer):
+    if viewer.poll() is None:
+        viewer.terminate()
+        try:
+            viewer.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            viewer.kill()
+            viewer.wait()
+
+
+def view_serial(args, libvirt, connection, domain, selection):
+    stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
+    try:
+        domain.openConsole(None, stream, libvirt.VIR_DOMAIN_CONSOLE_SAFE)
+        verify(*selection)
+        viewer = start_viewer(args.compartment, ["--serial"], stdin=subprocess.PIPE)
+        try:
+            fd = viewer.stdin.fileno()
+            os.set_blocking(fd, False)
+            pending = b""
+            check_again = time.monotonic() + 5
+            while viewer.poll() is None:
+                if time.monotonic() >= check_again:
+                    verify(*selection)
+                    check_again = time.monotonic() + 5
+                if not pending:
+                    data = stream.recv(4096)
+                    if data == -2:
+                        time.sleep(0.05)
+                        continue
+                    if not data:
+                        break
+                    pending = data
+                if select.select([], [fd], [], 0.05)[1]:
+                    try:
+                        pending = pending[os.write(fd, pending):]
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        break
+            return viewer.poll() or 0
+        finally:
+            viewer.stdin.close()
+            stop_viewer(viewer)
+    finally:
+        stream.abort()
+
+
 def open_view(args, libvirt):
     selection = (args.compartment, args.instance, args.execution)
     verify(*selection)
@@ -46,6 +111,8 @@ def open_view(args, libvirt):
         domain = connection.lookupByUUIDString(args.instance)
         if domain.UUIDString() != args.instance or not domain.isActive() or domain.ID() <= 0:
             raise RuntimeError("libvirt did not confirm the selected active VM")
+        if args.serial:
+            return view_serial(args, libvirt, connection, domain, selection)
         graphics = ElementTree.fromstring(domain.XMLDesc(0)).findall("./devices/graphics")
         indices = [index for index, entry in enumerate(graphics) if entry.get("type") == "vnc"]
         if len(indices) != 1:
@@ -57,18 +124,7 @@ def open_view(args, libvirt):
             provider_socket.close()
             verify(*selection)
             graphics_fd = viewer_socket.fileno()
-            inherited = [graphics_fd]
-            wayland_socket = os.environ.get("WAYLAND_SOCKET")
-            if wayland_socket is not None:
-                wayland_fd = int(wayland_socket)
-                if wayland_fd < 3 or wayland_fd == graphics_fd:
-                    raise RuntimeError("invalid private Wayland descriptor")
-                inherited.append(wayland_fd)
-            viewer = subprocess.Popen(
-                ["/usr/bin/python3", "-I", str(VIEWER), "--graphics-fd", str(graphics_fd),
-                 "--label", args.compartment],
-                pass_fds=tuple(inherited),
-            )
+            viewer = start_viewer(args.compartment, ["--graphics-fd", str(graphics_fd)], graphics_fd=graphics_fd)
             viewer_socket.close()
             try:
                 while True:
@@ -77,13 +133,7 @@ def open_view(args, libvirt):
                     except subprocess.TimeoutExpired:
                         verify(*selection)
             finally:
-                if viewer.poll() is None:
-                    viewer.terminate()
-                    try:
-                        viewer.wait(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        viewer.kill()
-                        viewer.wait()
+                stop_viewer(viewer)
     finally:
         connection.close()
 
@@ -106,6 +156,7 @@ def request_session_view(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", action="store_true", help="view serial output with no guest input")
     parser.add_argument("--through-compositor", action="store_true", help="request a private Wayland viewer from Carabiner")
     parser.add_argument("--available", action="store_true", help="check that the graphical viewer dependencies are installed")
     parser.add_argument("compartment", nargs="?")
@@ -116,7 +167,8 @@ def main():
         try:
             import gi
             gi.require_version("Gtk", "3.0")
-            gi.require_version("GtkVnc", "2.0")
+            if not args.serial:
+                gi.require_version("GtkVnc", "2.0")
         except (ImportError, ValueError):
             return 1
         return 0
@@ -130,6 +182,8 @@ def main():
         parser.error("use the execution ID from the compartment capability report")
     try:
         if args.through_compositor:
+            if args.serial:
+                parser.error("this session connector only supports graphics")
             return request_session_view(args)
         import libvirt
         try:
