@@ -46,9 +46,17 @@ internal abstract class ProcessLifecycleBackend(
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
         }
-        return withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
-            runOperation(request, processBuilder, onInspect)
-        }
+        return executeRuntimeOperation(request.operation, processBuilder, { failedOperation(request, it) }, onInspect = onInspect)
+    }
+
+    protected fun executeRuntimeOperation(
+        operation: String,
+        processBuilder: ProcessBuilder,
+        onFailure: (Int) -> ContainerLifecycleReply,
+        confirmsOutput: (String) -> Boolean = { true },
+        onInspect: (RuntimeObservation) -> Unit = {},
+    ): ContainerLifecycleReply = withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+        runOperation(operation, processBuilder, onFailure, confirmsOutput, onInspect)
     }
 
     /** Own one runtime operation until its helper exits, including after forced cancellation. */
@@ -85,11 +93,12 @@ internal abstract class ProcessLifecycleBackend(
         ContainerLifecycleReply.Failed(failureReason(request), code)
 
     private fun runOperation(
-        request: EngineRequest.Lifecycle,
+        operation: String,
         processBuilder: ProcessBuilder,
+        onFailure: (Int) -> ContainerLifecycleReply,
+        confirmsOutput: (String) -> Boolean,
         onInspect: (RuntimeObservation) -> Unit,
     ): ContainerLifecycleReply {
-        val operation = request.operation
         val process = try {
             startRuntimeProcess(processBuilder)
         } catch (_: IOException) {
@@ -104,7 +113,7 @@ internal abstract class ProcessLifecycleBackend(
         try {
             process.outputStream.close()
             thread(name = "runtime-output", isDaemon = true) { output.run() }
-            val timeoutSeconds = if (request is EngineRequest.Inspect) 5L else 25L
+            val timeoutSeconds = if (operation == "inspect") 5L else 25L
             if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
                 return ContainerLifecycleReply.Failed("$providerName timed out. The runtime state is unconfirmed")
             }
@@ -112,10 +121,12 @@ internal abstract class ProcessLifecycleBackend(
             if (bytes.size > MAX_OUTPUT) return ContainerLifecycleReply.Failed("$providerName exceeded the output limit")
             val code = process.exitValue()
             if (code != 0) {
-                return failedOperation(request, code)
+                return onFailure(code)
             }
+            val result = bytes.toString(Charsets.UTF_8).trim()
+            if (!confirmsOutput(result)) return ContainerLifecycleReply.Failed("$providerName did not confirm the operation for the enrolled runtime")
             val state = if (operation == "inspect") {
-                val observation = decodeObservation(bytes.toString(Charsets.UTF_8).trim())
+                val observation = decodeObservation(result)
                     ?: return ContainerLifecycleReply.Failed("$providerName returned an invalid runtime observation")
                 onInspect(observation)
                 observation.state

@@ -7,10 +7,13 @@ import dev.droidtop.shared.containers.engine.EngineRequest
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
-    override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request, emptySet())
+    override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
 
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
-        executeOperation(request, providerCommand(request, requirements))
+        executeOperation(request, providerCommand(request.operation, requirements))
+
+    override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
+        executeRuntimeOperation("resume", providerCommand("resume", requirements), ::activationFailure)
 
     fun previewDisplay(compartmentId: String): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
@@ -22,9 +25,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             sampleLibvirtSerialConsole(compartmentId, allowedId, ::startRuntimeProcess)
         }
 
-    private fun providerCommand(request: EngineRequest.Lifecycle, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
+    private fun providerCommand(operation: String, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
         ProcessBuilder(
-            "/usr/bin/python3", "-I", "-c", LIFECYCLE, request.operation, allowedId,
+            "/usr/bin/python3", "-I", "-c", LIFECYCLE, operation, allowedId,
             (CompartmentGuarantee.SEPARATE_KERNEL in requirements).toString(),
             (CompartmentGuarantee.MEDIATED_FILES in requirements).toString(),
         )
@@ -52,22 +55,25 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     }
 
     override fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
-        if (request is EngineRequest.Start) {
-            when (code) {
-                KERNEL_REQUIREMENT_EXIT -> ContainerLifecycleReply.Unavailable(
-                    "Unmet guarantee: SEPARATE_KERNEL. The enrolled domain lacks verified full-system QEMU or KVM configuration.",
-                )
-                HOST_FILESYSTEM_EXIT -> ContainerLifecycleReply.Unavailable(
-                    "Unmet guarantee: MEDIATED_FILES. The enrolled VM directly maps a host directory outside Mytop file mediation.",
-                )
-                FILE_MEDIATION_UNVERIFIED_EXIT -> ContainerLifecycleReply.Unavailable(
-                    "Unmet guarantee: MEDIATED_FILES. Mytop has no verified file mediation for the enrolled VM.",
-                )
-                else -> super.failedOperation(request, code)
-            }
-        } else {
-            super.failedOperation(request, code)
-        }
+        if (request is EngineRequest.Start) activationFailure(code) else super.failedOperation(request, code)
+
+    private fun activationFailure(code: Int): ContainerLifecycleReply = when (code) {
+        KERNEL_REQUIREMENT_EXIT -> ContainerLifecycleReply.Unavailable(
+            "Unmet guarantee: SEPARATE_KERNEL. The enrolled domain lacks verified full-system QEMU or KVM configuration.",
+        )
+        HOST_FILESYSTEM_EXIT -> ContainerLifecycleReply.Unavailable(
+            "Unmet guarantee: MEDIATED_FILES. The enrolled VM directly maps a host directory outside Mytop file mediation.",
+        )
+        FILE_MEDIATION_UNVERIFIED_EXIT -> ContainerLifecycleReply.Unavailable(
+            "Unmet guarantee: MEDIATED_FILES. Mytop has no verified file mediation for the enrolled VM.",
+        )
+        NOT_RESUMABLE_EXIT -> ContainerLifecycleReply.Unavailable(
+            "The enrolled VM is no longer paused or suspended. Refresh its status.",
+        )
+        else -> ContainerLifecycleReply.Failed(
+            "Libvirt could not activate the enrolled VM. Check the service log and refresh its state.", code,
+        )
+    }
 
     override fun failureReason(request: EngineRequest.Lifecycle): String =
         "The libvirt QEMU session operation failed. Check that python3-libvirt is installed, the service user can open qemu:///session, and the domain UUID exists"
@@ -76,6 +82,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val KERNEL_REQUIREMENT_EXIT = 77
         const val HOST_FILESYSTEM_EXIT = 78
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
+        const val NOT_RESUMABLE_EXIT = 81
 
         val LIFECYCLE = """
             import sys
@@ -112,14 +119,26 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
                 domain = connection.lookupByUUIDString(domain_uuid)
-                if operation == "start":
+                if operation in ("start", "resume"):
                     if require_kernel == "true" or require_files == "true":
-                        root = domain_configuration(connection, domain, inactive=True)
+                        root = domain_configuration(connection, domain, inactive=operation == "start")
                         if require_files == "true":
                             sys.exit($HOST_FILESYSTEM_EXIT if has_host_filesystem(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
                         if not full_system_guest(root):
                             sys.exit($KERNEL_REQUIREMENT_EXIT)
-                    domain.create()
+                    if operation == "start":
+                        domain.create()
+                    else:
+                        current = connection.lookupByUUIDString(domain_uuid)
+                        if not current.isActive() or current.ID() != domain.ID():
+                            sys.exit($NOT_RESUMABLE_EXIT)
+                        state = current.state()[0]
+                        if state == libvirt.VIR_DOMAIN_PAUSED:
+                            current.resume()
+                        elif state == libvirt.VIR_DOMAIN_PMSUSPENDED:
+                            current.pMWakeup(0)
+                        else:
+                            sys.exit($NOT_RESUMABLE_EXIT)
                 elif operation == "stop":
                     domain.shutdown()
                 elif operation == "inspect":

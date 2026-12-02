@@ -180,7 +180,11 @@ display or serial previews in flight. Lifecycle calls
 against different enrolled runtimes can run in parallel. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
 VM stop means libvirt accepted a graceful shutdown request. Inspect the VM
-until its state is `shutoff` to confirm completion.
+until its state is `shutoff` to confirm completion. Run
+`compartment-resume ID --instance INSTANCE` to unpause an enrolled Podman
+container or resume a paused or power-management-suspended libvirt VM.
+Resume verifies the expected runtime binding and required isolation before
+requesting the provider action. Inspect again to confirm the new state.
 
 To validate independent management, enroll two running-capable rootless
 Podman containers and two QEMU session VMs that support guest shutdown. Start

@@ -1,5 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CompartmentGuarantee
+import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
@@ -23,6 +25,18 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
             is EngineRequest.Start -> listOf(operation)
         }
         return localPodmanCommand(args + listOf("--", allowedId))
+    }
+
+    override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply {
+        if (requirements.isNotEmpty()) {
+            return ContainerLifecycleReply.Unavailable("Podman cannot verify the required isolation guarantees")
+        }
+        return executeRuntimeOperation(
+            "resume",
+            localPodmanCommand(listOf("unpause", "--filter=id=$allowedId")),
+            { ContainerLifecycleReply.Failed("Podman could not resume the enrolled container. Confirm it is still paused.", it) },
+            confirmsOutput = { it == allowedId },
+        )
     }
 
     override fun decodeObservation(output: String): RuntimeObservation? {

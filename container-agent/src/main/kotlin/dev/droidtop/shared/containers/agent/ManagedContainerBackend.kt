@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 
@@ -16,6 +17,9 @@ internal interface ManagedContainerBackend {
 
     /** Reject requests outside the backend's configured runtime scope. */
     fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply
+
+    /** Native desktop recovery for the scoped runtime. */
+    fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply
 
     fun inspectRuntime(): BackendInspection
 }
