@@ -213,7 +213,11 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             operation, domain_uuid, require_kernel, require_files = sys.argv[1:]
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
+                if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+                    raise RuntimeError("The connection is not the expected QEMU user session")
                 domain = connection.lookupByUUIDString(domain_uuid)
+                if domain.UUIDString() != domain_uuid:
+                    raise RuntimeError("The provider did not confirm the enrolled VM UUID")
                 if operation in ("start", "resume"):
                     if require_kernel == "true" or require_files == "true":
                         root = domain_configuration(connection, domain, inactive=operation == "start")
