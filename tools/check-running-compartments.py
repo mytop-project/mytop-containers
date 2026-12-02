@@ -53,9 +53,10 @@ def statuses(ids):
     return {row["id"]: row for row in request("compartment-statuses") if row["id"] in ids}
 
 
-def lifecycle(operation, row):
+def lifecycle(operation, row, execution=None):
     instance = row["runtime"]["instanceId"]
-    reply = request(f"compartment-{operation}", row["id"], "--instance", instance)
+    args = ("--execution", execution) if execution else ()
+    reply = request(f"compartment-{operation}", row["id"], "--instance", instance, *args)
     require(
         reply.get("type") == "completed" and reply.get("operation") == operation
         and reply.get("containerId") == instance,
@@ -63,8 +64,8 @@ def lifecycle(operation, row):
     )
 
 
-def wait_for_state(baseline, target, state):
-    deadline = time.monotonic() + 15
+def wait_for_state(baseline, target, state, timeout=15):
+    deadline = time.monotonic() + timeout
     while True:
         current = statuses(baseline)
         require(current.keys() == baseline.keys(), "A workload disappeared during the lifecycle check")
@@ -84,11 +85,13 @@ def wait_for_state(baseline, target, state):
 
 def check_lifecycle(baseline):
     for key, row in baseline.items():
-        lifecycle("pause", row)
+        is_vm = row["runtime"]["backend"] == "LIBVIRT_QEMU_SESSION"
+        execution = vm_execution(row)[2] if is_vm else None
+        lifecycle("pause", row, execution)
         try:
             wait_for_state(baseline, key, "paused")
         finally:
-            lifecycle("resume", row)
+            lifecycle("resume", row, execution)
         wait_for_state(baseline, key, "running")
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
@@ -99,8 +102,8 @@ def check_vm_restart(baseline, vm_id, vm_rows):
     sibling = next(row for row in vm_rows if row["id"] != vm_id)
     before = vm_execution(selected)
     other = vm_execution(sibling)
-    lifecycle("stop", selected)
-    wait_for_state(baseline, vm_id, "shutoff")
+    lifecycle("stop", selected, before[2])
+    wait_for_state(baseline, vm_id, "shutoff", timeout=60)
     lifecycle("start", selected)
     wait_for_state(baseline, vm_id, "running")
     after = vm_execution(selected)
