@@ -45,6 +45,7 @@ install -m 755 share/mytop-container-agent/check-running-compartments.py \
 
 %check
 test -x %{buildroot}%{_bindir}/%{name}
+test -x %{buildroot}%{_bindir}/mytop-check-running-compartments
 grep -Fx 'ExecStart=%{_bindir}/%{name} --listen %%t/mytop-container-agent/agent.sock' \
     %{buildroot}%{_userunitdir}/%{name}.service
 grep -Fx 'RuntimeDirectory=mytop-container-agent' %{buildroot}%{_userunitdir}/%{name}.service
