@@ -20,6 +20,7 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
     private data class Session(
         val process: Process,
         var activation: VmExecution? = null,
+        var providerGeneration: Long? = null,
     )
 
     private val lock = ReentrantLock()
@@ -43,7 +44,7 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
             if (session?.process?.isAlive == false) retireSession()
             val current = session ?: openSession().also { session = it }
             val process = current.process
-            val line = FutureTask { readDomainId(process) }
+            val line = FutureTask { readActivation(process) }
             try {
                 thread(name = "libvirt-execution-observer", isDaemon = true) { line.run() }
                 process.outputStream.write('\n'.code)
@@ -53,9 +54,14 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
                     current.activation = null
                     return null
                 }
-                val domainId = response.toIntOrNull()?.takeIf { it > 0 }
+                val domainId = response.substringBefore(':').toIntOrNull()?.takeIf { it > 0 }
                     ?: throw IOException("Invalid provider activation")
-                current.activation?.takeIf { it.domainId == domainId }?.let { return it }
+                val providerGeneration = response.substringAfter(':', "").toLongOrNull()?.takeIf { it >= 0 }
+                    ?: throw IOException("Invalid provider lifecycle generation")
+                current.activation?.takeIf {
+                    it.domainId == domainId && current.providerGeneration == providerGeneration
+                }?.let { return it }
+                current.providerGeneration = providerGeneration
                 val evidence = "libvirt-qemu-session:${UUID.randomUUID()}:$enrolledUuid:$domainId"
                 val digest = MessageDigest.getInstance("SHA-256").digest(evidence.toByteArray(Charsets.US_ASCII))
                 return VmExecution(HexFormat.of().formatHex(digest), domainId).also {
@@ -106,9 +112,9 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
         runCatching { old.outputStream.close() }
     }
 
-    private fun readDomainId(process: Process): String {
+    private fun readActivation(process: Process): String {
         val result = StringBuilder()
-        repeat(12) {
+        repeat(32) {
             val byte = process.inputStream.read()
             if (byte == '\n'.code) return result.toString()
             if (byte == -1) throw IOException("Provider observation connection closed")
@@ -119,23 +125,64 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
 }
 
 private val OBSERVE_EXECUTION = """
+    import os
     import sys
     import libvirt
 
     uuid = sys.argv[1]
+    generation = 0
+    running = True
+    query = False
+
+    def lifecycle(_connection, domain, event, _detail, _opaque):
+        global generation, running
+        if event not in (libvirt.VIR_DOMAIN_EVENT_STARTED, libvirt.VIR_DOMAIN_EVENT_STOPPED):
+            return
+        try:
+            if domain.UUIDString() == uuid:
+                generation += 1
+        except libvirt.libvirtError:
+            running = False
+
+    def closed(_connection, _reason, _opaque):
+        global running
+        running = False
+
+    def request(_watch, fd, events, _opaque):
+        global running, query
+        if not events & libvirt.VIR_EVENT_HANDLE_READABLE:
+            running = False
+            return
+        query = os.read(fd, 1) == b"\n"
+        if not query:
+            running = False
+
+    libvirt.virEventRegisterDefaultImpl()
     connection = libvirt.openReadOnly("qemu:///session")
     try:
         if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The observer could not identify the local QEMU session")
-        for _ in sys.stdin:
-            try:
-                domain = connection.lookupByUUIDString(uuid)
-                active_id = domain.ID() if domain.UUIDString() == uuid and domain.isActive() else -1
-            except libvirt.libvirtError as error:
-                if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
-                    raise
-                active_id = -1
-            print(active_id if active_id > 0 else "-")
+        connection.registerCloseCallback(closed, None)
+        subscription = connection.domainEventRegisterAny(None, libvirt.VIR_DOMAIN_EVENT_ID_LIFECYCLE, lifecycle, None)
+        watch = libvirt.virEventAddHandle(sys.stdin.fileno(), libvirt.VIR_EVENT_HANDLE_READABLE, request, None)
+        try:
+            while running:
+                libvirt.virEventRunDefaultImpl()
+                if not running or not query:
+                    continue
+                query = False
+                try:
+                    domain = connection.lookupByUUIDString(uuid)
+                    active_id = domain.ID() if domain.UUIDString() == uuid and domain.isActive() else -1
+                except libvirt.libvirtError as error:
+                    if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
+                        raise
+                    active_id = -1
+                print(f"{active_id}:{generation}" if active_id > 0 else "-")
+        finally:
+            libvirt.virEventRemoveHandle(watch)
+            if running:
+                connection.domainEventDeregisterAny(subscription)
     finally:
         connection.close()
 """.trimIndent()
