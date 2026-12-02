@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
+import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
@@ -19,7 +20,9 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val operation = request.operation
         val args = when (request) {
             is EngineRequest.Inspect -> listOf(
-                operation, "--format", "{{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}}",
+                operation, "--format",
+                "{{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
+                    "{{range .Mounts}}{{if eq .Type \"bind\"}}x{{break}}{{end}}{{end}}-",
             )
             is EngineRequest.Stop -> listOf(operation, "--time", "10")
             is EngineRequest.Start -> listOf(operation)
@@ -50,7 +53,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size != 3 || !containerStateName.matches(fields[0])) return null
+        if (fields.size != 4 || !containerStateName.matches(fields[0]) || fields[3] !in setOf("-", "x-")) return null
         val state = fields[0]
         val pid = fields[1].toLongOrNull()
         val startedAt = fields[2].toLongOrNull()
@@ -61,7 +64,13 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         } else {
             null
         }
-        return RuntimeObservation(state, executionId = executionId)
+        val bindMount = if (fields[3] == "x-") setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH) else emptySet()
+        return RuntimeObservation(
+            state,
+            residualAuthority = if (executionId != null) bindMount else emptySet(),
+            plannedResidualAuthority = if (executionId == null) bindMount else emptySet(),
+            executionId = executionId,
+        )
     }
 
     override fun failureReason(request: EngineRequest.Lifecycle): String = when (request) {
