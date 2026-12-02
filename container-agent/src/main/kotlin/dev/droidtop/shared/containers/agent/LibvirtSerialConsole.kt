@@ -85,6 +85,7 @@ private val SERIAL_CONSOLE = """
                 raise RuntimeError("The enrolled VM restarted during console attachment")
             deadline = time.monotonic() + 3.0
             remaining = $MAX_CONSOLE_BYTES
+            output = bytearray()
             while remaining and time.monotonic() < deadline:
                 chunk = stream.recv(remaining)
                 if chunk == -2:
@@ -92,11 +93,12 @@ private val SERIAL_CONSOLE = """
                 elif not chunk:
                     break
                 else:
-                    sys.stdout.buffer.write(chunk)
+                    output.extend(chunk)
                     remaining -= len(chunk)
             current = connection.lookupByUUIDString(domain_uuid)
             if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
                 raise RuntimeError("The enrolled VM changed during serial output sampling")
+            sys.stdout.buffer.write(output)
         finally:
             stream.abort()
     finally:
