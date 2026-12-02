@@ -426,6 +426,12 @@ handoff. It inherits its Wayland connection from the launcher. The
 Carabiner session supervisor still needs to assign and register a private
 Wayland connection for the viewer before offering a workload-bound share.
 
+Use `mytop-view-compartment --serial ID UUID EXECUTION` for live serial
+output from the enrolled VM. The viewer renders plain text and sends no
+input to the guest. The serial device must support libvirt's safe console
+connection. Use `--through-compositor` to request a separate restricted
+Wayland connection when running under the Carabiner session.
+
 For local diagnostics, run `mytop-container-agent compartment-console ID UUID`
 against an active enrolled libvirt VM with a configured serial console.
 Use the expected UUID from the inventory so a changed binding is rejected

@@ -147,7 +147,10 @@ def request_session_view(args):
     metadata = endpoint.lstat()
     if metadata.st_uid != os.getuid() or not stat.S_ISSOCK(metadata.st_mode):
         raise RuntimeError("the Carabiner viewer socket could not be authenticated")
-    record = " ".join((args.compartment, args.instance, args.execution)).encode("ascii")
+    fields = (args.compartment, args.instance, args.execution)
+    if args.serial:
+        fields += ("serial",)
+    record = " ".join(fields).encode("ascii")
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as request:
         request.settimeout(1)
         request.sendto(record, str(endpoint))
@@ -182,8 +185,6 @@ def main():
         parser.error("use the execution ID from the compartment capability report")
     try:
         if args.through_compositor:
-            if args.serial:
-                parser.error("this session connector only supports graphics")
             return request_session_view(args)
         import libvirt
         try:
