@@ -174,6 +174,10 @@ private val SCREENSHOT = """
         finally:
             if not complete:
                 stream.abort()
+    except libvirt.libvirtError as error:
+        if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+            sys.exit($EXECUTION_CHANGED_EXIT)
+        raise
     finally:
         connection.close()
 """.trimIndent()
