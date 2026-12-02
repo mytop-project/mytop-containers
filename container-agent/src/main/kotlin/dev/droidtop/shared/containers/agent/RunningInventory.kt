@@ -30,10 +30,11 @@ internal class RunningInventory(
     private val load: (requireDefaultFile: Boolean) -> List<Compartment>,
     private val encode: (List<Compartment>) -> String,
     private val createProvider: (CompartmentRuntime) -> ManagedContainerBackend,
-) {
+) : AutoCloseable {
     private val reloadLock = ReentrantLock()
     private val providers = mutableMapOf<CompartmentRuntime, ManagedContainerBackend>()
     private val borrowed = mutableMapOf<InventorySnapshot, Int>()
+    private var closed = false
     private var current = newSnapshot(load(false))
 
     fun reload(): InventoryReloadReply {
@@ -43,6 +44,7 @@ internal class RunningInventory(
             // File I/O is deliberately outside the snapshot lock. Existing requests keep serving.
             val entries = load(requireDefaultFile)
             synchronized(this) {
+                if (closed) return InventoryReloadReply.Rejected("The service is shutting down.")
                 current = newSnapshot(entries)
                 dropUnusedProviders()
             }
@@ -89,6 +91,21 @@ internal class RunningInventory(
         for (snapshot in borrowed.keys) {
             snapshot.entries.mapTo(retained) { it.runtime }
         }
-        providers.entries.removeIf { (runtime, provider) -> runtime !in retained && !provider.hasRunningHelper() }
+        val iterator = providers.iterator()
+        while (iterator.hasNext()) {
+            val (runtime, provider) = iterator.next()
+            if (runtime !in retained && !provider.hasRunningHelper()) {
+                iterator.remove()
+                provider.close()
+            }
+        }
+    }
+
+    override fun close() {
+        val closing = synchronized(this) {
+            closed = true
+            providers.values.toList().also { providers.clear() }
+        }
+        closing.forEach { it.close() }
     }
 }

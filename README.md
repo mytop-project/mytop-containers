@@ -217,7 +217,9 @@ The execution ID does not attest a guest OS boot or authorize a connector.
 
 The service can handle four client requests concurrently, with up to two
 display or serial previews in flight. Lifecycle calls
-against different enrolled runtimes can run in parallel. Calls against the
+against different enrolled runtimes can run in parallel. Each enrolled
+VM has a separate libvirt execution observer, retained while that VM is
+enrolled or a request still uses its provider. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
 VM stop means libvirt accepted a graceful shutdown request. Inspect the VM
 until its state is `shutoff` to confirm completion. Run

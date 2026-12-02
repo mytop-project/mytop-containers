@@ -448,7 +448,6 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
             val previewSlots = Semaphore(MAX_VM_PREVIEWS)
             val statusOverviewSlot = Semaphore(MAX_STATUS_OVERVIEWS)
-            val executionObserver = LibvirtExecutionObserver()
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
@@ -465,7 +464,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         Thread.currentThread().interrupt()
                     }
                     try {
-                        executionObserver.close()
+                        inventory.close()
                     } finally {
                         try {
                             if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
@@ -492,7 +491,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot, executionObserver)
+                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -640,7 +639,6 @@ private fun servePeer(
     inventory: RunningInventory,
     previewSlots: Semaphore,
     statusOverviewSlot: Semaphore,
-    executionObserver: LibvirtExecutionObserver,
 ) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
@@ -668,7 +666,7 @@ private fun servePeer(
                             DisplayPreviewReply.serializer(),
                             if (allowed) {
                                 forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }) { compartment, vm, expectedExecution ->
-                                    vm.previewDisplay(compartment.id, executionObserver, expectedExecution)
+                                    vm.previewDisplay(compartment.id, expectedExecution)
                                 }
                             } else {
                                 DisplayPreviewReply.Unavailable(PREVIEWS_BUSY)
@@ -679,7 +677,7 @@ private fun servePeer(
                             SerialConsoleReply.serializer(),
                             if (allowed) {
                                 forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }) { compartment, vm, expectedExecution ->
-                                    vm.previewSerial(compartment.id, executionObserver, expectedExecution)
+                                    vm.previewSerial(compartment.id, expectedExecution)
                                 }
                             } else {
                                 SerialConsoleReply.Unavailable(PREVIEWS_BUSY)
@@ -709,11 +707,11 @@ private fun servePeer(
                 else -> when {
                     command.startsWith("compartment-capabilities ") -> json.encodeToString(
                         CompartmentCapabilitiesReply.serializer(),
-                        compartmentCapabilities(command.substringAfter(' '), bindings, executionObserver),
+                        compartmentCapabilities(command.substringAfter(' '), bindings),
                     )
                     else -> json.encodeToString(
                         ContainerLifecycleReply.serializer(),
-                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings, executionObserver) else lifecycle(command, backend),
+                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
                     )
                 }
             }
@@ -751,7 +749,6 @@ private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilitie
 private fun compartmentCapabilities(
     arguments: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
-    executionObserver: LibvirtExecutionObserver,
 ): CompartmentCapabilitiesReply {
     val fields = arguments.split(' ', limit = 3)
     val id = fields[0]
@@ -760,12 +757,12 @@ private fun compartmentCapabilities(
     if (fields.getOrNull(1) != runtime.instanceId) {
         return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
-    val vm = backend is LibvirtQemuSession
-    val before = if (vm) executionObserver.observe(runtime.instanceId) else null
+    val vm = backend as? LibvirtQemuSession
+    val before = vm?.observeExecution()
     val inspection = backend.inspectRuntime()
     val observation = inspection.observation
-    val executionId = if (vm) {
-        before?.takeIf { it.domainId == observation?.providerDomainId && executionObserver.observe(runtime.instanceId) == it }?.id
+    val executionId = if (vm != null) {
+        before?.takeIf { it.domainId == observation?.providerDomainId && vm.observeExecution() == it }?.id
     } else {
         observation?.executionId
     }
@@ -801,7 +798,6 @@ private fun compartmentCapabilities(
 private fun compartmentLifecycle(
     command: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
-    executionObserver: LibvirtExecutionObserver,
 ): ContainerLifecycleReply {
     val arguments = command.substringAfter(' ', "").split(' ', limit = 3)
     val id = arguments[0]
@@ -819,7 +815,7 @@ private fun compartmentLifecycle(
         return ContainerLifecycleReply.Invalid("$verb requires the expected runtime ID")
     }
     if (execution != null && vm != null && verb != "resume") {
-        return vm.mutateObserved(verb, emptySet(), executionObserver, execution)
+        return vm.mutateObserved(verb, emptySet(), execution)
     }
     if (verb == "pause") return backend.pause()
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
@@ -833,7 +829,7 @@ private fun compartmentLifecycle(
         }
         if (verb == "resume") {
             return if (execution != null && vm != null) {
-                vm.mutateObserved(verb, checks, executionObserver, execution)
+                vm.mutateObserved(verb, checks, execution)
             } else {
                 backend.resume(checks)
             }

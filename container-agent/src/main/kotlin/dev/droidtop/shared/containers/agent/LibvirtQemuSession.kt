@@ -23,6 +23,12 @@ internal val libvirtDomainStates = """
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
+    private val executionObserver = LibvirtExecutionObserver()
+
+    fun observeExecution(): VmExecution? = executionObserver.observe(allowedId)
+
+    override fun close() = executionObserver.close()
+
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
 
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
@@ -43,10 +49,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     fun mutateObserved(
         operation: String,
         requirements: Set<CompartmentGuarantee>,
-        observer: LibvirtExecutionObserver,
         executionId: String,
     ): ContainerLifecycleReply = withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
-        val observed = observer.observe(allowedId)
+        val observed = observeExecution()
         if (observed == null || observed.id != executionId) {
             return@withRuntimeOperation ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
         }
@@ -61,11 +66,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     fun previewDisplay(
         compartmentId: String,
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
     ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { execution ->
+            withObservedExecution(expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { execution ->
                 when (val reply = captureLibvirtDisplay(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
                     is DisplayPreviewReply.Captured -> reply.copy(executionId = execution.id)
                     is DisplayPreviewReply.Unavailable -> reply
@@ -75,11 +79,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     fun previewSerial(
         compartmentId: String,
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
     ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { execution ->
+            withObservedExecution(expectedExecution, { SerialConsoleReply.Unavailable(it) }) { execution ->
                 when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
                     is SerialConsoleReply.Captured -> reply.copy(executionId = execution.id)
                     is SerialConsoleReply.Unavailable -> reply
@@ -88,16 +91,15 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         }
 
     private fun <T> withObservedExecution(
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
         unavailable: (String) -> T,
         preview: (VmExecution) -> T,
     ): T {
-        val before = observer.observe(allowedId)
+        val before = observeExecution()
         if (before == null) return unavailable("Could not verify the active VM execution. Refresh its status.")
         if (expectedExecution != null && before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
         val result = preview(before)
-        return if (observer.observe(allowedId) == before) result else unavailable(EXECUTION_CHANGED)
+        return if (observeExecution() == before) result else unavailable(EXECUTION_CHANGED)
     }
 
     private fun providerCommand(
