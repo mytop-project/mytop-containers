@@ -41,8 +41,11 @@ import kotlinx.serialization.json.Json
 import kotlin.system.exitProcess
 
 private const val MAX_REQUEST_BYTES = 224
-private const val SERVICE_WORKERS = 4
 private const val MAX_VM_PREVIEWS = 2
+private const val MAX_STATUS_OVERVIEWS = 1
+// Leave room for independent requests across two containers and two VMs
+// even when every long-running preview and inventory status slot is occupied.
+private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS
 private const val PREVIEWS_BUSY = "Two VM previews are already open. Try again after one finishes."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
@@ -391,7 +394,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
             val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
             val previewSlots = Semaphore(MAX_VM_PREVIEWS)
-            val statusOverviewSlot = Semaphore(1)
+            val statusOverviewSlot = Semaphore(MAX_STATUS_OVERVIEWS)
             val executionObserver = LibvirtExecutionObserver()
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
