@@ -28,11 +28,11 @@ private const val MAX_CONSOLE_BYTES = 1024
 internal fun sampleLibvirtSerialConsole(
     compartmentId: String,
     instanceId: String,
-    expectedDomainId: Int?,
+    expectedDomainId: Int,
     startProcess: (ProcessBuilder) -> Process,
 ): SerialConsoleReply {
     val process = try {
-        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, instanceId, expectedDomainId?.toString() ?: "-"))
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, instanceId, expectedDomainId.toString()))
     } catch (_: IOException) {
         return SerialConsoleReply.Unavailable("Could not start the local libvirt console provider")
     }
@@ -75,7 +75,7 @@ private val SERIAL_CONSOLE = """
         if domain.UUIDString() != domain_uuid or not domain.isActive():
             raise RuntimeError("The enrolled VM is not active")
         active_id = domain.ID()
-        if active_id <= 0 or (expected_domain_id != "-" and active_id != int(expected_domain_id)):
+        if active_id <= 0 or active_id != int(expected_domain_id):
             raise RuntimeError("The enrolled VM execution has changed")
         stream = connection.newStream(libvirt.VIR_STREAM_NONBLOCK)
         try:
