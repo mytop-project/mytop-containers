@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import sys
 from xml.etree import ElementTree
@@ -87,8 +88,25 @@ def open_view(args, libvirt):
         connection.close()
 
 
+def request_session_view(args):
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    display = os.environ.get("WAYLAND_DISPLAY", "")
+    if not runtime.is_absolute() or not re.fullmatch(r"wayland-[0-9]+", display):
+        raise RuntimeError("the current session has no Carabiner viewer socket")
+    endpoint = runtime / f"{display}.compartments"
+    metadata = endpoint.lstat()
+    if metadata.st_uid != os.getuid() or not stat.S_ISSOCK(metadata.st_mode):
+        raise RuntimeError("the Carabiner viewer socket could not be authenticated")
+    record = " ".join((args.compartment, args.instance, args.execution)).encode("ascii")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as request:
+        request.settimeout(1)
+        request.sendto(record, str(endpoint))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--through-compositor", action="store_true", help="request a private Wayland viewer from Carabiner")
     parser.add_argument("--available", action="store_true", help="check that the graphical viewer dependencies are installed")
     parser.add_argument("compartment", nargs="?")
     parser.add_argument("instance", nargs="?")
@@ -111,6 +129,8 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{64}", args.execution):
         parser.error("use the execution ID from the compartment capability report")
     try:
+        if args.through_compositor:
+            return request_session_view(args)
         import libvirt
         try:
             return open_view(args, libvirt)
