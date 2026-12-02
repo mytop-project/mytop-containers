@@ -295,8 +295,11 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                         and (not active or active_id == current.ID()))
                     if not same_execution:
                         state = "unknown"
+                    elif active:
+                        # Execution identity and readable isolation metadata are independent.
+                        mode = "active"
                     elif root is not None:
-                        mode = "active" if active else "inactive"
+                        mode = "inactive"
                     kernel = "full-system" if full_system_guest(root) else "unconfirmed"
                     filesystem = ",".join(sorted(filesystem_exposures(root))) or "unconfirmed"
                     observed_id = active_id if mode == "active" else "-"
