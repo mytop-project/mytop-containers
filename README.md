@@ -158,6 +158,18 @@ point-in-time runtime state or explains why it could not be observed.
 Append `--instance INSTANCE` to compartment start, stop, or inspect to
 reject a changed runtime binding before the daemon performs the action.
 
+For an active Podman compartment the capabilities reply can include an
+opaque `executionId`. The agent combines Podman's process and start
+observations with the current Linux boot and live process start tick.
+Append `--execution EXECUTION` to `compartment-capabilities` to require a
+match with an earlier observation. A stop, restart, or unavailable process
+observation causes the comparison to fail. This read-only identifier
+correlates observations. It does not convey permission or prove ownership
+of a display connection. Libvirt reports no reusable execution ID because
+its numeric domain ID is scoped to the active provider instance. VM serial
+and display previews compare the active domain ID within the same session
+connection before returning output.
+
 The service can handle four client requests concurrently. Lifecycle calls
 against different enrolled runtimes can run in parallel. Calls against the
 same runtime are serialized by rejecting competing operations. A successful

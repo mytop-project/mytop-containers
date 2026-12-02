@@ -19,6 +19,7 @@ internal data class RuntimeObservation(
     val plannedGuarantees: Set<CompartmentGuarantee> = emptySet(),
     val residualAuthority: Set<CompartmentResidualAuthority> = emptySet(),
     val plannedResidualAuthority: Set<CompartmentResidualAuthority> = emptySet(),
+    val executionId: String? = null,
 )
 
 /** A bounded subprocess provider with one operation in flight per runtime. */
