@@ -116,7 +116,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     }
 
     override fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
-        if (request is EngineRequest.Start) activationFailure(code) else super.failedOperation(request, code)
+        when {
+            request is EngineRequest.Start -> activationFailure(code)
+            request is EngineRequest.Stop && code == NOT_STOPPABLE_EXIT -> ContainerLifecycleReply.Unavailable(
+                "The enrolled VM is no longer active or its execution changed. Refresh its status.",
+            )
+            else -> super.failedOperation(request, code)
+        }
 
     private fun activationFailure(code: Int): ContainerLifecycleReply = when (code) {
         KERNEL_REQUIREMENT_EXIT -> ContainerLifecycleReply.Unavailable(
@@ -145,6 +151,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
+        const val NOT_STOPPABLE_EXIT = 83
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
@@ -177,8 +184,16 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                 return False
 
             def same_active_domain(connection, domain_uuid, domain, unavailable):
-                current = connection.lookupByUUIDString(domain_uuid)
-                if connection.getType() != "QEMU" or not current.isActive() or current.ID() != domain.ID():
+                previous_id = domain.ID()
+                if previous_id <= 0:
+                    sys.exit(unavailable)
+                try:
+                    current = connection.lookupByUUIDString(domain_uuid)
+                except libvirt.libvirtError as error:
+                    if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                        sys.exit(unavailable)
+                    raise
+                if connection.getType() != "QEMU" or not current.isActive() or current.ID() != previous_id:
                     sys.exit(unavailable)
                 return current
 
@@ -210,7 +225,8 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                         sys.exit($NOT_PAUSABLE_EXIT)
                     current.suspend()
                 elif operation == "stop":
-                    domain.shutdown()
+                    current = same_active_domain(connection, domain_uuid, domain, $NOT_STOPPABLE_EXIT)
+                    current.shutdown()
                 elif operation == "inspect":
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
