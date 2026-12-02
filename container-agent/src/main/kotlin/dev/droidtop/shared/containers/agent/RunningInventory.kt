@@ -43,11 +43,12 @@ internal class RunningInventory(
             val requireDefaultFile = synchronized(this) { current.entries.isNotEmpty() }
             // File I/O is deliberately outside the snapshot lock. Existing requests keep serving.
             val entries = load(requireDefaultFile)
-            synchronized(this) {
+            val retired = synchronized(this) {
                 if (closed) return InventoryReloadReply.Rejected("The service is shutting down.")
                 current = newSnapshot(entries)
-                dropUnusedProviders()
+                detachUnusedProviders()
             }
+            retired.forEach { it.close() }
             return InventoryReloadReply.Reloaded(entries)
         } catch (_: SerializationException) {
             return InventoryReloadReply.Rejected("The inventory is invalid. Check its entries and try again.")
@@ -69,11 +70,12 @@ internal class RunningInventory(
         try {
             return operation(snapshot)
         } finally {
-            synchronized(this) {
+            val retired = synchronized(this) {
                 val remaining = borrowed.getValue(snapshot) - 1
                 if (remaining == 0) borrowed.remove(snapshot) else borrowed[snapshot] = remaining
-                dropUnusedProviders()
+                detachUnusedProviders()
             }
+            retired.forEach { it.close() }
         }
     }
 
@@ -85,20 +87,23 @@ internal class RunningInventory(
         return InventorySnapshot(entries, record, bindings)
     }
 
-    private fun dropUnusedProviders() {
-        if (providers.size == current.bindings.size) return
+    // Remove providers under the snapshot lock and close them after releasing it.
+    private fun detachUnusedProviders(): List<ManagedContainerBackend> {
+        if (providers.size <= current.bindings.size) return emptyList()
         val retained = current.entries.mapTo(mutableSetOf()) { it.runtime }
         for (snapshot in borrowed.keys) {
             snapshot.entries.mapTo(retained) { it.runtime }
         }
+        val retired = mutableListOf<ManagedContainerBackend>()
         val iterator = providers.iterator()
         while (iterator.hasNext()) {
             val (runtime, provider) = iterator.next()
             if (runtime !in retained && !provider.hasRunningHelper()) {
                 iterator.remove()
-                provider.close()
+                retired.add(provider)
             }
         }
+        return retired
     }
 
     override fun close() {
