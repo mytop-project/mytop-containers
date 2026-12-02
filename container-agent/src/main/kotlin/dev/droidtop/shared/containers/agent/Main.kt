@@ -773,13 +773,18 @@ private fun compartmentCapabilities(
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
     val baseline = capabilitiesFor(runtime)
+    val effectiveObservation = observation.takeIf { vm == null || executionId != null }
     val capabilities = baseline.copy(
-        effectiveGuarantees = observation?.effectiveGuarantees.orEmpty(),
-        residualAuthority = baseline.residualAuthority + observation?.residualAuthority.orEmpty(),
+        effectiveGuarantees = effectiveObservation?.effectiveGuarantees.orEmpty(),
+        residualAuthority = baseline.residualAuthority + effectiveObservation?.residualAuthority.orEmpty(),
     )
     val reply = inspection.reply
     val unavailableReason = when (reply) {
-        is ContainerLifecycleReply.Completed -> if (reply.state == null) "The backend returned no runtime state" else null
+        is ContainerLifecycleReply.Completed -> when {
+            reply.state == null -> "The backend returned no runtime state"
+            vm != null && observation?.providerDomainId != null && executionId == null -> EXECUTION_CHANGED
+            else -> null
+        }
         is ContainerLifecycleReply.Invalid -> reply.reason
         is ContainerLifecycleReply.Unavailable -> reply.reason
         is ContainerLifecycleReply.Failed -> reply.reason
