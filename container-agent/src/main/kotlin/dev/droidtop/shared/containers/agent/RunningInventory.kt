@@ -79,6 +79,11 @@ internal class RunningInventory(
         }
     }
 
+    fun stillBound(id: String, runtime: CompartmentRuntime, provider: ManagedContainerBackend): Boolean = synchronized(this) {
+        val binding = current.bindings[id] ?: return@synchronized false
+        !closed && binding.first.runtime == runtime && binding.second === provider
+    }
+
     private fun newSnapshot(entries: List<Compartment>): InventorySnapshot {
         val record = encode(entries)
         val bindings = entries.associate { compartment ->

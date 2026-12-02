@@ -721,8 +721,9 @@ private fun servePeer(
                 }
                 else -> when {
                     command.startsWith("compartment-execution-current ") -> {
-                        val current = forSelectedVm(command.substringAfter(' '), bindings, { false }) { _, vm, expected ->
-                            expected != null && vm.observeExecution()?.id == expected
+                        val current = forSelectedVm(command.substringAfter(' '), bindings, { false }) { compartment, vm, expected ->
+                            expected != null && vm.observeExecution()?.id == expected &&
+                                inventory.stillBound(compartment.id, compartment.runtime, vm)
                         }
                         if (current) "current" else "unavailable"
                     }
