@@ -157,10 +157,12 @@ def request_session_view(args):
         request.connect(str(endpoint))
         request.send(record)
         reply = request.recv(32)
+    if reply == b"duplicate":
+        print("This VM view is already open or starting.", file=sys.stderr)
+        return 3
     if reply != b"accepted":
         reasons = {
             b"busy": "all four live VM viewing slots are in use",
-            b"duplicate": "this VM view is already open or starting",
             b"locked": "unlock Lavender before opening a live VM view",
             b"invalid": "Carabiner refused the selected workload identity",
             b"unavailable": "the viewer closed before it opened a window; check the VM execution and console or graphics settings",

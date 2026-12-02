@@ -51,11 +51,17 @@ def check_viewer_lease(vm, expected_exit=0):
     require(result.returncode == expected_exit, f"The live viewer lease for {vm[0]} returned {result.returncode}")
 
 
-def open_live_view(vm, serial=False):
+def open_live_view(vm, serial=False, expected_exit=0):
     options = ["--serial"] if serial else []
-    result = subprocess.run([VIEWER, "--through-compositor", *options, *vm], timeout=40)
+    result = subprocess.run(
+        [VIEWER, "--through-compositor", *options, *vm], timeout=40,
+        stderr=subprocess.PIPE if expected_exit else None,
+    )
     kind = "serial window" if serial else "display window"
-    require(result.returncode == 0, f"Carabiner did not confirm the live {kind} for {vm[0]}")
+    require(
+        result.returncode == expected_exit,
+        f"Live {kind} request for {vm[0]} returned {result.returncode}, expected {expected_exit}",
+    )
 
 
 def preview(verb, payload_key, vm):
@@ -277,8 +283,10 @@ def main():
     if options.open_live_views:
         require_same_vm_executions(vm_rows, vms)
         with ThreadPoolExecutor(max_workers=2) as workers:
-            for serial in (False, True):
-                list(workers.map(lambda vm: open_live_view(vm, serial=serial), vms))
+            list(workers.map(open_live_view, vms))
+            # Check before all slots fill, so a generic busy reply cannot pass.
+            open_live_view(vms[0], expected_exit=3)
+            list(workers.map(lambda vm: open_live_view(vm, serial=True), vms))
         require(statuses(ids) == running, "The workload inventory or states changed while opening live viewers")
         require_same_vm_executions(vm_rows, vms)
         print("Carabiner confirmed four live VM windows. Check the guest markers and capture revocation in the session.")
