@@ -296,6 +296,8 @@ def check_display_digests(vms, samples, digests):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
+    parser.add_argument("--start-stopped", action="store_true",
+                        help="Start all four disposable workloads concurrently and leave them running")
     parser.add_argument("--exercise-lifecycle", action="store_true", help="Pause and resume each disposable workload")
     parser.add_argument("--restart-container", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable Podman container")
     parser.add_argument("--restart-vm", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable VM")
@@ -310,7 +312,6 @@ def main():
     require(len(ids) == 4, "Supply four distinct compartment IDs")
     running = statuses(ids)
     require(set(running) == ids, "The agent did not report all four selected workloads")
-    require(all(row["state"] == "running" for row in running.values()), "All four workloads must be running")
     by_backend = {"ROOTLESS_PODMAN": [], "LIBVIRT_QEMU_SESSION": []}
     for row in running.values():
         by_backend[row["runtime"]["backend"]].append(row)
@@ -342,6 +343,21 @@ def main():
             and len(set(digests.values())) == 2,
             "Supply one distinct SHA-256 display digest per VM",
         )
+    if options.start_stopped:
+        stopped_states = {"ROOTLESS_PODMAN": {"created", "stopped", "exited"},
+                          "LIBVIRT_QEMU_SESSION": {"shutoff"}}
+        require(all(row["state"] in stopped_states[backend]
+                    for backend, rows in by_backend.items() for row in rows),
+                "All four workloads must be stopped before --start-stopped")
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            list(workers.map(lambda row: lifecycle("start", row), running.values()))
+        wait_for_states(running, dict.fromkeys(ids, "running"), timeout=60)
+        after_start = statuses(ids)
+        require(after_start.keys() == running.keys() and all(
+            row["runtime"] == running[key]["runtime"] for key, row in after_start.items()
+        ), "A workload binding changed after the concurrent start")
+        running = after_start
+    require(all(row["state"] == "running" for row in running.values()), "All four workloads must be running")
     vms = [workload_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
     with ThreadPoolExecutor(max_workers=2) as workers:

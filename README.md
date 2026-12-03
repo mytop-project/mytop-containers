@@ -255,6 +255,11 @@ For the display check, give each guest a different static screen and pass
 image bytes of an independently identified reference capture in the same
 format, with animated elements disabled. This catches swapped display
 payloads even when both replies report the expected VM IDs.
+For a cold start trial, add `--start-stopped` while all four disposable
+workloads are stopped. The verifier sends four start requests concurrently
+with the enrolled runtime IDs and waits for all four to report running.
+It leaves started workloads running, including any that started before a
+partial failure. Check their status before retrying.
 With disposable workloads, add `--exercise-lifecycle`
 to pause and resume each workload while confirming the other three stay running.
 It also pauses three pairs concurrently, one container and one VM, both containers,
