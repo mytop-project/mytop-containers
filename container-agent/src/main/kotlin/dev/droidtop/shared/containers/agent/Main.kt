@@ -1,6 +1,8 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.ComposeProjectsReply
+import dev.droidtop.shared.containers.engine.DockerCompatReport
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
 import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
@@ -72,6 +74,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
         println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
         println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
@@ -226,6 +229,16 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "docker-compat" -> {
+                require(args.size == 1) { "Usage: mytop-container-agent docker-compat" }
+                println(json.encodeToString(DockerCompatReport.serializer(), probeDockerCompat(RealHost)))
+            }
+            "compose-projects" -> {
+                require(args.size == 1) { "Usage: mytop-container-agent compose-projects" }
+                val reply = discoverComposeProjects()
+                println(json.encodeToString(ComposeProjectsReply.serializer(), reply))
+                if (reply is ComposeProjectsReply.Unavailable) exitProcess(2)
             }
             "vm-define" -> {
                 require(args.size == 2) { "Usage: mytop-container-agent vm-define SPEC.json" }

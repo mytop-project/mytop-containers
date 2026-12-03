@@ -33,9 +33,16 @@ internal interface DomainManager {
 internal data class ProviderOutput(val exitCode: Int, val stdout: String)
 
 /** Runs a short-lived provider with optional stdin, bounding time and output. */
-internal fun runProvider(command: List<String>, stdin: String? = null, seconds: Long = 30, maxBytes: Int = 64 * 1024): ProviderOutput {
+internal fun runProvider(
+    command: List<String>,
+    stdin: String? = null,
+    seconds: Long = 30,
+    maxBytes: Int = 64 * 1024,
+    removeEnvironment: List<String> = emptyList(),
+): ProviderOutput {
     val process = try {
-        ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        ProcessBuilder(command).apply { removeEnvironment.forEach { environment().remove(it) } }
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
     } catch (error: IOException) {
         throw IOException("Could not launch ${command.first()}", error)
     }
