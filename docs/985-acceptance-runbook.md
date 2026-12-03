@@ -249,8 +249,14 @@ trusted window provenance through Carabiner, mediated clipboard and file transfe
 
 ## Cleanup
 
+Unenroll each remaining compartment with the backend and runtime ID that `$AGENT compartments` printed, then remove the
+disposable workloads:
+
 ```bash
-for id in ctr-1 ctr-2 vm-1 vm-2 box; do $AGENT unenroll "$id" "$(...backend...)" "$(...instance...)"; done   # per section 4 output
-podman rm -f acc-ctr-1 acc-ctr-2 acc-box; for n in 1 2 3; do virsh --connect qemu:///session undefine --nvram acc-vm-$n 2>/dev/null; rm -f "$HOME/acc-vm-$n.qcow2"; done
-docker context rm mytop-podman; podman snapshots: podman rmi $(podman images -q 'localhost/mytop-snapshots/*')
+$AGENT unenroll <compartment-id> <BACKEND> <runtime-id>      # once per remaining compartment
+$AGENT reload-inventory
+podman rm -f acc-ctr-1 acc-ctr-2 acc-box
+for n in 1 2 3; do virsh --connect qemu:///session undefine --nvram acc-vm-$n 2>/dev/null; rm -f "$HOME/acc-vm-$n.qcow2"; done
+podman rmi $(podman images -q 'localhost/mytop-snapshots/*') 2>/dev/null || true
+docker context rm mytop-podman 2>/dev/null || true
 ```
