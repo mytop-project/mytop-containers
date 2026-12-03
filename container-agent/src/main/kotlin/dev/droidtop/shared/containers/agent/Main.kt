@@ -79,6 +79,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use integrated-quadlet SPEC.json [--install] to render or install a systemd unit for an integrated container; use integrated-adopt NAME COMPARTMENT_ID to enroll it once started.")
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
@@ -237,6 +238,49 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "integrated-quadlet" -> {
+                require(args.size in 2..3 && (args.size == 2 || args[2] == "--install")) {
+                    "Usage: mytop-container-agent integrated-quadlet SPEC.json [--install]"
+                }
+                val runtime = inventoryEditingUser()
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(IntegratedSpec.serializer(), Files.readString(specPath))
+                val session = SessionFacts(
+                    runtime.uid, System.getProperty("user.home"), runtime.path.toString(),
+                    System.getenv("WAYLAND_DISPLAY")?.takeIf { !it.contains('/') },
+                )
+                val configHome = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let { Path.of(it) }
+                    ?: Path.of(session.home, ".config")
+                val reply = quadletForSpec(
+                    spec, session, configHome, install = args.size == 3,
+                    hostReady = integratedHostRequirements(probeHostCapabilities()),
+                )
+                println(json.encodeToString(QuadletReply.serializer(), reply))
+                if (reply is QuadletReply.Refused) exitProcess(2)
+            }
+            "integrated-adopt" -> {
+                require(args.size == 3) { "Usage: mytop-container-agent integrated-adopt NAME COMPARTMENT_ID" }
+                val runtime = inventoryEditingUser()
+                val reply = adoptIntegratedContainer(
+                    args[1], args[2],
+                    run = { command -> runProvider(command, null, 20, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    enroll = { compartment ->
+                        try {
+                            val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                            if (inspect !is ContainerLifecycleReply.Completed) "Could not verify the container."
+                            else {
+                                enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                                null
+                            }
+                        } catch (error: IllegalArgumentException) {
+                            error.message ?: "Could not enroll the container."
+                        }
+                    },
+                )
+                println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
+                if (reply !is IntegratedCreateReply.Created) exitProcess(2)
             }
             "integrated-create" -> {
                 require(args.size == 3) { "Usage: mytop-container-agent integrated-create SPEC.json COMPARTMENT_ID" }
