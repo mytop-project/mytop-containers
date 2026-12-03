@@ -254,7 +254,11 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
     wait_for_state(baseline, vm_id, "running")
     require(workload_execution(selected) == after, "The replacement VM did not keep its execution")
     require(workload_execution(sibling) == other, "The sibling VM did not keep its execution")
-    lifecycle("pause", selected, after[2])
+    try:
+        lifecycle("pause", selected, after[2])
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        restore_unconfirmed_pause(selected, after[2])
+        raise
     try:
         wait_for_state(baseline, vm_id, "paused")
         stale = request("compartment-resume", before[0], "--instance", before[1],
