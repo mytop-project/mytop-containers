@@ -115,8 +115,12 @@ def open_view(args, libvirt):
             return view_serial(args, libvirt, connection, domain, selection)
         graphics = ElementTree.fromstring(domain.XMLDesc(0)).findall("./devices/graphics")
         indices = [index for index, entry in enumerate(graphics) if entry.get("type") == "vnc"]
-        if len(indices) != 1:
-            raise RuntimeError("the selected VM needs exactly one VNC display")
+        if not indices:
+            if any(entry.get("type") == "spice" for entry in graphics):
+                raise RuntimeError("this VM uses SPICE. The live display viewer requires one VNC display")
+            raise RuntimeError("this VM has no VNC display configured")
+        if len(indices) > 1:
+            raise RuntimeError("this VM has multiple VNC displays. Configure one for the live viewer")
         viewer_socket, provider_socket = socket.socketpair()
         with viewer_socket, provider_socket:
             # Authentication remains in force. Libvirt receives only this peer.
