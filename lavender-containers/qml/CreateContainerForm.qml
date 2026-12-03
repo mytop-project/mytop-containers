@@ -52,7 +52,7 @@ Rectangle {
             objectName: "sharingLabel"
             width: parent.width
             wrapMode: Text.Wrap
-            color: form.sharing.length > 0 ? LavenderPalette.caution : LavenderPalette.onSurfaceMuted
+            color: form.sharing.length > 0 ? LavenderPalette.caution : LavenderPalette.textMuted
             text: form.sharing.length > 0 ? "This container will share: " + form.sharing.join(", ") + "." : "This container shares nothing you did not choose."
         }
         Label {

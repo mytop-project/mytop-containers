@@ -53,12 +53,12 @@ ListView {
                     color: row.workloadState === "running" ? LavenderPalette.ok
                          : row.workloadState === "paused" || row.workloadState === "suspended" ? LavenderPalette.caution
                          : row.workloadState === "crashed" ? LavenderPalette.danger
-                         : LavenderPalette.onSurfaceMuted
+                         : LavenderPalette.textMuted
                 }
                 Label {
                     objectName: "nameLabel"
                     text: row.name
-                    color: LavenderPalette.onSurface
+                    color: LavenderPalette.textPrimary
                     font.pixelSize: LavenderPalette.fontSizeTitle
                     font.bold: true
                 }
@@ -66,7 +66,7 @@ ListView {
             Label {
                 objectName: "detailLabel"
                 text: row.kindLabel + " · " + row.stateLabel + (row.group.length > 0 ? " · " + row.group : "")
-                color: LavenderPalette.onSurfaceMuted
+                color: LavenderPalette.textMuted
                 font.pixelSize: LavenderPalette.fontSizeSmall
             }
             Flow {

@@ -33,7 +33,7 @@ Rectangle {
             visible: !!view.controller && view.controller.connected && view.controller.model.count === 0
             width: parent.width
             wrapMode: Text.Wrap
-            color: LavenderPalette.onSurfaceMuted
+            color: LavenderPalette.textMuted
             text: "No containers or virtual machines yet. Add one in Settings."
         }
         WorkloadList {

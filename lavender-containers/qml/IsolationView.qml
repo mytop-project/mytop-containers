@@ -39,7 +39,7 @@ Rectangle {
                 objectName: "claimLabel"
                 width: column.width
                 wrapMode: Text.Wrap
-                color: modelData.verdict === "PROVEN" ? LavenderPalette.ok : LavenderPalette.onSurfaceMuted
+                color: modelData.verdict === "PROVEN" ? LavenderPalette.ok : LavenderPalette.textMuted
                 text: view.words(modelData.guarantee) + ": " + (modelData.verdict === "PROVEN" ? "proven" : "not proven")
                       + (modelData.required ? " (required)" : "") + ". " + modelData.evidence + "."
             }
@@ -47,7 +47,7 @@ Rectangle {
         Label {
             visible: view.available && view.panel.residual.length > 0
             text: "What this workload can still reach"
-            color: LavenderPalette.onSurface
+            color: LavenderPalette.textPrimary
             font.bold: true
         }
         Repeater {
@@ -66,7 +66,7 @@ Rectangle {
             visible: view.available
             width: parent.width
             wrapMode: Text.Wrap
-            color: LavenderPalette.onSurfaceMuted
+            color: LavenderPalette.textMuted
             font.pixelSize: LavenderPalette.fontSizeSmall
             text: view.available ? view.panel.note : ""
         }
