@@ -10,6 +10,7 @@ import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
+import dev.droidtop.shared.containers.engine.DaemonHello
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.HostCapabilityReply
@@ -63,6 +64,9 @@ private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podm
 private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
+
+/** Newer clients declare the protocol once they have asked the daemon what it speaks; older ones never do. */
+private val negotiated = java.util.concurrent.ConcurrentHashMap<Path, Boolean>()
 
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
@@ -498,6 +502,7 @@ private fun encodeCompartmentInventory(compartments: List<Compartment>): String 
 private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
     CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(runtime.instanceId)
     CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(runtime.instanceId)
+    CompartmentBackend.INTEGRATED_CONTAINER -> IntegratedContainer(runtime.instanceId)
 }
 
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
@@ -681,6 +686,26 @@ private fun exchange(
     replyTimeout: Long,
     maxReplyBytes: Int = MAX_REPLY_BYTES,
 ): String {
+    if (command == "daemon-capabilities") return exchangeRaw(runtime, socket, command, replyTimeout, maxReplyBytes)
+    // Ask once what the daemon speaks. An older daemon does not know the question and the client then declares nothing.
+    val declares = negotiated.getOrPut(socket) {
+        try {
+            val hello = json.decodeFromString(DaemonHello.serializer(), exchangeRaw(runtime, socket, "daemon-capabilities", IO_TIMEOUT_NS))
+            hello.protocol >= DAEMON_PROTOCOL
+        } catch (_: kotlinx.serialization.SerializationException) {
+            false
+        }
+    }
+    return exchangeRaw(runtime, socket, if (declares) "@proto=$DAEMON_PROTOCOL $command" else command, replyTimeout, maxReplyBytes)
+}
+
+private fun exchangeRaw(
+    runtime: UserRuntime,
+    socket: Path,
+    command: String,
+    replyTimeout: Long,
+    maxReplyBytes: Int = MAX_REPLY_BYTES,
+): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
@@ -723,17 +748,34 @@ private fun servePeer(
     peer.configureBlocking(false)
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
-        val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
+        val line = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
+        val declared = parseClientRequest(line)
+        if (declared == null) {
+            key.interestOps(SelectionKey.OP_WRITE)
+            writeRecord(
+                peer, selector,
+                json.encodeToString(ContainerLifecycleReply.serializer(), ContainerLifecycleReply.Invalid("Malformed client declaration")),
+            )
+            return
+        }
+        val command = declared.command
+        val protocol = declared.protocol
         if (command == "reload-inventory") {
             val reply = if (backend == null) inventory.reload() else InventoryReloadReply.Rejected(
                 "The service is configured for a legacy managed container. Remove that setting before using compartments.",
             )
             key.interestOps(SelectionKey.OP_WRITE)
-            writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), reply))
+            val shown = if (reply is InventoryReloadReply.Reloaded) {
+                reply.copy(compartments = visibleCompartments(protocol, reply.compartments))
+            } else {
+                reply
+            }
+            writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), shown))
             return
         }
         val record = inventory.withSnapshot { snapshot ->
-            val bindings = snapshot.bindings
+            // A client that did not declare support for a kind cannot address it: it answers as an unknown ID.
+            val bindings = visibleBindings(protocol, snapshot.bindings)
             if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
                 // Keep workers available for lifecycle and inventory requests while previews run.
                 val allowed = previewSlots.tryAcquire()
@@ -767,7 +809,8 @@ private fun servePeer(
                 }
             }
             when (command) {
-                "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
+                "info" -> infoJson.encodeToString(EngineInfoReply.serializer(), infoFor(protocol, dispatch(EngineRequest.Info)))
+                "daemon-capabilities" -> json.encodeToString(DaemonHello.serializer(), daemonHello())
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
                 "libvirt-capabilities" -> {
                     // Share the preview slots so capability queries cannot starve lifecycle requests.
@@ -789,11 +832,14 @@ private fun servePeer(
                         HostCapabilityReply.Unavailable("The host capability probe failed")
                     },
                 )
-                "compartments" -> snapshot.record
+                "compartments" -> {
+                    val visible = visibleCompartments(protocol, snapshot.entries)
+                    if (visible.size == snapshot.entries.size) snapshot.record else encodeCompartmentInventory(visible)
+                }
                 "compartment-statuses" -> {
                     val observe = statusOverviewSlot.tryAcquire()
                     try {
-                        val statuses = compartmentStatuses(snapshot.entries, observe)
+                        val statuses = compartmentStatuses(visibleCompartments(protocol, snapshot.entries), observe)
                         json.encodeToString(statuses)
                     } finally {
                         if (observe) statusOverviewSlot.release()
@@ -842,7 +888,8 @@ private fun <T> forSelectedVm(
 
 private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilities {
     val residualAuthority = when (runtime.backend) {
-        CompartmentBackend.ROOTLESS_PODMAN -> setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
+        CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER ->
+            setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
     }
     return CompartmentCapabilities(runtime, emptySet(), residualAuthority)

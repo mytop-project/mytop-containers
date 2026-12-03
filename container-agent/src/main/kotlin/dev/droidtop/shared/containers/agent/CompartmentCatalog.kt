@@ -50,6 +50,10 @@ private fun readCompartments(path: Path, ownerUid: Long, optional: Boolean = fal
     val entries = Json.decodeFromString<List<Compartment>>(bytes.decodeToString(throwOnInvalidSequence = true))
     require(entries.map { it.id }.toSet().size == entries.size) { "Compartment IDs must be unique" }
     require(entries.map { it.runtime }.toSet().size == entries.size) { "Each runtime may belong to only one compartment" }
+    // One Podman container is one workload, whichever trust level it is enrolled at.
+    require(
+        entries.filter { it.runtime.backend.isPodmanFamily }.map { it.runtime.instanceId }.let { it.toSet().size == it.size },
+    ) { "A Podman container can be enrolled as one compartment kind only" }
     return entries
 }
 
@@ -78,6 +82,11 @@ internal fun enrollCompartment(
     require(current.none { it.id == compartment.id }) { "Compartment ID ${compartment.id} is already enrolled" }
     val previous = current.firstOrNull { it.runtime == compartment.runtime }
     require(previous == null) { "This runtime is already enrolled as ${previous?.id}" }
+    val sameContainer = current.firstOrNull {
+        compartment.runtime.backend.isPodmanFamily && it.runtime.backend.isPodmanFamily &&
+            it.runtime.instanceId == compartment.runtime.instanceId
+    }
+    require(sameContainer == null) { "This container is already enrolled as ${sameContainer?.id} with another kind" }
     current + compartment
 }
 
