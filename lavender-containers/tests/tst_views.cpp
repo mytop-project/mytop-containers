@@ -25,10 +25,18 @@ private:
     static QObject *create(QQmlEngine &engine, const QByteArray &source, const QVariantMap &properties = {})
     {
         QQmlComponent component(&engine);
-        component.setData(source, QUrl(QStringLiteral("qrc:/Lavender/Containers/test.qml")));
+        // A different directory from the module's own, so every name must resolve through the registered module.
+        component.setData(source, QUrl(QStringLiteral("qrc:/lavender-test/test.qml")));
+        for (int i = 0; i < 100 && component.isLoading(); ++i) {
+            QTest::qWait(10);
+        }
+        if (component.isError()) {
+            qWarning().noquote() << "QML errors:" << component.errorString();
+            return nullptr;
+        }
         QObject *object = component.createWithInitialProperties(properties);
         if (!object) {
-            qWarning().noquote() << component.errorString();
+            qWarning().noquote() << "QML create failed:" << component.errorString();
         }
         return object;
     }
@@ -80,7 +88,7 @@ private Q_SLOTS:
 
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
         QVERIFY(view);
         host(window, view);
         QTest::qWait(100);
@@ -110,7 +118,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
         QVERIFY(view);
         host(window, view);
         QTest::qWait(100);
@@ -137,7 +145,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return !controller.connected(); }));
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
         QVERIFY(view);
         host(window, view);
         QTest::qWait(100);
@@ -161,7 +169,7 @@ private Q_SLOTS:
 
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
         QVERIFY(view);
         host(window, view);
         QTest::qWait(100);
@@ -183,7 +191,7 @@ private Q_SLOTS:
 
         controller.loadIsolation(QStringLiteral("win"));
         QVERIFY(waitFor([&] { return spy.count() == 2; }));
-        auto *vm = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
+        auto *vm = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
         QVERIFY(vm);
         host(window, vm);
         QTest::qWait(100);
@@ -199,7 +207,7 @@ private Q_SLOTS:
     {
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}",
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nIsolationView {}",
                                                        {{QStringLiteral("panel"), QVariantMap{{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("libvirt is not reachable")}}}}));
         QVERIFY(view);
         host(window, view);
@@ -213,7 +221,7 @@ private Q_SLOTS:
     {
         QQuickWindow window;
         QQmlEngine engine;
-        auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nCreateContainerForm {}"));
+        auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateContainerForm {}"));
         QVERIFY(form);
         host(window, form);
         QTest::qWait(50);

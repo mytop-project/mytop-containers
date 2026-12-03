@@ -3,7 +3,7 @@ import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.components as PlasmaComponents
 import org.kde.notification
-import Lavender.Containers
+import Lavender.Containers 1.0
 
 // A panel applet based on KDE Plasma. All content comes from the Lavender.Containers module; this file only adapts
 // it to the panel: the compact icon with a running count, the popup, and desktop notifications.

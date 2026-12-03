@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.kcmutils as KCM
-import Lavender.Containers
+import Lavender.Containers 1.0
 
 // The settings module. Not run in CI (needs the KDE frameworks); see lavender-containers/README.md.
 KCM.SimpleKCM {
