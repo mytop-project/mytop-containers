@@ -733,6 +733,13 @@ client negotiation in `ClientNegotiation.kt`, decision D13):
 `DISPOSABLE_NO_RESIDUE`. New residual authority names: `UNSANDBOXED_VIEWER`, `ROOT_ON_HOST` (already required by the gap
 analysis), `HOST_NETWORK_NAMESPACE` (extends `HOST_NAMESPACES`), `GUEST_AGENT_UNTRUSTED` (informational).
 
+Xen cross-reference: the Xen design (`docs/hypervisor-providers-xen-design.md`, branch `review/xen-design`) proposes the residual
+names `HYPERVISOR_XEN_DOM0_BACKENDS`, `DEVICE_MODEL_IN_DOM0`, `NO_IOMMU` and the observed-only facts
+`DEVICE_MODEL_STUBDOMAIN`, `BACKEND_IN_DRIVER_DOMAIN`, `IOMMU_ENFORCED`. None collides with the names here: those describe
+the hypervisor's own backends, ours describe mediation. The Xen design owns the hypervisor split and service domains
+(`sys-usb`); this document owns mediation semantics and does not restate them. A Xen domU is still `SEPARATE_KERNEL`
+only; it earns any `MEDIATED_*` guarantee by the same attestation rule as a KVM guest.
+
 ### 8.2 The matrix
 
 Cells: **E** enforced (by whom), **L** labelled only (no enforcement, shown honestly), **X** refused/unavailable, **S** spike/unverified.
