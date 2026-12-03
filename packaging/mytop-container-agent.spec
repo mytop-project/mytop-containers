@@ -23,8 +23,9 @@ Requires:       python3
 Requires:       python3-libvirt
 Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
-Suggests:       gtk-vnc2
-Suggests:       python3-gobject
+Recommends:     gtk3
+Recommends:     gtk-vnc2
+Recommends:     python3-gobject
 
 %description vm
 Pulls in the local libvirt QEMU providers and virsh for managing virtual
