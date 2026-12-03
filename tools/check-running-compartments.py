@@ -121,7 +121,7 @@ def wait_for_states(baseline, targets, timeout=15):
             if current[key]["state"] not in (wanted if isinstance(wanted, tuple) else (wanted,))
         ]
         if not pending:
-            return
+            return current
         require(time.monotonic() < deadline, "; ".join(pending))
         time.sleep(0.5)
 
@@ -363,12 +363,8 @@ def main():
                     for backend, rows in by_backend.items() for row in rows),
                 "All four workloads must be stopped before --start-stopped")
         start_workloads(running)
-        wait_for_states(running, dict.fromkeys(ids, "running"), timeout=60)
-        after_start = statuses(ids)
-        require(after_start.keys() == running.keys() and all(
-            row["runtime"] == running[key]["runtime"] for key, row in after_start.items()
-        ), "A workload binding changed after the concurrent start")
-        running = after_start
+        running = wait_for_states(running, dict.fromkeys(ids, "running"), timeout=60)
+        vm_rows = [running[row["id"]] for row in vm_rows]
     require(all(row["state"] == "running" for row in running.values()), "All four workloads must be running")
     vms = [workload_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
