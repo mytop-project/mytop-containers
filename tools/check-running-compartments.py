@@ -280,6 +280,19 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
     return after
 
 
+def start_workloads(baseline):
+    failures = []
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        starts = {key: workers.submit(lifecycle, "start", row) for key, row in baseline.items()}
+        for key, start in starts.items():
+            try:
+                start.result()
+            except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+                failures.append(f"{key}: {error}")
+    require(not failures, "Start was not confirmed for " + "; ".join(failures)
+            + ". Inspect all four workloads before retrying.")
+
+
 def check_serial_markers(vms, samples, markers):
     for index, (vm, sample) in enumerate(zip(vms, samples)):
         own = markers[vm[0]]
@@ -349,8 +362,7 @@ def main():
         require(all(row["state"] in stopped_states[backend]
                     for backend, rows in by_backend.items() for row in rows),
                 "All four workloads must be stopped before --start-stopped")
-        with ThreadPoolExecutor(max_workers=4) as workers:
-            list(workers.map(lambda row: lifecycle("start", row), running.values()))
+        start_workloads(running)
         wait_for_states(running, dict.fromkeys(ids, "running"), timeout=60)
         after_start = statuses(ids)
         require(after_start.keys() == running.keys() and all(
