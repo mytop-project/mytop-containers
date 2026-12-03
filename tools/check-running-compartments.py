@@ -356,6 +356,12 @@ def main():
             and len(set(digests.values())) == 2,
             "Supply one distinct SHA-256 display digest per VM",
         )
+    if options.open_live_views:
+        for mode in ((), ("--serial",)):
+            viewer = subprocess.run([VIEWER, "--available", "--through-compositor", *mode], timeout=8)
+            kind = "serial view" if mode else "display view"
+            require(viewer.returncode == 0,
+                    f"The live VM {kind} needs its viewer dependencies and an active Carabiner session.")
     if options.start_stopped:
         stopped_states = {"ROOTLESS_PODMAN": {"created", "stopped", "exited"},
                           "LIBVIRT_QEMU_SESSION": {"shutoff"}}
@@ -384,10 +390,6 @@ def main():
     after = statuses(ids)
     require(after == running, "Workload state or identity changed during the preview checks")
     require_same_executions(vm_rows, vms)
-    if options.open_live_views:
-        viewer = subprocess.run([VIEWER, "--available", "--through-compositor"], timeout=8)
-        require(viewer.returncode == 0,
-                "Live VM views need the viewer dependencies and an active Carabiner session.")
     if options.exercise_lifecycle:
         check_lifecycle(running, vm_rows, vms)
     if options.restart_container:
