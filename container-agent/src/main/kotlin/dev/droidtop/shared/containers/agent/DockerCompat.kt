@@ -120,10 +120,11 @@ internal fun startOrder(dependencies: Map<String, List<String>>): List<String>? 
     val remaining = dependencies.mapValues { it.value.toMutableSet() }.toSortedMap()
     val order = mutableListOf<String>()
     while (remaining.isNotEmpty()) {
-        val ready = remaining.entries.firstOrNull { it.value.isEmpty() } ?: return null
-        order += ready.key
-        remaining.remove(ready.key)
-        remaining.values.forEach { it.remove(ready.key) }
+        // Copy the key out first: removing a tree-map entry can rewrite the entry object it came from.
+        val name = remaining.entries.firstOrNull { it.value.isEmpty() }?.key ?: return null
+        order += name
+        remaining.remove(name)
+        remaining.values.forEach { it.remove(name) }
     }
     return order
 }

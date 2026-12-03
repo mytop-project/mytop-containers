@@ -96,7 +96,7 @@ class DockerComposeTest {
         )
         assertEquals(listOf("blog", "shop"), projects.map { it.name })
         val shop = projects.single { it.name == "shop" }
-        assertEquals("services=${shop.services} problems=${shop.problems}", listOf("db", "api", "web"), shop.startOrder)
+        assertEquals(listOf("db", "api", "web"), shop.startOrder)
         assertEquals(listOf(id('c'), id('d')), shop.services.single { it.service == "db" }.containerIds)
         assertEquals(listOf("api", "db"), shop.services.single { it.service == "web" }.dependsOn)
         assertTrue(shop.problems.isEmpty())
