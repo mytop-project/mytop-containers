@@ -117,7 +117,8 @@ class IntegratedCreateTest {
         val m = mounts.joinToString(",") { """{"Type":"bind","Source":"$it"}""" }
         val d = devices.filter { it.startsWith("/") }.joinToString(",") { """{"PathOnHost":"$it"}""" }
         val create = (listOf("podman", "create") + a.windowed(2).filter { it[0] == "--device" }.flatMap { it }).joinToString(",") { "\"$it\"" }
-        return """[{"Mounts":[$m],"HostConfig":{"Devices":[$d]${if (host) ""","NetworkMode":"host"""" else ""}},"Config":{"CreateCommand":[$create]}}]"""
+        val network = if (host) ",\"NetworkMode\":\"host\"" else ""
+        return "[{\"Mounts\":[$m],\"HostConfig\":{\"Devices\":[$d]$network},\"Config\":{\"CreateCommand\":[$create]}}]"
     }
 
     @Test
