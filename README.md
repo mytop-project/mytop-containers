@@ -12,6 +12,8 @@ builds the programs that pin it against each change; it publishes no releases or
 
 `engine-contract` holds the container operation types shared by the CLI, API front ends, and host engine. The types
 carry intent. The host still checks authorization and backend capabilities before executing an operation.
+JVM front ends can depend on `:engine-contract` without including the Linux agent or its providers.
+The contract exposes Kotlin serialization's core types so consumers can use its generated serializers.
 
 - **Platform-neutral:** no Android-only code; an Android adapter, where one is needed, is a separate, marked module.
   The programs also target mobile Linux.
