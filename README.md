@@ -266,6 +266,8 @@ the live-view lease, Stop and Pause. The check pauses the replacement VM to
 verify stale Resume and then restores it. It binds the restart to the selected
 VM execution from the initial check. If graceful shutdown fails or another
 workload changes state, inspect the four workloads before retrying.
+Use `--restart-container ID` to stop and start one disposable Podman
+container and confirm only its execution changes.
 
 In a Lavender session with Carabiner and the live viewer dependencies below,
 add `--open-live-views`. The command leaves two display windows and two

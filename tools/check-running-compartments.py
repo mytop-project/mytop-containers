@@ -115,7 +115,11 @@ def wait_for_states(baseline, targets, timeout=15):
             all(row["state"] == "running" for key, row in current.items() if key not in targets),
             f"A sibling stopped reporting running while checking {', '.join(targets)}",
         )
-        pending = [f"{key} did not reach {state}" for key, state in targets.items() if current[key]["state"] != state]
+        pending = [
+            f"{key} did not reach {wanted}"
+            for key, wanted in targets.items()
+            if current[key]["state"] not in (wanted if isinstance(wanted, tuple) else (wanted,))
+        ]
         if not pending:
             return
         require(time.monotonic() < deadline, "; ".join(pending))
@@ -181,27 +185,43 @@ def check_lifecycle(baseline, vm_rows, vms):
             print(f"Concurrent lifecycle requests for {pair[0]['id']} and {pair[1]['id']} left both siblings running.")
 
 
+def restart_workload(baseline, selected, stopped_states, execution=None):
+    key = selected["id"]
+    lifecycle("stop", selected, execution)
+    try:
+        wait_for_state(baseline, key, stopped_states, timeout=60)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+        # Restore only the original binding if a sibling changes while it stops.
+        try:
+            current = statuses({key}).get(key)
+            if current and current["runtime"] == selected["runtime"] and current["state"] in stopped_states:
+                lifecycle("start", selected)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            print(f"Could not restore {key} after the restart check failed: {error}", file=sys.stderr)
+        raise
+    lifecycle("start", selected)
+    wait_for_state(baseline, key, "running")
+
+
+def check_container_restart(baseline, container_id):
+    selected = baseline[container_id]
+    before = workload_execution(selected)
+    siblings = [row for key, row in baseline.items() if key != container_id]
+    sibling_executions = [workload_execution(row) for row in siblings]
+    restart_workload(baseline, selected, ("stopped", "exited"))
+    after = workload_execution(selected)
+    require(after[:2] == before[:2] and after[2] != before[2], f"{container_id} did not report a fresh execution")
+    require_same_executions(siblings, sibling_executions)
+    print(f"Restarting {container_id} changed its execution while its siblings kept running.")
+
+
 def check_vm_restart(baseline, vm_id, vm_rows, vms):
     require_same_executions(vm_rows, vms)
     before = next(vm for vm in vms if vm[0] == vm_id)
     other = next(vm for vm in vms if vm[0] != vm_id)
     selected = baseline[before[0]]
     sibling = baseline[other[0]]
-    lifecycle("stop", selected, before[2])
-    try:
-        wait_for_state(baseline, vm_id, "shutoff", timeout=60)
-    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
-        # A sibling failure can abort the check after the selected guest stops.
-        # Restore only the original binding and preserve the verification error.
-        try:
-            current = statuses({vm_id}).get(vm_id)
-            if current and current["runtime"] == selected["runtime"] and current["state"] == "shutoff":
-                lifecycle("start", selected)
-        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
-            print(f"Could not restore {vm_id} after the restart check failed: {error}", file=sys.stderr)
-        raise
-    lifecycle("start", selected)
-    wait_for_state(baseline, vm_id, "running")
+    restart_workload(baseline, selected, ("shutoff",), before[2])
     after = workload_execution(selected)
     require(after[:2] == before[:2] and after[2] != before[2], f"{vm_id} did not report a fresh execution")
     require(workload_execution(sibling) == other, "The sibling VM did not keep its execution")
@@ -260,6 +280,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compartment", nargs=4, metavar="COMPARTMENT_ID")
     parser.add_argument("--exercise-lifecycle", action="store_true", help="Pause and resume each disposable workload")
+    parser.add_argument("--restart-container", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable Podman container")
     parser.add_argument("--restart-vm", metavar="COMPARTMENT_ID", help="Stop and start the selected disposable VM")
     parser.add_argument("--open-live-views", action="store_true",
                         help="Open and leave both live display and serial windows in the current Carabiner session")
@@ -284,6 +305,9 @@ def main():
         )
 
     vm_rows = by_backend["LIBVIRT_QEMU_SESSION"]
+    if options.restart_container:
+        require(any(row["id"] == options.restart_container for row in by_backend["ROOTLESS_PODMAN"]),
+                "Select one of the two disposable Podman containers for --restart-container")
     if options.restart_vm:
         require(any(row["id"] == options.restart_vm for row in vm_rows), "Select one of the two disposable VMs for --restart-vm")
     markers = {vm_id: marker.encode() for vm_id, marker in options.expect_serial}
@@ -325,6 +349,8 @@ def main():
                 "Live VM views need the viewer dependencies and an active Carabiner session.")
     if options.exercise_lifecycle:
         check_lifecycle(running, vm_rows, vms)
+    if options.restart_container:
+        check_container_restart(running, options.restart_container)
     if options.restart_vm:
         replacement = check_vm_restart(running, options.restart_vm, vm_rows, vms)
         vms = [replacement if vm[0] == options.restart_vm else vm for vm in vms]
