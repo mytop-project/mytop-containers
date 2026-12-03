@@ -192,9 +192,11 @@ def main():
     parser.add_argument("execution", nargs="?")
     args = parser.parse_args()
     if args.available:
-        if not os.access(AGENT, os.X_OK) or not VIEWER.is_file():
-            return 1
         try:
+            if not os.access(AGENT, os.X_OK):
+                raise RuntimeError("the installed container agent executable is missing or cannot run")
+            if not VIEWER.is_file():
+                raise RuntimeError("the VM viewer helper is missing. Reinstall the VM support package")
             import gi
             import libvirt
             gi.require_version("Gtk", "3.0")
