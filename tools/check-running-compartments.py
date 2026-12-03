@@ -127,11 +127,25 @@ def require_same_vm_executions(vm_rows, expected):
         require(vm_execution(row) == vm, f"{row['id']} changed execution during the check")
 
 
+def restore_unconfirmed_pause(row, execution):
+    key = row["id"]
+    try:
+        current = statuses({key}).get(key)
+        if current and current["runtime"] == row["runtime"] and current["state"] == "paused":
+            lifecycle("resume", row, execution)
+    except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"Could not restore {key} after an unconfirmed pause: {error}", file=sys.stderr)
+
+
 def check_lifecycle(baseline, vm_rows, vms):
     executions = {vm[0]: vm[2] for vm in vms}
     for key, row in baseline.items():
         execution = executions.get(key)
-        lifecycle("pause", row, execution)
+        try:
+            lifecycle("pause", row, execution)
+        except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
+            restore_unconfirmed_pause(row, execution)
+            raise
         try:
             wait_for_state(baseline, key, "paused")
         finally:
@@ -151,8 +165,12 @@ def check_lifecycle(baseline, vm_rows, vms):
                 wait_for_states(baseline, {row["id"]: "paused" for row in pair})
             finally:
                 resumes = [
-                    workers.submit(lifecycle, "resume", row, executions.get(row["id"]))
-                    for row, pause in zip(pair, pauses) if pause.exception() is None
+                    workers.submit(
+                        lifecycle, "resume", row, executions.get(row["id"]),
+                    ) if pause.exception() is None else workers.submit(
+                        restore_unconfirmed_pause, row, executions.get(row["id"]),
+                    )
+                    for row, pause in zip(pair, pauses)
                 ]
                 for resume in resumes:
                     resume.result()
