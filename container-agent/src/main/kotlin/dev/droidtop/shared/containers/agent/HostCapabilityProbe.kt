@@ -1,0 +1,269 @@
+package dev.droidtop.shared.containers.agent
+
+import dev.droidtop.shared.containers.engine.CapabilityEvidence
+import dev.droidtop.shared.containers.engine.CapabilityStatus
+import dev.droidtop.shared.containers.engine.EvidenceBasis
+import dev.droidtop.shared.containers.engine.HostCapability
+import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** The host surface the probe reads, so tests can supply a fake host. */
+internal interface HostView {
+    fun exists(path: String): Boolean
+    fun readText(path: String): String?
+    /** True when the service user can open [path] for reading and, when [write], writing. */
+    fun accessible(path: String, write: Boolean): Boolean
+    fun list(dir: String): List<String>
+    fun env(name: String): String?
+}
+
+internal object RealHost : HostView {
+    override fun exists(path: String) = Files.exists(Path.of(path))
+    override fun readText(path: String): String? = try {
+        Files.readString(Path.of(path))
+    } catch (_: IOException) {
+        null
+    }
+    override fun accessible(path: String, write: Boolean): Boolean {
+        val p = Path.of(path)
+        return Files.isReadable(p) && (!write || Files.isWritable(p))
+    }
+    override fun list(dir: String): List<String> = try {
+        Files.newDirectoryStream(Path.of(dir)).use { entries -> entries.map { it.toString() }.sorted() }
+    } catch (_: IOException) {
+        emptyList()
+    }
+    override fun env(name: String): String? = System.getenv(name)
+}
+
+private val QEMU_MODULE_DIRS = listOf("/usr/lib64/qemu-kvm", "/usr/lib/qemu", "/usr/lib64/qemu", "/usr/lib/x86_64-linux-gnu/qemu")
+private val QEMU_BINARIES = listOf("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-kvm", "/usr/libexec/qemu-kvm")
+private val VIRTIOFSD = listOf("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd", "/usr/lib/virtiofsd", "/usr/bin/virtiofsd")
+private val FIRMWARE_DIRS = listOf("/etc/qemu/firmware", "/usr/share/qemu/firmware")
+
+/** Probes the host and reports each capability with the evidence behind it. */
+internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityReport {
+    val firmware = firmwareFacts(host)
+    return HostCapabilityReport(
+        listOf(
+            probeKvm(host),
+            probeNested(host),
+            probeQemu(host),
+            probeLibvirtSession(host),
+            probeLibvirtSystem(host),
+            probeSwtpm(host),
+            probeUefi(firmware),
+            probeSecureBoot(firmware),
+            probeVirtiofs(host),
+            probeModule(host, HostCapability.SPICE, "ui-spice-core.so", "SPICE display module"),
+            probeVnc(host),
+            probeModule(host, HostCapability.USB_REDIRECT, "hw-usb-redirect.so", "USB redirection module"),
+        ),
+    )
+}
+
+private fun evidence(capability: HostCapability, status: CapabilityStatus, basis: EvidenceBasis, detail: String) =
+    CapabilityEvidence(capability, status, basis, detail)
+
+private fun probeKvm(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.KVM_DEVICE
+    if (!host.exists("/dev/kvm")) {
+        val flags = cpuVirtualizationFlag(host.readText("/proc/cpuinfo"))
+        val why = when (flags) {
+            null -> "/dev/kvm is absent and the CPU flags could not be read"
+            false -> "/dev/kvm is absent and the CPU reports no vmx or svm flag"
+            true -> "/dev/kvm is absent although the CPU reports hardware virtualization; enable it in firmware or load the kvm module"
+        }
+        return evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, why)
+    }
+    return if (host.accessible("/dev/kvm", write = true)) {
+        evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "/dev/kvm opens read-write for the service user")
+    } else {
+        evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "/dev/kvm exists but the service user cannot open it read-write; check the kvm group")
+    }
+}
+
+/** True or false when /proc/cpuinfo can be read, null when it cannot. */
+internal fun cpuVirtualizationFlag(cpuinfo: String?): Boolean? {
+    if (cpuinfo == null) return null
+    val flags = cpuinfo.lineSequence().firstOrNull { it.startsWith("flags") }?.substringAfter(':')?.trim()?.split(' ')
+        ?: return null
+    return "vmx" in flags || "svm" in flags
+}
+
+/** Reads a KVM module's `nested` parameter; the kernel writes `Y`/`N` or `1`/`0` depending on version. */
+internal fun parseNestedParameter(text: String?): Boolean? = when (text?.trim()) {
+    "Y", "y", "1" -> true
+    "N", "n", "0" -> false
+    else -> null
+}
+
+private fun probeNested(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.NESTED_VIRTUALIZATION
+    for (module in listOf("kvm_intel", "kvm_amd")) {
+        val path = "/sys/module/$module/parameters/nested"
+        val value = host.readText(path) ?: continue
+        return when (parseNestedParameter(value)) {
+            true -> evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "$module nested=${value.trim()}")
+            false -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$module nested=${value.trim()}")
+            null -> evidence(cap, CapabilityStatus.UNKNOWN, EvidenceBasis.OBSERVED, "$module reported an unrecognized nested value")
+        }
+    }
+    return evidence(cap, CapabilityStatus.UNKNOWN, EvidenceBasis.OBSERVED, "No kvm_intel or kvm_amd module parameter is readable")
+}
+
+private fun probeQemu(host: HostView): CapabilityEvidence {
+    val found = QEMU_BINARIES.firstOrNull(host::exists)
+    return if (found != null) {
+        evidence(HostCapability.QEMU_SYSTEM, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $found")
+    } else {
+        evidence(HostCapability.QEMU_SYSTEM, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No qemu-system-x86_64 or qemu-kvm binary found")
+    }
+}
+
+private fun runtimeDir(host: HostView): String? =
+    host.env("XDG_RUNTIME_DIR")?.takeIf { it.startsWith("/") }?.trimEnd('/')
+
+private fun probeLibvirtSession(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.LIBVIRT_SESSION
+    val dir = runtimeDir(host)
+        ?: return evidence(cap, CapabilityStatus.UNKNOWN, EvidenceBasis.OBSERVED, "XDG_RUNTIME_DIR is not an absolute path")
+    val sockets = listOf("$dir/libvirt/virtqemud-sock", "$dir/libvirt/libvirt-sock")
+    val found = sockets.firstOrNull(host::exists)
+    return if (found != null) {
+        evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "qemu:///session socket $found exists")
+    } else {
+        // libvirt starts per-user daemons on demand through socket activation, so a missing socket is not final.
+        val installed = host.exists("/usr/bin/virsh") || host.exists("/usr/sbin/virtqemud") || host.exists("/usr/sbin/libvirtd")
+        evidence(
+            cap,
+            if (installed) CapabilityStatus.UNKNOWN else CapabilityStatus.UNAVAILABLE,
+            EvidenceBasis.INFERRED,
+            if (installed) "No session socket yet; libvirt is installed and may start its user daemon on first use"
+            else "No session socket and no libvirt client or daemon is installed",
+        )
+    }
+}
+
+private fun probeLibvirtSystem(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.LIBVIRT_SYSTEM
+    val socket = listOf("/run/libvirt/virtqemud-sock", "/run/libvirt/libvirt-sock").firstOrNull(host::exists)
+        ?: return evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No qemu:///system socket under /run/libvirt")
+    return if (host.accessible(socket, write = true)) {
+        evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "$socket is reachable; the agent still enrolls only qemu:///session domains")
+    } else {
+        evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$socket exists but the service user cannot open it; the libvirt group grants that")
+    }
+}
+
+private fun probeSwtpm(host: HostView): CapabilityEvidence {
+    val dirs = listOf("/usr/bin", "/usr/local/bin")
+    val tpm = dirs.map { "$it/swtpm" }.firstOrNull(host::exists)
+    val setup = dirs.map { "$it/swtpm_setup" }.firstOrNull(host::exists)
+    return when {
+        tpm != null && setup != null ->
+            evidence(HostCapability.SWTPM, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $tpm and $setup")
+        tpm != null ->
+            evidence(HostCapability.SWTPM, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "swtpm is installed but swtpm_setup is missing")
+        else ->
+            evidence(HostCapability.SWTPM, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "swtpm is not installed")
+    }
+}
+
+/** What the QEMU firmware descriptors for x86_64 UEFI say. */
+internal data class FirmwareFacts(val uefiFiles: List<String>, val secureBootFiles: List<String>, val unreadable: Int)
+
+private val lenientJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * Parses one QEMU firmware descriptor (docs/interop/firmware.json). Returns a pair of
+ * (offers x86_64 UEFI, offers secure boot with enrolled keys), or null when the text is not a descriptor.
+ */
+internal fun parseFirmwareDescriptor(text: String): Pair<Boolean, Boolean>? = try {
+    val root = lenientJson.parseToJsonElement(text).jsonObject
+    val interfaces = root.stringList("interface-types")
+    val features = root.stringList("features")
+    val targets = (root["targets"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.get("architecture")?.jsonPrimitive?.content }
+    val uefi = "uefi" in interfaces && "x86_64" in targets
+    uefi to (uefi && "secure-boot" in features && "enrolled-keys" in features)
+} catch (_: RuntimeException) {
+    // Malformed JSON and unexpected element types both surface as runtime exceptions.
+    null
+}
+
+private fun JsonObject.stringList(key: String): List<String> =
+    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }.orEmpty()
+
+private fun firmwareFacts(host: HostView): FirmwareFacts {
+    val seen = mutableSetOf<String>()
+    val uefi = mutableListOf<String>()
+    val secure = mutableListOf<String>()
+    var unreadable = 0
+    // /etc overrides /usr/share by file name, as libvirt resolves them.
+    for (dir in FIRMWARE_DIRS) {
+        for (path in host.list(dir).filter { it.endsWith(".json") }) {
+            val name = path.substringAfterLast('/')
+            if (!seen.add(name)) continue
+            val parsed = host.readText(path)?.let(::parseFirmwareDescriptor)
+            if (parsed == null) {
+                unreadable++
+                continue
+            }
+            if (parsed.first) uefi += name
+            if (parsed.second) secure += name
+        }
+    }
+    return FirmwareFacts(uefi, secure, unreadable)
+}
+
+private fun probeUefi(facts: FirmwareFacts): CapabilityEvidence =
+    if (facts.uefiFiles.isNotEmpty()) {
+        evidence(HostCapability.OVMF_UEFI, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "x86_64 UEFI descriptors: ${facts.uefiFiles.joinToString()}")
+    } else {
+        evidence(
+            HostCapability.OVMF_UEFI, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED,
+            "No x86_64 UEFI firmware descriptor found" + if (facts.unreadable > 0) " (${facts.unreadable} unreadable)" else "",
+        )
+    }
+
+private fun probeSecureBoot(facts: FirmwareFacts): CapabilityEvidence =
+    if (facts.secureBootFiles.isNotEmpty()) {
+        evidence(HostCapability.OVMF_SECURE_BOOT, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Secure boot with enrolled keys: ${facts.secureBootFiles.joinToString()}")
+    } else {
+        evidence(HostCapability.OVMF_SECURE_BOOT, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No descriptor offers secure boot with enrolled keys")
+    }
+
+private fun probeVirtiofs(host: HostView): CapabilityEvidence {
+    val found = VIRTIOFSD.firstOrNull(host::exists)
+    return if (found != null) {
+        evidence(HostCapability.VIRTIOFS, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $found")
+    } else {
+        evidence(HostCapability.VIRTIOFS, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "virtiofsd is not installed")
+    }
+}
+
+private fun probeModule(host: HostView, capability: HostCapability, file: String, label: String): CapabilityEvidence {
+    val dir = QEMU_MODULE_DIRS.firstOrNull { host.exists("$it/$file") }
+    return if (dir != null) {
+        evidence(capability, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $dir/$file")
+    } else if (QEMU_BINARIES.none(host::exists)) {
+        evidence(capability, CapabilityStatus.UNKNOWN, EvidenceBasis.INFERRED, "QEMU is not installed, so the $label could not be checked")
+    } else {
+        evidence(capability, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$file is not installed under any QEMU module directory")
+    }
+}
+
+private fun probeVnc(host: HostView): CapabilityEvidence =
+    if (QEMU_BINARIES.any(host::exists)) {
+        evidence(HostCapability.VNC, CapabilityStatus.AVAILABLE, EvidenceBasis.INFERRED, "VNC is built into the QEMU emulator; its build options were not queried")
+    } else {
+        evidence(HostCapability.VNC, CapabilityStatus.UNKNOWN, EvidenceBasis.INFERRED, "QEMU is not installed")
+    }
