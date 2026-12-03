@@ -39,16 +39,22 @@ internal class RunningInventory(
 
     fun reload(): InventoryReloadReply {
         if (!reloadLock.tryLock()) return InventoryReloadReply.Rejected("An inventory reload is already in progress. Try again.")
+        val retired = mutableListOf<ManagedContainerBackend>()
         try {
             val requireDefaultFile = synchronized(this) { current.entries.isNotEmpty() }
             // File I/O is deliberately outside the snapshot lock. Existing requests keep serving.
             val entries = load(requireDefaultFile)
-            val retired = synchronized(this) {
+            synchronized(this) {
                 if (closed) return InventoryReloadReply.Rejected("The service is shutting down.")
+                retired += detachUnusedProviders()
+                val enrolled = current.entries.mapTo(mutableSetOf()) { it.runtime }
+                val stillRetiring = entries.firstOrNull { it.runtime !in enrolled && it.runtime in providers }
+                if (stillRetiring != null) {
+                    return InventoryReloadReply.Rejected("A previous operation for ${stillRetiring.id} is still stopping. Try reloading again after it ends.")
+                }
                 current = newSnapshot(entries)
-                detachUnusedProviders()
+                retired += detachUnusedProviders()
             }
-            retired.forEach { it.close() }
             return InventoryReloadReply.Reloaded(entries)
         } catch (_: SerializationException) {
             return InventoryReloadReply.Rejected("The inventory is invalid. Check its entries and try again.")
@@ -59,7 +65,11 @@ internal class RunningInventory(
         } catch (_: SecurityException) {
             return InventoryReloadReply.Rejected("The service cannot access the compartment inventory")
         } finally {
-            reloadLock.unlock()
+            try {
+                retired.forEach { it.close() }
+            } finally {
+                reloadLock.unlock()
+            }
         }
     }
 
