@@ -302,16 +302,18 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     else:
                         current = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         state = current.state()[0]
+                        if state not in (libvirt.VIR_DOMAIN_PAUSED, libvirt.VIR_DOMAIN_PMSUSPENDED):
+                            sys.exit($NOT_RESUMABLE_EXIT)
+                        current = same_active_domain(connection, domain_uuid, current, $NOT_RESUMABLE_EXIT)
                         if state == libvirt.VIR_DOMAIN_PAUSED:
                             current.resume()
-                        elif state == libvirt.VIR_DOMAIN_PMSUSPENDED:
-                            current.pMWakeup(0)
                         else:
-                            sys.exit($NOT_RESUMABLE_EXIT)
+                            current.pMWakeup(0)
                 elif operation == "pause":
                     current = same_active_domain(connection, domain_uuid, domain, $NOT_PAUSABLE_EXIT)
                     if current.state()[0] != libvirt.VIR_DOMAIN_RUNNING:
                         sys.exit($NOT_PAUSABLE_EXIT)
+                    current = same_active_domain(connection, domain_uuid, current, $NOT_PAUSABLE_EXIT)
                     current.suspend()
                 elif operation == "stop":
                     current = same_active_domain(connection, domain_uuid, domain, $NOT_STOPPABLE_EXIT)
