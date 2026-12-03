@@ -33,7 +33,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def vm_execution(row):
+def workload_execution(row):
     instance = row["runtime"]["instanceId"]
     report = request("compartment-capabilities", row["id"], instance)
     execution = report.get("executionId", "")
@@ -122,9 +122,9 @@ def wait_for_states(baseline, targets, timeout=15):
         time.sleep(0.5)
 
 
-def require_same_vm_executions(vm_rows, expected):
-    for row, vm in zip(vm_rows, expected):
-        require(vm_execution(row) == vm, f"{row['id']} changed execution during the check")
+def require_same_executions(rows, expected):
+    for row, execution in zip(rows, expected):
+        require(workload_execution(row) == execution, f"{row['id']} changed execution during the check")
 
 
 def restore_unconfirmed_pause(row, execution):
@@ -139,6 +139,9 @@ def restore_unconfirmed_pause(row, execution):
 
 def check_lifecycle(baseline, vm_rows, vms):
     executions = {vm[0]: vm[2] for vm in vms}
+    podman_rows = [row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN"]
+    all_rows = [*podman_rows, *vm_rows]
+    all_executions = [*map(workload_execution, podman_rows), *vms]
     for key, row in baseline.items():
         execution = executions.get(key)
         try:
@@ -151,10 +154,9 @@ def check_lifecycle(baseline, vm_rows, vms):
         finally:
             lifecycle("resume", row, execution)
         wait_for_state(baseline, key, "running")
-        require_same_vm_executions(vm_rows, vms)
+        require_same_executions(all_rows, all_executions)
         print(f"Pausing and resuming {key} left the other three workloads running.")
 
-    podman_rows = [row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN"]
     pairs = ((podman_rows[0], vm_rows[0]), tuple(podman_rows), tuple(vm_rows))
     with ThreadPoolExecutor(max_workers=2) as workers:
         for pair in pairs:
@@ -175,12 +177,12 @@ def check_lifecycle(baseline, vm_rows, vms):
                 for resume in resumes:
                     resume.result()
             wait_for_states(baseline, {row["id"]: "running" for row in pair})
-            require_same_vm_executions(vm_rows, vms)
+            require_same_executions(all_rows, all_executions)
             print(f"Concurrent lifecycle requests for {pair[0]['id']} and {pair[1]['id']} left both siblings running.")
 
 
 def check_vm_restart(baseline, vm_id, vm_rows, vms):
-    require_same_vm_executions(vm_rows, vms)
+    require_same_executions(vm_rows, vms)
     before = next(vm for vm in vms if vm[0] == vm_id)
     other = next(vm for vm in vms if vm[0] != vm_id)
     selected = baseline[before[0]]
@@ -200,9 +202,9 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
         raise
     lifecycle("start", selected)
     wait_for_state(baseline, vm_id, "running")
-    after = vm_execution(selected)
+    after = workload_execution(selected)
     require(after[:2] == before[:2] and after[2] != before[2], f"{vm_id} did not report a fresh execution")
-    require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
+    require(workload_execution(sibling) == other, "The sibling VM did not keep its execution")
     check_viewer_lease(before, expected_exit=2)
     check_viewer_lease(after)
     check_viewer_lease(other)
@@ -220,8 +222,8 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
             f"{verb} did not refuse the old execution as stale",
         )
     wait_for_state(baseline, vm_id, "running")
-    require(vm_execution(selected) == after, "The replacement VM did not keep its execution")
-    require(vm_execution(sibling) == other, "The sibling VM did not keep its execution")
+    require(workload_execution(selected) == after, "The replacement VM did not keep its execution")
+    require(workload_execution(sibling) == other, "The sibling VM did not keep its execution")
     lifecycle("pause", selected, after[2])
     try:
         wait_for_state(baseline, vm_id, "paused")
@@ -299,7 +301,7 @@ def main():
             and len(set(digests.values())) == 2,
             "Supply one distinct SHA-256 display digest per VM",
         )
-    vms = [vm_execution(row) for row in vm_rows]
+    vms = [workload_execution(row) for row in vm_rows]
     require(vms[0][2] != vms[1][2], "The VMs reported the same execution ID")
     with ThreadPoolExecutor(max_workers=2) as workers:
         list(workers.map(check_viewer_lease, vms))
@@ -316,7 +318,7 @@ def main():
 
     after = statuses(ids)
     require(after == running, "Workload state or identity changed during the preview checks")
-    require_same_vm_executions(vm_rows, vms)
+    require_same_executions(vm_rows, vms)
     if options.open_live_views:
         viewer = subprocess.run([VIEWER, "--available", "--through-compositor"], timeout=8)
         require(viewer.returncode == 0,
@@ -328,7 +330,7 @@ def main():
         vms = [replacement if vm[0] == options.restart_vm else vm for vm in vms]
     print("Four workloads confirmed running with distinct, concurrent VM display and serial previews.")
     if options.open_live_views:
-        require_same_vm_executions(vm_rows, vms)
+        require_same_executions(vm_rows, vms)
         with ThreadPoolExecutor(max_workers=2) as workers:
             list(workers.map(open_live_view, vms))
             # Check before all slots fill, so a generic busy reply cannot pass.
@@ -339,7 +341,7 @@ def main():
         with ThreadPoolExecutor(max_workers=4) as workers:
             list(workers.map(check_viewer_lease, vms + vms))
         require(statuses(ids) == running, "The workload inventory or states changed while opening live viewers")
-        require_same_vm_executions(vm_rows, vms)
+        require_same_executions(vm_rows, vms)
         print("Carabiner confirmed four live VM windows. Check the guest markers and capture revocation in the session.")
 
 
