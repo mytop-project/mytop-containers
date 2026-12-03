@@ -228,6 +228,8 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
     before = next(vm for vm in vms if vm[0] == vm_id)
     other = next(vm for vm in vms if vm[0] != vm_id)
     selected = baseline[before[0]]
+    containers = [row for row in baseline.values() if row["runtime"]["backend"] == "ROOTLESS_PODMAN"]
+    container_executions = [workload_execution(row) for row in containers]
     sibling = baseline[other[0]]
     restart_workload(baseline, selected, ("shutoff",), before[2])
     after = workload_execution(selected)
@@ -267,6 +269,9 @@ def check_vm_restart(baseline, vm_id, vm_rows, vms):
         if current and current["state"] == "paused":
             lifecycle("resume", selected, after[2])
     wait_for_state(baseline, vm_id, "running")
+    require_same_executions(containers, container_executions)
+    require(workload_execution(selected) == after, "The replacement VM did not keep its execution")
+    require(workload_execution(sibling) == other, "The sibling VM did not keep its execution")
     print(f"Restarting {vm_id} changed its execution while its siblings kept running.")
     return after
 
