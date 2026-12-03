@@ -155,19 +155,22 @@ internal fun adoptIntegratedContainer(
         return IntegratedCreateReply.Failed(error.message ?: "Could not run Podman")
     }
     if (output.exitCode != 0) return IntegratedCreateReply.Failed("No container named $name. Start its unit first.")
-    val fields = output.stdout.trim().split(' ')
-    if (fields.size != 2 || !isContainerId(fields[0])) return IntegratedCreateReply.Failed("Podman returned an unexpected reply")
-    if (fields[1] != "integrated") {
+    // A container with no such label prints just its ID followed by nothing.
+    val line = output.stdout.trim().lines().firstOrNull().orEmpty()
+    val containerId = line.substringBefore(' ')
+    val label = line.substringAfter(' ', "").trim()
+    if (!isContainerId(containerId)) return IntegratedCreateReply.Failed("Podman returned an unexpected reply")
+    if (label != "integrated") {
         return IntegratedCreateReply.Refused(listOf("$name is not an integrated container made by Mytop; it was not enrolled"))
     }
     val compartment = try {
-        Compartment(compartmentId, name, CompartmentRuntime(CompartmentBackend.INTEGRATED_CONTAINER, fields[0]))
+        Compartment(compartmentId, name, CompartmentRuntime(CompartmentBackend.INTEGRATED_CONTAINER, containerId))
     } catch (error: IllegalArgumentException) {
         return IntegratedCreateReply.Refused(listOf(error.message ?: "Invalid compartment"))
     }
     enroll(compartment)?.let { return IntegratedCreateReply.Failed(it) }
     return IntegratedCreateReply.Created(
-        compartmentId, fields[0], emptyList(),
+        compartmentId, containerId, emptyList(),
         listOf("Adopted a container started by systemd. Read its isolation details for what it shares; none is claimed."),
     )
 }
