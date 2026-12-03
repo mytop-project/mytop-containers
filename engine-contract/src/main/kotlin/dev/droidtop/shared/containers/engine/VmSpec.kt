@@ -1,0 +1,131 @@
+package dev.droidtop.shared.containers.engine
+
+import kotlinx.serialization.Serializable
+
+/** A declarative description of a session VM. The agent turns it into libvirt domain XML; it never edits a live domain. */
+@Serializable
+data class VmSpec(
+    val name: String,
+    val guest: VmGuest = VmGuest.LINUX,
+    val cpus: Int,
+    val memoryMiB: Int,
+    val acceleration: VmAcceleration = VmAcceleration.KVM,
+    val firmware: VmFirmware = VmFirmware.UEFI,
+    /** A software TPM 2.0 (swtpm). Windows 11 requires it. */
+    val tpm: Boolean = false,
+    val disks: List<VmDisk>,
+    val provisioning: VmProvisioning? = null,
+    val shares: List<VirtiofsShare> = emptyList(),
+    val network: VmNetwork = VmNetwork.USER,
+    val display: VmDisplay = VmDisplay.SPICE,
+    val video: VmVideo = VmVideo.VIRTIO,
+    /** The PipeWire runtime directory for guest audio, such as `/run/user/1000`. Null gives the guest no sound device. */
+    val pipewireRuntimeDir: String? = null,
+) {
+    init {
+        require(NAME.matches(name)) { "Use a VM name of 1 to 64 letters, digits, dots, dashes or underscores" }
+        require(cpus in 1..256) { "Use 1 to 256 virtual CPUs" }
+        require(memoryMiB in 256..4_194_304) { "Use 256 MiB to 4 TiB of memory" }
+        require(disks.isNotEmpty() && disks.size <= 16) { "Attach 1 to 16 disks" }
+        require(disks.map(VmDisk::path).toSet().size == disks.size) { "Each disk path must be used once" }
+        require(shares.size <= 16 && shares.map(VirtiofsShare::tag).toSet().size == shares.size) {
+            "Use up to 16 shares with distinct tags"
+        }
+        pipewireRuntimeDir?.let { requireAbsolutePath(it, "PipeWire runtime directory") }
+        if (guest == VmGuest.WINDOWS_11) {
+            require(firmware != VmFirmware.BIOS) { "Windows 11 needs UEFI firmware" }
+            require(tpm) { "Windows 11 needs a TPM 2.0" }
+            require(acceleration == VmAcceleration.KVM) { "Windows 11 needs KVM acceleration" }
+            require(video != VmVideo.VIRTIO) { "Windows has no in-box virtio GPU driver; choose QXL or VGA until the driver ISO is attached" }
+        }
+        require(video != VmVideo.VIRTIO_3D || display == VmDisplay.SPICE) { "3D acceleration needs the SPICE display" }
+    }
+
+    companion object {
+        private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+    }
+}
+
+@Serializable
+enum class VmGuest { LINUX, WINDOWS_11 }
+
+@Serializable
+enum class VmAcceleration { KVM, TCG }
+
+@Serializable
+enum class VmFirmware { BIOS, UEFI, UEFI_SECURE_BOOT }
+
+@Serializable
+enum class VmBus { VIRTIO, SATA }
+
+@Serializable
+enum class VmDiskFormat { QCOW2, RAW }
+
+/**
+ * A disk. When [createSizeGiB] is set the image does not exist yet and the agent creates it; otherwise it must
+ * already exist. A [cdrom] is read-only installation or provisioning media.
+ */
+@Serializable
+data class VmDisk(
+    val path: String,
+    val format: VmDiskFormat = VmDiskFormat.QCOW2,
+    val bus: VmBus = VmBus.VIRTIO,
+    val cdrom: Boolean = false,
+    val readOnly: Boolean = false,
+    val createSizeGiB: Int? = null,
+    val bootOrder: Int? = null,
+) {
+    init {
+        requireAbsolutePath(path, "Disk path")
+        require(createSizeGiB == null || createSizeGiB in 1..65_536) { "Create a disk of 1 to 65536 GiB" }
+        require(!cdrom || (createSizeGiB == null && bus == VmBus.SATA)) { "A CD-ROM is existing media on the SATA bus" }
+        require(bootOrder == null || bootOrder in 1..16) { "Use a boot order from 1 to 16" }
+    }
+}
+
+@Serializable
+sealed interface VmProvisioning {
+    /** A cloud-init NoCloud seed ISO (volume label `cidata`) attached as a read-only CD-ROM. */
+    @Serializable
+    data class CloudInit(val seedIsoPath: String) : VmProvisioning {
+        init { requireAbsolutePath(seedIsoPath, "Seed ISO path") }
+    }
+
+    /** An Ignition config file handed to the guest through QEMU fw_cfg. */
+    @Serializable
+    data class Ignition(val configPath: String) : VmProvisioning {
+        init {
+            requireAbsolutePath(configPath, "Ignition config path")
+            // QEMU option values split on commas, so a comma would smuggle in another option.
+            require(',' !in configPath) { "The Ignition config path cannot contain a comma" }
+        }
+    }
+}
+
+/** A host directory the guest mounts by [tag]. It is residual host-filesystem authority, never mediated files. */
+@Serializable
+data class VirtiofsShare(val hostDir: String, val tag: String, val readOnly: Boolean = false) {
+    init {
+        requireAbsolutePath(hostDir, "Share directory")
+        require(TAG.matches(tag)) { "Use a share tag of 1 to 36 letters, digits, dashes or underscores" }
+    }
+
+    private companion object {
+        val TAG = Regex("[A-Za-z0-9_-]{1,36}")
+    }
+}
+
+@Serializable
+enum class VmNetwork { USER, NONE }
+
+@Serializable
+enum class VmDisplay { SPICE, VNC, NONE }
+
+@Serializable
+enum class VmVideo { VIRTIO, VIRTIO_3D, QXL, VGA }
+
+private fun requireAbsolutePath(path: String, what: String) {
+    require(path.length <= 4096 && path.startsWith("/") && path.none(Char::isISOControl) && "/../" !in "$path/") {
+        "$what must be an absolute path without control characters or .. segments"
+    }
+}
