@@ -3,6 +3,7 @@ package dev.droidtop.shared.containers.agent
 import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import dev.droidtop.shared.containers.engine.GuestArch
 import dev.droidtop.shared.containers.engine.VmAcceleration
 import dev.droidtop.shared.containers.engine.VmBus
 import dev.droidtop.shared.containers.engine.VmDisk
@@ -50,19 +51,24 @@ private fun render(node: Node, depth: Int, out: StringBuilder) {
 private const val QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
 /** Renders libvirt domain XML for a `qemu:///session` guest. Pure: it reads nothing from the host. */
-internal fun renderDomainXml(spec: VmSpec): String {
+internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): String {
+    val arch = spec.arch
+    val x86 = arch == GuestArch.X86_64
     val kvm = spec.acceleration == VmAcceleration.KVM
     val windows = spec.guest == VmGuest.WINDOWS_11
     val uefi = spec.firmware != VmFirmware.BIOS
     val ignition = spec.provisioning as? VmProvisioning.Ignition
     val disks = spec.disks + listOfNotNull(
         (spec.provisioning as? VmProvisioning.CloudInit)?.let {
-            VmDisk(it.seedIsoPath, VmDiskFormat.RAW, VmBus.SATA, cdrom = true, readOnly = true)
+            // cloud-init finds its seed by the cidata label on any block device, so other machines get a plain
+            // read-only virtio disk and avoid depending on an optical bus they may lack.
+            if (x86) VmDisk(it.seedIsoPath, VmDiskFormat.RAW, VmBus.SATA, cdrom = true, readOnly = true)
+            else VmDisk(it.seedIsoPath, VmDiskFormat.RAW, VmBus.VIRTIO, readOnly = true)
         },
     )
 
-    val os = mutableListOf(node("type", "arch" to "x86_64", "machine" to "q35", text = "hvm"))
-    if (uefi) {
+    val os = mutableListOf(node("type", "arch" to arch.libvirtName, "machine" to (spec.machine ?: arch.defaultMachine), text = "hvm"))
+    if (uefi && x86) {
         val secure = if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) "yes" else "no"
         os += node(
             "firmware",
@@ -74,7 +80,11 @@ internal fun renderDomainXml(spec: VmSpec): String {
         if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) os += node("loader", "secure" to "yes")
     }
 
-    val features = mutableListOf(node("acpi"), node("apic"))
+    val features = when (arch) {
+        GuestArch.X86_64 -> mutableListOf(node("acpi"), node("apic"))
+        GuestArch.AARCH64 -> mutableListOf(node("acpi"), node("gic", "version" to "3"))
+        else -> mutableListOf<Node>()
+    }
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) features += node("smm", "state" to "on")
     if (windows) {
         features += node(
@@ -88,12 +98,15 @@ internal fun renderDomainXml(spec: VmSpec): String {
     }
 
     val devices = mutableListOf<Node>()
-    devices += node("controller", "type" to "usb", "model" to "qemu-xhci")
-    val letters = mutableMapOf(VmBus.VIRTIO to 0, VmBus.SATA to 0)
+    toolchain.emulator(arch)?.let { devices += node("emulator", text = it) }
+    if (arch.hasUsb) devices += node("controller", "type" to "usb", "model" to "qemu-xhci")
+    // SATA and USB disks share libvirt's `sd` namespace, so they share one counter.
+    val letters = mutableMapOf("vd" to 0, "sd" to 0)
     for (disk in disks) {
-        val index = letters.getValue(disk.bus).also { letters[disk.bus] = it + 1 }
+        val prefix = if (disk.bus == VmBus.VIRTIO) "vd" else "sd"
+        val index = letters.getValue(prefix).also { letters[prefix] = it + 1 }
         require(index < 26) { "Too many disks on one bus" }
-        val dev = (if (disk.bus == VmBus.VIRTIO) "vd" else "sd") + ('a' + index)
+        val dev = prefix + ('a' + index)
         val children = mutableListOf(
             // Optical media is always raw, whatever format the spec carried.
             node("driver", "name" to "qemu", "type" to if (disk.cdrom) "raw" else disk.format.name.lowercase()),
@@ -123,13 +136,22 @@ internal fun renderDomainXml(spec: VmSpec): String {
         )
     }
     // The serial console is the preview surface the agent already samples (LibvirtSerialConsole.kt).
-    devices += node("serial", "type" to "pty", children = listOf(node("target", "port" to "0")))
-    devices += node("console", "type" to "pty", children = listOf(node("target", "type" to "serial", "port" to "0")))
+    // s390x has no ISA serial port; its console is the SCLP line-mode terminal.
+    if (arch == GuestArch.S390X) {
+        devices += node("console", "type" to "pty", children = listOf(node("target", "type" to "sclp", "port" to "0")))
+    } else {
+        devices += node("serial", "type" to "pty", children = listOf(node("target", "port" to "0")))
+        devices += node("console", "type" to "pty", children = listOf(node("target", "type" to "serial", "port" to "0")))
+    }
     devices += node(
         "channel", "type" to "unix",
         children = listOf(node("target", "type" to "virtio", "name" to "org.qemu.guest_agent.0")),
     )
-    devices += node("input", "type" to "tablet", "bus" to "usb")
+    if (arch.hasUsb) {
+        devices += node("input", "type" to "tablet", "bus" to "usb")
+        // x86 has a PS/2 keyboard by default; the other machines need a USB one.
+        if (!x86) devices += node("input", "type" to "keyboard", "bus" to "usb")
+    }
     if (spec.display != VmDisplay.NONE) {
         val spice = spec.display == VmDisplay.SPICE
         val gl = spec.video == VmVideo.VIRTIO_3D
@@ -162,7 +184,7 @@ internal fun renderDomainXml(spec: VmSpec): String {
     }
     spec.pipewireRuntimeDir?.let {
         devices += node("audio", "id" to "1", "type" to "pipewire", "runtimeDir" to it)
-        devices += node("sound", "model" to "ich9", children = listOf(node("audio", "id" to "1")))
+        devices += node("sound", "model" to if (x86) "ich9" else "usb", children = listOf(node("audio", "id" to "1")))
     }
     devices += node("rng", "model" to "virtio", children = listOf(node("backend", "model" to "random", text = "/dev/urandom")))
     devices += node("memballoon", "model" to "virtio")
@@ -179,8 +201,13 @@ internal fun renderDomainXml(spec: VmSpec): String {
     top += node("vcpu", "placement" to "static", text = spec.cpus.toString())
     // libvirt takes firmware="efi" for UEFI guests and no attribute for BIOS guests.
     top += if (uefi) node("os", "firmware" to "efi", children = os) else node("os", children = os)
-    top += node("features", children = features)
-    top += if (kvm) node("cpu", "mode" to "host-passthrough", "check" to "none") else node("cpu", "mode" to "custom", children = listOf(node("model", "fallback" to "allow", text = "qemu64")))
+    if (features.isNotEmpty()) top += node("features", children = features)
+    when {
+        kvm -> top += node("cpu", "mode" to "host-passthrough", "check" to "none")
+        x86 -> top += node("cpu", "mode" to "custom", children = listOf(node("model", "fallback" to "allow", text = "qemu64")))
+        arch == GuestArch.AARCH64 -> top += node("cpu", "mode" to "custom", children = listOf(node("model", "fallback" to "allow", text = "max")))
+        // The other machines use QEMU's own default CPU under emulation.
+    }
     top += node(
         "clock", "offset" to if (windows) "localtime" else "utc",
         children = if (windows) listOf(node("timer", "name" to "hypervclock", "present" to "yes")) else emptyList(),
@@ -237,7 +264,7 @@ internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport): 
     }
 
 /** `qemu-img create` arguments for each disk that does not exist yet. */
-internal fun diskCreationCommands(spec: VmSpec): List<List<String>> =
+internal fun diskCreationCommands(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): List<List<String>> =
     spec.disks.filter { it.createSizeGiB != null }.map { disk ->
-        listOf("/usr/bin/qemu-img", "create", "-f", disk.format.name.lowercase(), "--", disk.path, "${disk.createSizeGiB}G")
+        listOf(toolchain.imageTool, "create", "-f", disk.format.name.lowercase(), "--", disk.path, "${disk.createSizeGiB}G")
     }

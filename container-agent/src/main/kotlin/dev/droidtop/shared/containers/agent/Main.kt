@@ -12,6 +12,8 @@ import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.HostCapabilityReply
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
+import dev.droidtop.shared.containers.engine.VmDefineReply
+import dev.droidtop.shared.containers.engine.VmSpec
 import dev.droidtop.shared.containers.engine.ManagedContainer
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
@@ -70,6 +72,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
         println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
@@ -223,6 +226,19 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "vm-define" -> {
+                require(args.size == 2) { "Usage: mytop-container-agent vm-define SPEC.json" }
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a VM spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(VmSpec.serializer(), Files.readString(specPath))
+                val reply = VmProvisioner(
+                    RealDiskFiles,
+                    LibvirtSessionDomainManager(),
+                    runCommand = { command -> runProvider(command, null, seconds = 600, maxBytes = 4096).exitCode == 0 },
+                ).define(spec, probeHostCapabilities(), probeLibvirtSession())
+                println(json.encodeToString(VmDefineReply.serializer(), reply))
+                if (reply !is VmDefineReply.Defined) exitProcess(2)
             }
             "libvirt-capabilities" -> {
                 require(args.size <= 2) { "Usage: mytop-container-agent libvirt-capabilities [SOCKET]" }

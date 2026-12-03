@@ -7,6 +7,9 @@ import kotlinx.serialization.Serializable
 data class VmSpec(
     val name: String,
     val guest: VmGuest = VmGuest.LINUX,
+    val arch: GuestArch = GuestArch.X86_64,
+    /** A libvirt machine type such as `q35` or `virt`. Null picks the architecture's usual one. */
+    val machine: String? = null,
     val cpus: Int,
     val memoryMiB: Int,
     val acceleration: VmAcceleration = VmAcceleration.KVM,
@@ -23,6 +26,7 @@ data class VmSpec(
     val pipewireRuntimeDir: String? = null,
 ) {
     init {
+        require(machine == null || MACHINE.matches(machine)) { "Use a machine type of letters, digits, dots, dashes or underscores" }
         require(NAME.matches(name)) { "Use a VM name of 1 to 64 letters, digits, dots, dashes or underscores" }
         require(cpus in 1..256) { "Use 1 to 256 virtual CPUs" }
         require(memoryMiB in 256..4_194_304) { "Use 256 MiB to 4 TiB of memory" }
@@ -32,7 +36,9 @@ data class VmSpec(
             "Use up to 16 shares with distinct tags"
         }
         pipewireRuntimeDir?.let { requireAbsolutePath(it, "PipeWire runtime directory") }
+        arch.validate(this)
         if (guest == VmGuest.WINDOWS_11) {
+            require(arch == GuestArch.X86_64) { "Windows 11 guests are supported on x86_64 only" }
             require(firmware != VmFirmware.BIOS) { "Windows 11 needs UEFI firmware" }
             require(tpm) { "Windows 11 needs a TPM 2.0" }
             require(acceleration == VmAcceleration.KVM) { "Windows 11 needs KVM acceleration" }
@@ -43,11 +49,46 @@ data class VmSpec(
 
     companion object {
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+        private val MACHINE = Regex("[a-z0-9][a-z0-9._-]{0,63}")
     }
 }
 
 @Serializable
 enum class VmGuest { LINUX, WINDOWS_11 }
+
+/**
+ * A guest architecture and what its usual machine can and cannot carry. A guest whose architecture differs from the
+ * host's runs under TCG emulation; that is a property of the host, checked against the capability report, not here.
+ */
+@Serializable
+enum class GuestArch(val libvirtName: String, val defaultMachine: String) {
+    X86_64("x86_64", "q35"),
+    AARCH64("aarch64", "virt"),
+    RISCV64("riscv64", "virt"),
+    PPC64LE("ppc64le", "pseries"),
+    S390X("s390x", "s390-ccw-virtio");
+
+    /** True for machines with a PCI bus and USB controller to host display, input and sound. */
+    val hasUsb: Boolean get() = this != S390X
+
+    internal fun validate(spec: VmSpec) {
+        val x86 = this == X86_64
+        require(x86 || spec.firmware != VmFirmware.UEFI_SECURE_BOOT) { "Secure boot is offered on x86_64 only" }
+        require(this != AARCH64 || spec.firmware != VmFirmware.BIOS) { "aarch64 guests boot through UEFI" }
+        require(x86 || !spec.tpm) { "A TPM is offered on x86_64 only" }
+        require(x86 || spec.disks.none { it.bus == VmBus.SATA }) { "SATA exists on x86_64 only; use virtio or USB" }
+        require(hasUsb || spec.disks.none { it.bus == VmBus.USB }) { "This machine has no USB bus" }
+        require(x86 || spec.video != VmVideo.QXL) { "QXL exists on x86_64 only" }
+        require(x86 || this == PPC64LE || spec.video != VmVideo.VGA) { "VGA exists on x86_64 and ppc64le only" }
+        require(spec.provisioning !is VmProvisioning.Ignition || this == X86_64 || this == AARCH64 || this == RISCV64) {
+            "Ignition uses fw_cfg, which this machine does not offer"
+        }
+        if (this == S390X) {
+            require(spec.display == VmDisplay.NONE) { "s390x guests have no graphics; use the serial console" }
+            require(spec.pipewireRuntimeDir == null) { "s390x guests have no sound device" }
+        }
+    }
+}
 
 @Serializable
 enum class VmAcceleration { KVM, TCG }
@@ -56,7 +97,7 @@ enum class VmAcceleration { KVM, TCG }
 enum class VmFirmware { BIOS, UEFI, UEFI_SECURE_BOOT }
 
 @Serializable
-enum class VmBus { VIRTIO, SATA }
+enum class VmBus { VIRTIO, SATA, USB }
 
 @Serializable
 enum class VmDiskFormat { QCOW2, RAW }
@@ -78,7 +119,7 @@ data class VmDisk(
     init {
         requireAbsolutePath(path, "Disk path")
         require(createSizeGiB == null || createSizeGiB in 1..65_536) { "Create a disk of 1 to 65536 GiB" }
-        require(!cdrom || (createSizeGiB == null && bus == VmBus.SATA)) { "A CD-ROM is existing media on the SATA bus" }
+        require(!cdrom || (createSizeGiB == null && bus != VmBus.VIRTIO)) { "A CD-ROM is existing media on the SATA or USB bus" }
         require(bootOrder == null || bootOrder in 1..16) { "Use a boot order from 1 to 16" }
     }
 }
