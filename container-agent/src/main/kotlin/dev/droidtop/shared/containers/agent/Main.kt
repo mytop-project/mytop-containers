@@ -78,6 +78,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
         println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
         println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
@@ -233,6 +234,27 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "docker-context" -> {
+                require(args.size in 2..3 && args[1] == "install") { "Usage: mytop-container-agent docker-context install [NAME]" }
+                val runtime = inventoryEditingUser()
+                val reply = installDockerContext(
+                    Path.of(System.getProperty("user.home")), runtime.path.toString(), args.getOrNull(2) ?: "mytop-podman",
+                )
+                println(json.encodeToString(ContextInstallReply.serializer(), reply))
+                if (reply is ContextInstallReply.Refused) exitProcess(2)
+            }
+            "podman-socket" -> {
+                require(args.size == 2 && args[1] in setOf("status", "enable")) { "Usage: mytop-container-agent podman-socket status|enable" }
+                val supervisor = PodmanSocketSupervisor(currentUserRuntime().uid)
+                if (args[1] == "enable") {
+                    val failure = supervisor.enable()
+                    if (failure != null) {
+                        System.err.println("mytop-container-agent: $failure")
+                        exitProcess(2)
+                    }
+                }
+                println(json.encodeToString(PodmanSocketStatus.serializer(), supervisor.status()))
             }
             "docker-compat" -> {
                 require(args.size == 1) { "Usage: mytop-container-agent docker-compat" }
