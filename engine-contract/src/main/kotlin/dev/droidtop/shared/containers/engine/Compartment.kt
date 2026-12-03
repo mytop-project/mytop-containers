@@ -1,5 +1,7 @@
 package dev.droidtop.shared.containers.engine
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -11,6 +13,8 @@ data class Compartment(
     val runtime: CompartmentRuntime,
     val requiredGuarantees: Set<CompartmentGuarantee> = emptySet(),
     /** A named set this compartment belongs to, such as a Compose project. It orders and names; it grants nothing. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
     val group: String? = null,
 ) {
     init {

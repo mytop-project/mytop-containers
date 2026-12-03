@@ -100,5 +100,9 @@ class ComposeEnrollmentTest {
     fun anUngroupedCompartmentEncodesWithoutAGroupFieldByDefault() {
         val plain = Compartment("a", "a", CompartmentRuntime(CompartmentBackend.ROOTLESS_PODMAN, id('a')))
         assertFalse(Json.encodeToString(plain).contains("group"))
+        // The agent encodes with defaults on, which would print "group":null and break a strict older client.
+        val withDefaults = Json { encodeDefaults = true }
+        assertFalse(withDefaults.encodeToString(plain).contains("group"))
+        assertTrue(withDefaults.encodeToString(plain.copy(group = "shop")).contains("\"group\":\"shop\""))
     }
 }
