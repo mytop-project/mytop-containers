@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Id": "org.lavender.containers",
+        "Name": "Containers and Virtual Machines",
+        "Description": "See and control your containers, virtual machines and Windows guests",
+        "Icon": "lavender-containers",
+        "Authors": [{ "Name": "Droidtop development" }],
+        "License": "GPL-3.0-or-later",
+        "Category": "System Information"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "SystemServices"
+}

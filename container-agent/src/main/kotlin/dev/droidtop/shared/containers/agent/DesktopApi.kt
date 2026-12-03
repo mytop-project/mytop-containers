@@ -1,0 +1,88 @@
+package dev.droidtop.shared.containers.agent
+
+import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentBackend
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** The desktop surface's view of the daemon (apiVersion 1). See docs/lavender-containers-desktop-design.md. */
+internal const val DESKTOP_API_VERSION = 1
+
+/** The desktop API has its own encoder: it is new, so nothing strict and older reads it. */
+internal val desktopJson = Json { encodeDefaults = true }
+
+@Serializable
+internal enum class DesktopAction { START, STOP, PAUSE, RESUME }
+
+/** One workload as the applet and the settings page show it. Everything here is derived from daemon state. */
+@Serializable
+internal data class DesktopWorkload(
+    val id: String,
+    val name: String,
+    val kind: CompartmentBackend,
+    /** The runtime ID the lifecycle verbs require to confirm they act on the enrolled workload. */
+    val instanceId: String,
+    val group: String?,
+    /** The provider's own state name, or null when it could not be observed. Never guessed. */
+    val state: String?,
+    /** Only the actions the daemon would accept in [state]. An unobserved or transitional state offers none. */
+    val actions: Set<DesktopAction>,
+    /** A viewer can be opened now: a VM that is running. */
+    val display: Boolean,
+    val console: Boolean,
+    /** Applications of this workload can be exported to the launcher. */
+    val exportable: Boolean,
+)
+
+@Serializable
+internal data class DesktopSnapshot(
+    /** Pass this back as SINCE. */
+    val cursor: Long,
+    /** The client's cursor was not usable (daemon restarted or events were dropped): rely on [workloads] only. */
+    val reset: Boolean,
+    val workloads: List<DesktopWorkload>,
+    val events: List<DesktopEvent>,
+)
+
+internal fun actionsFor(state: String?): Set<DesktopAction> = when (state) {
+    "running" -> setOf(DesktopAction.STOP, DesktopAction.PAUSE)
+    "paused", "suspended" -> setOf(DesktopAction.RESUME, DesktopAction.STOP)
+    "exited", "stopped", "shutoff", "created", "configured", "crashed" -> setOf(DesktopAction.START)
+    // Unknown, blocked, stopping, shutting-down and any state we do not name: offer nothing rather than guess.
+    else -> emptySet()
+}
+
+internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<CompartmentStatus>): List<DesktopWorkload> {
+    val byId = statuses.associateBy { it.id }
+    return entries.map { compartment ->
+        val state = byId[compartment.id]?.state
+        val vmRunning = compartment.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION && state == "running"
+        DesktopWorkload(
+            id = compartment.id,
+            name = compartment.name,
+            kind = compartment.runtime.backend,
+            instanceId = compartment.runtime.instanceId,
+            group = compartment.group,
+            state = state,
+            actions = actionsFor(state),
+            display = vmRunning,
+            console = vmRunning,
+            exportable = compartment.runtime.backend == CompartmentBackend.INTEGRATED_CONTAINER,
+        )
+    }
+}
+
+@Serializable
+internal data class DesktopOperationInfo(val name: String, val privileged: Boolean, val polkitAction: String?)
+
+@Serializable
+internal data class DesktopCapabilities(val apiVersion: Int, val operations: List<DesktopOperationInfo>, val authorization: String)
+
+internal fun desktopCapabilities() = DesktopCapabilities(
+    DESKTOP_API_VERSION,
+    DesktopOperation.entries.filter { it.supported }.map { DesktopOperationInfo(it.wire, it.privileged, it.polkitAction) },
+    "owner-only socket; privileged operations also require polkit",
+)
+
+@Serializable
+internal data class DesktopError(val error: String)

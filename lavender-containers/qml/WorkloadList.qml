@@ -1,0 +1,85 @@
+import QtQuick
+import QtQuick.Controls
+
+// One row per workload: name, kind and state, and only the actions the daemon offered for that state.
+ListView {
+    id: list
+
+    property var controller
+    signal isolationRequested(string workloadId)
+    signal viewerRequested(string workloadId, string which)
+
+    objectName: "workloadList"
+    model: controller ? controller.model : null
+    spacing: LavenderPalette.spacing
+    clip: true
+
+    delegate: Rectangle {
+        id: row
+
+        required property int index
+        required property string workloadId
+        required property string name
+        required property string kindLabel
+        required property string group
+        required property string workloadState
+        required property string stateLabel
+        required property bool canStart
+        required property bool canStop
+        required property bool canPause
+        required property bool canResume
+        required property bool canDisplay
+        required property bool canConsole
+
+        width: list.width
+        implicitHeight: content.implicitHeight + 2 * LavenderPalette.spacing
+        radius: LavenderPalette.radius
+        color: LavenderPalette.surfaceRaised
+
+        Column {
+            id: content
+            anchors.fill: parent
+            anchors.margins: LavenderPalette.spacing
+            spacing: LavenderPalette.spacing / 2
+
+            Row {
+                spacing: LavenderPalette.spacing
+                Rectangle {
+                    objectName: "stateDot"
+                    width: 10
+                    height: 10
+                    radius: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: row.workloadState === "running" ? LavenderPalette.ok
+                         : row.workloadState === "paused" || row.workloadState === "suspended" ? LavenderPalette.caution
+                         : row.workloadState === "crashed" ? LavenderPalette.danger
+                         : LavenderPalette.onSurfaceMuted
+                }
+                Label {
+                    objectName: "nameLabel"
+                    text: row.name
+                    color: LavenderPalette.onSurface
+                    font.pixelSize: LavenderPalette.fontSizeTitle
+                    font.bold: true
+                }
+            }
+            Label {
+                objectName: "detailLabel"
+                text: row.kindLabel + " · " + row.stateLabel + (row.group.length > 0 ? " · " + row.group : "")
+                color: LavenderPalette.onSurfaceMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
+            Flow {
+                width: parent.width
+                spacing: LavenderPalette.spacing / 2
+                Button { objectName: "startButton"; text: "Start"; visible: row.canStart; onClicked: list.controller.perform(row.workloadId, "start") }
+                Button { objectName: "stopButton"; text: "Stop"; visible: row.canStop; onClicked: list.controller.perform(row.workloadId, "stop") }
+                Button { objectName: "pauseButton"; text: "Pause"; visible: row.canPause; onClicked: list.controller.perform(row.workloadId, "pause") }
+                Button { objectName: "resumeButton"; text: "Resume"; visible: row.canResume; onClicked: list.controller.perform(row.workloadId, "resume") }
+                Button { objectName: "displayButton"; text: "Display"; visible: row.canDisplay; onClicked: list.viewerRequested(row.workloadId, "display") }
+                Button { objectName: "consoleButton"; text: "Console"; visible: row.canConsole; onClicked: list.viewerRequested(row.workloadId, "console") }
+                Button { objectName: "isolationButton"; text: "Isolation"; onClicked: list.isolationRequested(row.workloadId) }
+            }
+        }
+    }
+}

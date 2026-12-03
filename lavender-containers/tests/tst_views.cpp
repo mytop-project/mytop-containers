@@ -1,0 +1,242 @@
+#include "ContainersController.h"
+#include "FakeDaemon.h"
+#include "Register.h"
+
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QJSValue>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSignalSpy>
+#include <QTest>
+
+class TestViews : public QObject
+{
+    Q_OBJECT
+private:
+    static bool waitFor(const std::function<bool()> &condition)
+    {
+        for (int i = 0; i < 100 && !condition(); ++i) {
+            QTest::qWait(50);
+        }
+        return condition();
+    }
+
+    static QObject *create(QQmlEngine &engine, const QByteArray &source, const QVariantMap &properties = {})
+    {
+        QQmlComponent component(&engine);
+        component.setData(source, QUrl(QStringLiteral("qrc:/Lavender/Containers/test.qml")));
+        QObject *object = component.createWithInitialProperties(properties);
+        if (!object) {
+            qWarning().noquote() << component.errorString();
+        }
+        return object;
+    }
+
+    /// Items only get polished (and ListView only makes its delegates) inside a shown window.
+    static void host(QQuickWindow &window, QQuickItem *item)
+    {
+        window.resize(400, 560);
+        item->setParentItem(window.contentItem());
+        item->setSize(QSizeF(400, 560));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+    }
+
+    static QVariantMap toMap(const QVariant &value)
+    {
+        if (value.metaType() == QMetaType::fromType<QJSValue>()) {
+            return qvariant_cast<QJSValue>(value).toVariant().toMap();
+        }
+        return value.toMap();
+    }
+
+    static QList<QQuickItem *> allItems(QQuickItem *root, const QString &objectName)
+    {
+        QList<QQuickItem *> found;
+        const auto children = root->childItems();
+        for (QQuickItem *child : children) {
+            if (child->objectName() == objectName) {
+                found.append(child);
+            }
+            found += allItems(child, objectName);
+        }
+        return found;
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        LavenderContainers::registerTypes();
+    }
+
+    void theListShowsEachWorkloadWithOnlyItsOfferedButtons()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        const auto names = allItems(view, QStringLiteral("nameLabel"));
+        QCOMPARE(names.size(), 3);
+        QCOMPARE(names.at(0)->property("text").toString(), QStringLiteral("Web"));
+        QCOMPARE(allItems(view, QStringLiteral("stopButton")).size(), 3); // objects exist per row; visibility carries the rule
+        int visibleStart = 0;
+        int visibleStop = 0;
+        int visibleDisplay = 0;
+        for (QQuickItem *item : allItems(view, QStringLiteral("startButton"))) visibleStart += item->isVisible();
+        for (QQuickItem *item : allItems(view, QStringLiteral("stopButton"))) visibleStop += item->isVisible();
+        for (QQuickItem *item : allItems(view, QStringLiteral("displayButton"))) visibleDisplay += item->isVisible();
+        QCOMPARE(visibleStart, 1);
+        QCOMPARE(visibleStop, 2);
+        QCOMPARE(visibleDisplay, 1);
+        QVERIFY(!allItems(view, QStringLiteral("banner")).first()->isVisible());
+        delete view;
+    }
+
+    void clickingStartAsksTheDaemonAndTheRowFollows()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QQuickItem *start = nullptr;
+        for (QQuickItem *item : allItems(view, QStringLiteral("startButton"))) {
+            if (item->isVisible()) start = item;
+        }
+        QVERIFY(start);
+        QVERIFY(QMetaObject::invokeMethod(start, "clicked"));
+        QVERIFY(waitFor([&] { return controller.runningCount() == 3; }));
+        QVERIFY(daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-start dev")));
+        delete view;
+    }
+
+    void anUnreachableDaemonShowsABannerOverTheLastState()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        daemon.answering = false;
+        controller.refresh();
+        QVERIFY(waitFor([&] { return !controller.connected(); }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QQuickItem *banner = allItems(view, QStringLiteral("banner")).first();
+        QVERIFY(banner->isVisible());
+        QVERIFY(banner->property("text").toString().startsWith(QStringLiteral("Showing the last known state")));
+        QCOMPARE(allItems(view, QStringLiteral("nameLabel")).size(), 3);
+        delete view;
+    }
+
+    void isolationShowsProvenAndNotProvenAndNeverMoreThanTheDaemonSaid()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QSignalSpy spy(&controller, &ContainersController::isolationChanged);
+        controller.loadIsolation(QStringLiteral("web"));
+        QVERIFY(waitFor([&] { return spy.count() == 1; }));
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        const auto claims = allItems(view, QStringLiteral("claimLabel"));
+        QCOMPARE(claims.size(), 3);
+        QString all;
+        for (QQuickItem *claim : claims) {
+            const QString text = claim->property("text").toString();
+            QVERIFY2(text.contains(QStringLiteral("not proven")), qPrintable(text));
+            all += text;
+        }
+        QCOMPARE(allItems(view, QStringLiteral("residualLabel")).size(), 1);
+        const QString note = allItems(view, QStringLiteral("noteLabel")).first()->property("text").toString();
+        QVERIFY(note.contains(QStringLiteral("not claimed")));
+        for (const QString &banned : {QStringLiteral("secure"), QStringLiteral("sandboxed"), QStringLiteral("safe")}) {
+            QVERIFY2(!all.toLower().contains(banned), qPrintable(banned));
+        }
+        delete view;
+
+        controller.loadIsolation(QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return spy.count() == 2; }));
+        auto *vm = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
+        QVERIFY(vm);
+        host(window, vm);
+        QTest::qWait(100);
+        int proven = 0;
+        for (QQuickItem *claim : allItems(vm, QStringLiteral("claimLabel"))) {
+            proven += claim->property("text").toString().contains(QStringLiteral(": proven"));
+        }
+        QCOMPARE(proven, 1);
+        delete vm;
+    }
+
+    void anUnavailablePanelSaysWhyAndShowsNoClaims()
+    {
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nIsolationView {}",
+                                                       {{QStringLiteral("panel"), QVariantMap{{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("libvirt is not reachable")}}}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(50);
+        QCOMPARE(allItems(view, QStringLiteral("claimLabel")).size(), 0);
+        QCOMPARE(allItems(view, QStringLiteral("unavailableLabel")).first()->property("text").toString(), QStringLiteral("libvirt is not reachable"));
+        delete view;
+    }
+
+    void theCreateFormListsWhatTheContainerWillShare()
+    {
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers\nCreateContainerForm {}"));
+        QVERIFY(form);
+        host(window, form);
+        QTest::qWait(50);
+        QVERIFY(!form->property("valid").toBool());
+        QVERIFY(allItems(form, QStringLiteral("sharingLabel")).first()->property("text").toString().contains(QStringLiteral("shares nothing")));
+        allItems(form, QStringLiteral("nameField")).first()->setProperty("text", QStringLiteral("dev"));
+        allItems(form, QStringLiteral("imageField")).first()->setProperty("text", QStringLiteral("fedora:latest"));
+        allItems(form, QStringLiteral("displayCheck")).first()->setProperty("checked", true);
+        allItems(form, QStringLiteral("homeBox")).first()->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY(form->property("valid").toBool());
+        const QVariantMap spec = toMap(form->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_ONLY"));
+        QCOMPARE(spec.value(QStringLiteral("pull")).toString(), QStringLiteral("NEVER"));
+        QVERIFY(spec.value(QStringLiteral("display")).toBool());
+        const QString sharing = allItems(form, QStringLiteral("sharingLabel")).first()->property("text").toString();
+        QVERIFY(sharing.contains(QStringLiteral("your display")) && sharing.contains(QStringLiteral("home folder (read only)")));
+        QSignalSpy submitted(form, SIGNAL(submitted(QVariant)));
+        QVERIFY(QMetaObject::invokeMethod(allItems(form, QStringLiteral("createButton")).first(), "clicked"));
+        QCOMPARE(submitted.count(), 1);
+        delete form;
+    }
+};
+
+QTEST_MAIN(TestViews)
+#include "tst_views.moc"

@@ -1025,15 +1025,90 @@ private fun servePeer(
                         CompartmentCapabilitiesReply.serializer(),
                         compartmentCapabilities(command.substringAfter(' '), bindings),
                     )
+                    command.startsWith("desktop-") -> desktopCommand(command, protocol, snapshot, bindings, statusOverviewSlot)
                     else -> json.encodeToString(
                         ContainerLifecycleReply.serializer(),
-                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+                        if (command.startsWith("compartment-")) {
+                            compartmentLifecycle(command, bindings).also { recordLifecycleFailure(command, bindings, it) }
+                        } else {
+                            lifecycle(command, backend)
+                        },
                     )
                 }
             }
         }
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)
+    }
+}
+
+private val desktopJournal = DesktopEventJournal()
+
+// The JDK does not give the peer's PID, so polkit is asked about this process. See DesktopAuthorization.kt.
+private val desktopAuthorizer = DesktopAuthorizer { action ->
+    val pid = ProcessHandle.current().pid()
+    val start = runCatching { processStartTime(Files.readString(Path.of("/proc/$pid/stat"))) }.getOrNull()
+    start != null && runProvider(pkcheckCommand(action, pid, start), null, seconds = 120, maxBytes = 1024).exitCode == 0
+}
+
+private fun desktopError(message: String): String = desktopJson.encodeToString(DesktopError.serializer(), DesktopError(message))
+
+private fun recordLifecycleFailure(
+    command: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    reply: ContainerLifecycleReply,
+) {
+    val reason = when (reply) {
+        is ContainerLifecycleReply.Failed -> reply.reason
+        is ContainerLifecycleReply.Unavailable -> reply.reason
+        else -> return
+    }
+    val compartment = bindings[command.substringAfter(' ', "").substringBefore(' ')]?.first ?: return
+    desktopJournal.recordFailure(compartment.id, compartment.name, reason)
+}
+
+private fun desktopCommand(
+    command: String,
+    protocol: Int,
+    snapshot: InventorySnapshot,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    observeSlot: Semaphore,
+): String {
+    val operation = DesktopOperation.forCommand(command) ?: return desktopError("Unknown desktop command")
+    val authorization = desktopAuthorizer.authorize(operation)
+    if (authorization is Authorization.Denied) return desktopError(authorization.reason)
+    val args = command.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }
+    return when (operation) {
+        DesktopOperation.CAPABILITIES -> desktopJson.encodeToString(DesktopCapabilities.serializer(), desktopCapabilities())
+        DesktopOperation.SNAPSHOT -> {
+            val entries = visibleCompartments(protocol, snapshot.entries)
+            if (!observeSlot.tryAcquire()) return desktopError("The daemon is still observing workloads. Try again shortly.")
+            val workloads = try {
+                desktopWorkloads(entries, compartmentStatuses(entries, true))
+            } finally {
+                observeSlot.release()
+            }
+            desktopJournal.observe(workloads)
+            val read = desktopJournal.read(args.firstOrNull()?.toLongOrNull())
+            desktopJson.encodeToString(DesktopSnapshot.serializer(), DesktopSnapshot(read.cursor, read.reset, workloads, read.events))
+        }
+        DesktopOperation.ISOLATION -> {
+            if (args.size != 2) return desktopError("Use desktop-isolation ID INSTANCE")
+            val kind = bindings[args[0]]?.first?.runtime?.backend
+            val reply = when (val report = compartmentCapabilities("${args[0]} ${args[1]}", bindings)) {
+                is CompartmentCapabilitiesReply.Report -> isolationPanel(report, checkNotNull(kind))
+                is CompartmentCapabilitiesReply.Unavailable -> DesktopIsolationReply.Unavailable(report.reason)
+            }
+            desktopJson.encodeToString(DesktopIsolationReply.serializer(), reply)
+        }
+        DesktopOperation.VALIDATE -> {
+            if (args.size != 2) return desktopError("Use desktop-validate vm|container NAME")
+            val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "mytop-container-agent", "specs") }
+                ?: return desktopError("No user runtime directory")
+            val text = readStagedSpec(dir, args[1]) ?: return desktopError("No staged spec named ${args[1]}")
+            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text) { probeHostCapabilities() })
+        }
+        DesktopOperation.SYSTEM_VM, DesktopOperation.ROOTFUL_CONTAINER -> desktopError("Not supported by this daemon")
     }
 }
 

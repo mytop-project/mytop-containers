@@ -1,0 +1,5 @@
+singleton LavenderPalette 1.0 LavenderPalette.qml
+ContainersView 1.0 ContainersView.qml
+WorkloadList 1.0 WorkloadList.qml
+IsolationView 1.0 IsolationView.qml
+CreateContainerForm 1.0 CreateContainerForm.qml

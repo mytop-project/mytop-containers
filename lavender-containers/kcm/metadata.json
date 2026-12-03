@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Id": "kcm_lavender_containers",
+        "Name": "Containers and Virtual Machines",
+        "Description": "Create, edit and remove containers, virtual machines and Windows guests",
+        "Icon": "lavender-containers",
+        "Authors": [{ "Name": "Droidtop development" }],
+        "License": "GPL-3.0-or-later",
+        "Category": "System Settings"
+    },
+    "X-KDE-System-Settings-Parent-Category": "workspace",
+    "KPackageStructure": "KCModule"
+}

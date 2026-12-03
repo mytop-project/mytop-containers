@@ -1,0 +1,175 @@
+#include "FakeDaemon.h"
+
+#include <QJsonDocument>
+#include <QLocalSocket>
+
+namespace
+{
+const QString PodmanInstance = QString(64, QLatin1Char('a'));
+const QString IntegratedInstance = QString(64, QLatin1Char('b'));
+const QString VmInstance = QStringLiteral("11111111-2222-3333-4444-555555555555");
+}
+
+FakeDaemon::FakeDaemon(QObject *parent)
+    : QObject(parent)
+{
+    m_workloads = {
+        workload(QStringLiteral("web"), QStringLiteral("Web"), QStringLiteral("ROOTLESS_PODMAN"), PodmanInstance, QStringLiteral("running")),
+        workload(QStringLiteral("dev"), QStringLiteral("Dev"), QStringLiteral("INTEGRATED_CONTAINER"), IntegratedInstance, QStringLiteral("exited"), true),
+        workload(QStringLiteral("win"), QStringLiteral("Windows"), QStringLiteral("LIBVIRT_QEMU_SESSION"), VmInstance, QStringLiteral("running")),
+    };
+    QLocalServer::removeServer(socketPath());
+    m_server.listen(socketPath());
+    connect(&m_server, &QLocalServer::newConnection, this, [this]() {
+        while (QLocalSocket *socket = m_server.nextPendingConnection()) {
+            connect(socket, &QLocalSocket::readyRead, socket, [this, socket]() {
+                const QByteArray data = socket->readAll();
+                const int newline = data.indexOf('\n');
+                if (newline >= 0) {
+                    handle(socket, QString::fromUtf8(data.left(newline)));
+                }
+            });
+            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+        }
+    });
+}
+
+QString FakeDaemon::socketPath() const
+{
+    return m_dir.path() + QStringLiteral("/agent.sock");
+}
+
+QJsonArray FakeDaemon::actionsFor(const QString &state) const
+{
+    if (state == QLatin1String("running")) {
+        return {QStringLiteral("STOP"), QStringLiteral("PAUSE")};
+    }
+    if (state == QLatin1String("paused")) {
+        return {QStringLiteral("RESUME"), QStringLiteral("STOP")};
+    }
+    if (state == QLatin1String("exited")) {
+        return {QStringLiteral("START")};
+    }
+    return {};
+}
+
+QJsonObject FakeDaemon::workload(const QString &id, const QString &name, const QString &kind, const QString &instance, const QString &state, bool exportable) const
+{
+    const bool vmRunning = kind == QLatin1String("LIBVIRT_QEMU_SESSION") && state == QLatin1String("running");
+    return {
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("instanceId"), instance},
+        {QStringLiteral("group"), QJsonValue::Null},
+        {QStringLiteral("state"), state.isEmpty() ? QJsonValue::Null : QJsonValue(state)},
+        {QStringLiteral("actions"), actionsFor(state)},
+        {QStringLiteral("display"), vmRunning},
+        {QStringLiteral("console"), vmRunning},
+        {QStringLiteral("exportable"), exportable},
+    };
+}
+
+void FakeDaemon::addEvent(const QString &id, const QString &name, const QString &kind, const QString &from, const QString &to, const QString &message)
+{
+    m_events.append(QJsonObject{
+        {QStringLiteral("seq"), ++m_seq},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("kind"), kind},
+        {QStringLiteral("from"), from.isEmpty() ? QJsonValue::Null : QJsonValue(from)},
+        {QStringLiteral("to"), to.isEmpty() ? QJsonValue::Null : QJsonValue(to)},
+        {QStringLiteral("message"), message.isEmpty() ? QJsonValue::Null : QJsonValue(message)},
+    });
+}
+
+void FakeDaemon::setState(const QString &id, const QString &state)
+{
+    for (int i = 0; i < m_workloads.size(); ++i) {
+        QJsonObject item = m_workloads.at(i).toObject();
+        if (item.value(QStringLiteral("id")).toString() != id) {
+            continue;
+        }
+        const QString from = item.value(QStringLiteral("state")).toString();
+        const bool vmRunning = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION") && state == QLatin1String("running");
+        item.insert(QStringLiteral("state"), state);
+        item.insert(QStringLiteral("actions"), actionsFor(state));
+        item.insert(QStringLiteral("display"), vmRunning);
+        item.insert(QStringLiteral("console"), vmRunning);
+        m_workloads.replace(i, item);
+        addEvent(id, item.value(QStringLiteral("name")).toString(), QStringLiteral("STATE_CHANGED"), from, state, QString());
+    }
+}
+
+void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
+{
+    requests.append(line);
+    if (!answering) {
+        socket->disconnectFromServer();
+        return;
+    }
+    const QStringList words = line.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QJsonObject reply;
+    if (words.size() < 2 || words.at(0) != QLatin1String("@proto=2")) {
+        reply = {{QStringLiteral("type"), QStringLiteral("invalid")}, {QStringLiteral("reason"), QStringLiteral("Malformed client declaration")}};
+    } else if (words.at(1) == QLatin1String("desktop-snapshot")) {
+        const bool hasCursor = words.size() > 2;
+        const qint64 since = hasCursor ? words.at(2).toLongLong() : 0;
+        QJsonArray events;
+        if (hasCursor) {
+            for (const QJsonValue &value : std::as_const(m_events)) {
+                if (value.toObject().value(QStringLiteral("seq")).toInteger() > since) {
+                    events.append(value);
+                }
+            }
+        }
+        reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
+    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.size() == 4) {
+        const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
+        const QString id = words.at(2);
+        if (id == failingId) {
+            addEvent(id, id, QStringLiteral("OPERATION_FAILED"), QString(), QString(), QStringLiteral("podman: boom"));
+            reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), QStringLiteral("podman: boom")}};
+        } else {
+            const QString next = verb == QLatin1String("start") || verb == QLatin1String("resume") ? QStringLiteral("running")
+                : verb == QLatin1String("pause")                                                  ? QStringLiteral("paused")
+                                                                                                  : QStringLiteral("exited");
+            setState(id, next);
+            reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), next}};
+        }
+    } else if (words.at(1) == QLatin1String("desktop-isolation") && words.size() == 4) {
+        const bool vm = words.at(2) == QLatin1String("win");
+        QJsonArray claims;
+        const QStringList all = {QStringLiteral("SEPARATE_KERNEL"), QStringLiteral("MEDIATED_CLIPBOARD"), QStringLiteral("MEDIATED_FILES")};
+        for (const QString &guarantee : all) {
+            const bool proven = vm && guarantee == QLatin1String("SEPARATE_KERNEL");
+            claims.append(QJsonObject{
+                {QStringLiteral("guarantee"), guarantee},
+                {QStringLiteral("required"), false},
+                {QStringLiteral("verdict"), proven ? QStringLiteral("PROVEN") : QStringLiteral("NOT_PROVEN")},
+                {QStringLiteral("evidence"), proven ? QStringLiteral("Observed on the running instance") : QStringLiteral("No evidence from the daemon")},
+            });
+        }
+        QJsonArray residual;
+        if (!vm) {
+            residual.append(QJsonObject{{QStringLiteral("authority"), QStringLiteral("SHARED_HOST_KERNEL")}, {QStringLiteral("planned"), false}, {QStringLiteral("text"), QStringLiteral("Shares the host kernel: a kernel flaw affects the host.")}});
+        }
+        reply = {
+            {QStringLiteral("type"), QStringLiteral("panel")},
+            {QStringLiteral("compartmentId"), words.at(2)},
+            {QStringLiteral("kind"), vm ? QStringLiteral("LIBVIRT_QEMU_SESSION") : QStringLiteral("ROOTLESS_PODMAN")},
+            {QStringLiteral("runtimeState"), QStringLiteral("running")},
+            {QStringLiteral("claims"), claims},
+            {QStringLiteral("residual"), residual},
+            {QStringLiteral("unmet"), QJsonArray()},
+            {QStringLiteral("note"), QStringLiteral("Only guarantees the daemon observed are marked proven. A guarantee that is not proven is not claimed, even if it may hold.")},
+        };
+    } else if (words.at(1) == QLatin1String("desktop-validate") && words.size() == 4) {
+        const bool bad = words.at(3) == QLatin1String("bad");
+        reply = {{QStringLiteral("ok"), !bad}, {QStringLiteral("problems"), bad ? QJsonArray{QStringLiteral("Use a plain image reference")} : QJsonArray()}};
+    } else {
+        reply = {{QStringLiteral("error"), QStringLiteral("Unknown desktop command")}};
+    }
+    socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+    socket->flush();
+}
