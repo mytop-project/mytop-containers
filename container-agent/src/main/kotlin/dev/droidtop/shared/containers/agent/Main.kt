@@ -13,6 +13,7 @@ import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.DaemonHello
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.IntegratedSpec
 import dev.droidtop.shared.containers.engine.HostCapabilityReply
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
 import dev.droidtop.shared.containers.engine.VmDefineReply
@@ -78,6 +79,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
@@ -235,6 +237,34 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "integrated-create" -> {
+                require(args.size == 3) { "Usage: mytop-container-agent integrated-create SPEC.json COMPARTMENT_ID" }
+                val runtime = inventoryEditingUser()
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(IntegratedSpec.serializer(), Files.readString(specPath))
+                val session = SessionFacts(
+                    runtime.uid, System.getProperty("user.home"), runtime.path.toString(),
+                    System.getenv("WAYLAND_DISPLAY")?.takeIf { !it.contains('/') },
+                )
+                val reply = IntegratedProvisioner(
+                    run = { command -> runProvider(command, null, 120, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    enroll = { compartment ->
+                        try {
+                            val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                            if (inspect !is ContainerLifecycleReply.Completed) "Could not verify the new container."
+                            else {
+                                enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                                null
+                            }
+                        } catch (error: IllegalArgumentException) {
+                            error.message ?: "Could not enroll the container."
+                        }
+                    },
+                ).create(spec, args[2], session, integratedHostRequirements(probeHostCapabilities()))
+                println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
+                if (reply !is IntegratedCreateReply.Created) exitProcess(2)
             }
             "compose-enroll" -> {
                 require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
