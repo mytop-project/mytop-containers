@@ -162,7 +162,7 @@ class VmProvisionerTest {
         }
         assertEquals(DomainResult.Done(uuid), manager(0, "$uuid\n").define("<domain/>"))
         assertEquals("<domain/>", seen.single().second)
-        assertEquals("define", seen.single().first[5])
+        assertEquals("define", seen.single().first[4])
         assertEquals(DomainResult.Done(uuid), manager(0, uuid).start(uuid))
         assertTrue(manager(1, "").start(uuid) is DomainResult.Failed)
         // A provider that names another domain is not believed.
