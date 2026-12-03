@@ -78,11 +78,12 @@ data class IntegratedSpec(
         }
     }
 
-    private companion object {
-        val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+    // Public so the generated serializer stays reachable; the patterns themselves are private.
+    companion object {
+        private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
         // Registry host, path, tag and digest; no spaces, quotes or option-like starts.
-        val IMAGE = Regex("[a-z0-9][a-zA-Z0-9._/@:-]*")
-        val SAFE = Regex("[A-Za-z0-9_./-]+")
+        private val IMAGE = Regex("[a-z0-9][a-zA-Z0-9._/@:-]*")
+        private val SAFE = Regex("[A-Za-z0-9_./-]+")
     }
 }
 
