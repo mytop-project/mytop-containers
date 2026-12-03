@@ -82,6 +82,7 @@ fun main(args: Array<String>) {
         println("Use integrated-quadlet SPEC.json [--install] to render or install a systemd unit for an integrated container; use integrated-adopt NAME COMPARTMENT_ID to enroll it once started.")
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
+        println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
         println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
@@ -255,7 +256,7 @@ fun main(args: Array<String>) {
                     ?: Path.of(session.home, ".config")
                 val reply = quadletForSpec(
                     spec, session, configHome, install = args.size == 3,
-                    hostReady = integratedHostRequirements(probeHostCapabilities()),
+                    hostReady = integratedHostRequirements(probeHostCapabilities(), readContainersPolicy(RealHost)),
                 )
                 println(json.encodeToString(QuadletReply.serializer(), reply))
                 if (reply is QuadletReply.Refused) exitProcess(2)
@@ -306,7 +307,7 @@ fun main(args: Array<String>) {
                             error.message ?: "Could not enroll the container."
                         }
                     },
-                ).create(spec, args[2], session, integratedHostRequirements(probeHostCapabilities()))
+                ).create(spec, args[2], session, integratedHostRequirements(probeHostCapabilities(), readContainersPolicy(RealHost)))
                 println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
                 if (reply !is IntegratedCreateReply.Created) exitProcess(2)
             }
@@ -329,6 +330,10 @@ fun main(args: Array<String>) {
                     }
                 }
                 println(json.encodeToString(ComposeEnrollmentPlan.serializer(), plan))
+            }
+            "image-trust" -> {
+                require(args.size == 2) { "Usage: mytop-container-agent image-trust IMAGE" }
+                println(json.encodeToString(ImageTrust.serializer(), imageTrust(args[1], readContainersPolicy(RealHost))))
             }
             "docker-context" -> {
                 require(args.size in 2..3 && args[1] == "install") { "Usage: mytop-container-agent docker-context install [NAME]" }

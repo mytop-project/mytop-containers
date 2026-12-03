@@ -65,6 +65,8 @@ data class IntegratedSpec(
     val network: IntegratedNetwork = IntegratedNetwork.DEFAULT,
     val limits: ResourceLimits = ResourceLimits(),
     val command: List<String> = listOf("sleep", "infinity"),
+    /** Allow fetching an image the user's signature policy does not require a signature for. Only matters with [ImagePull.MISSING]. */
+    val acceptUnverifiedImage: Boolean = false,
 ) {
     init {
         require(NAME.matches(name)) { "Use a container name of 1 to 64 letters, digits, dots, dashes or underscores" }

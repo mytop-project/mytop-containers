@@ -132,8 +132,17 @@ internal class IntegratedProvisioner(
 }
 
 /** Host facilities the spec relies on, from the probe: a missing one refuses creation with its reason. */
-internal fun integratedHostRequirements(report: dev.droidtop.shared.containers.engine.HostCapabilityReport): (IntegratedSpec) -> List<String> = { spec ->
+internal fun integratedHostRequirements(
+    report: dev.droidtop.shared.containers.engine.HostCapabilityReport,
+    policyJson: String? = null,
+): (IntegratedSpec) -> List<String> = { spec ->
     buildList {
+        if (spec.pull == ImagePull.MISSING) {
+            val trust = imageTrust(spec.image, policyJson)
+            if (!mayFetch(trust, spec.acceptUnverifiedImage)) {
+                add("Image ${spec.image}: ${trust.detail}. Set acceptUnverifiedImage to fetch it anyway, or pull a signed image first.")
+            }
+        }
         fun need(capability: dev.droidtop.shared.containers.engine.HostCapability) {
             val e = report.evidence.firstOrNull { it.capability == capability }
             if (e?.status != dev.droidtop.shared.containers.engine.CapabilityStatus.AVAILABLE) add("$capability: ${e?.detail ?: "not probed"}")
