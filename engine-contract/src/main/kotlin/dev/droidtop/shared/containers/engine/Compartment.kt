@@ -10,8 +10,11 @@ data class Compartment(
     val name: String,
     val runtime: CompartmentRuntime,
     val requiredGuarantees: Set<CompartmentGuarantee> = emptySet(),
+    /** A named set this compartment belongs to, such as a Compose project. It orders and names; it grants nothing. */
+    val group: String? = null,
 ) {
     init {
+        require(group == null || ID.matches(group)) { "Use a lowercase group name of up to 64 characters" }
         require(ID.matches(id)) { "Use a lowercase compartment ID of up to 64 characters" }
         require(name.isNotBlank() && name.length <= 128 && name.none(Char::isISOControl)) {
             "Provide a compartment name of up to 128 printable characters"

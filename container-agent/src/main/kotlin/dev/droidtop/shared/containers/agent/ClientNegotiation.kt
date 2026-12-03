@@ -32,6 +32,8 @@ internal fun minimumProtocol(kind: CompartmentBackend): Int =
 /** Compartments a client of [protocol] may be told about. Hidden ones are omitted, never shown as another kind. */
 internal fun visibleCompartments(protocol: Int, entries: List<Compartment>): List<Compartment> =
     entries.filter { minimumProtocol(it.runtime.backend) <= protocol }
+        // Groups arrived with protocol 2; a strict older client would reject the unknown field.
+        .map { if (protocol < 2 && it.group != null) it.copy(group = null) else it }
 
 /** The bindings a client of [protocol] may address. A hidden compartment answers as an unknown ID. */
 internal fun <T> visibleBindings(protocol: Int, bindings: Map<String, Pair<Compartment, T>>): Map<String, Pair<Compartment, T>> =

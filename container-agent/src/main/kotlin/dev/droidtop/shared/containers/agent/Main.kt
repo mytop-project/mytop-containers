@@ -78,6 +78,7 @@ fun main(args: Array<String>) {
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
         println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
@@ -234,6 +235,26 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "compose-enroll" -> {
+                require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
+                    "Usage: mytop-container-agent compose-enroll PROJECT [--dry-run]"
+                }
+                val runtime = inventoryEditingUser()
+                val projects = (discoverComposeProjects() as? ComposeProjectsReply.Projects)?.projects
+                    ?: throw IllegalStateException("Podman could not list the Compose containers")
+                val project = projects.firstOrNull { it.name == args[1] }
+                    ?: throw IllegalArgumentException("No Compose project named ${args[1]} has containers")
+                val current = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                val plan = composeEnrollmentPlan(project, current)
+                if (args.size == 2) {
+                    for (compartment in plan.enroll) {
+                        val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                        require(inspect is ContainerLifecycleReply.Completed) { "Could not verify ${compartment.id}; nothing further was enrolled" }
+                        enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                    }
+                }
+                println(json.encodeToString(ComposeEnrollmentPlan.serializer(), plan))
             }
             "docker-context" -> {
                 require(args.size in 2..3 && args[1] == "install") { "Usage: mytop-container-agent docker-context install [NAME]" }
