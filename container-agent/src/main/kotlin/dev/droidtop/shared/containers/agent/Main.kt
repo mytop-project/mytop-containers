@@ -83,6 +83,7 @@ fun main(args: Array<String>) {
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use snapshot-create|snapshot-list|snapshot-delete COMPARTMENT_ID [NAME] for committed Podman images or libvirt internal snapshots; snapshot-revert COMPARTMENT_ID NAME --confirm for a VM.")
+        println("Use compartment-metrics for a CPU, memory and process reading of each enrolled workload, and compartment-events [SECONDS] for recent container events.")
         println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
@@ -362,6 +363,19 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(SnapshotReply.serializer(), reply))
                 if (reply is SnapshotReply.Refused || reply is SnapshotReply.Failed) exitProcess(2)
+            }
+            "compartment-metrics", "compartment-events" -> {
+                require(args.size <= 2) { "Usage: mytop-container-agent ${args[0]}${if (args[0] == "compartment-events") " [SECONDS]" else ""}" }
+                val runtime = inventoryEditingUser()
+                val enrolled = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                val observer = WorkloadObserver { command -> runProvider(command, null, 30, 512 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) }
+                val reply = if (args[0] == "compartment-metrics") {
+                    observer.metrics(enrolled)
+                } else {
+                    observer.events(enrolled, args.getOrNull(1)?.toIntOrNull() ?: 600)
+                }
+                println(json.encodeToString(MetricsReply.serializer(), reply))
+                if (reply is MetricsReply.Failed) exitProcess(2)
             }
             "image-trust" -> {
                 require(args.size == 2) { "Usage: mytop-container-agent image-trust IMAGE" }
