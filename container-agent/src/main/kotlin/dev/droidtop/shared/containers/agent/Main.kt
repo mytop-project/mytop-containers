@@ -10,6 +10,7 @@ import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.HostCapabilityReply
 import dev.droidtop.shared.containers.engine.ManagedContainer
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
@@ -67,6 +68,7 @@ fun main(args: Array<String>) {
         println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
+        println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
@@ -219,6 +221,19 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "host-capabilities" -> {
+                require(args.size <= 2) { "Usage: mytop-container-agent host-capabilities [SOCKET]" }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "host-capabilities", IO_TIMEOUT_NS)
+                val reply = try {
+                    json.decodeFromString(HostCapabilityReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid host capability reply", error)
+                }
+                println(json.encodeToString(HostCapabilityReply.serializer(), reply))
+                if (reply is HostCapabilityReply.Unavailable) exitProcess(2)
             }
             "compartment-capabilities" -> {
                 val hasExecution = args.size >= 5 && args[args.lastIndex - 1] == "--execution"
@@ -710,6 +725,14 @@ private fun servePeer(
             when (command) {
                 "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
+                "host-capabilities" -> json.encodeToString(
+                    HostCapabilityReply.serializer(),
+                    try {
+                        HostCapabilityReply.Report(probeHostCapabilities())
+                    } catch (_: RuntimeException) {
+                        HostCapabilityReply.Unavailable("The host capability probe failed")
+                    },
+                )
                 "compartments" -> snapshot.record
                 "compartment-statuses" -> {
                     val observe = statusOverviewSlot.tryAcquire()

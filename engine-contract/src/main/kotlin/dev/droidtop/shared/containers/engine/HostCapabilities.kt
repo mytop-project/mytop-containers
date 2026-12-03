@@ -1,0 +1,71 @@
+package dev.droidtop.shared.containers.engine
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** Host facilities a VM or integrated-container workload may depend on. */
+@Serializable
+enum class HostCapability {
+    /** `/dev/kvm` opens read-write for the service user. */
+    KVM_DEVICE,
+    /** The KVM module accepts nested guests. */
+    NESTED_VIRTUALIZATION,
+    /** A QEMU system emulator is installed. */
+    QEMU_SYSTEM,
+    /** A libvirt daemon socket for `qemu:///session` exists. */
+    LIBVIRT_SESSION,
+    /** A libvirt daemon socket for `qemu:///system` exists and the user can reach it. */
+    LIBVIRT_SYSTEM,
+    /** `swtpm` and `swtpm_setup` are installed, as a Windows 11 guest's TPM 2.0 needs. */
+    SWTPM,
+    /** A UEFI firmware descriptor for x86_64 exists. */
+    OVMF_UEFI,
+    /** A UEFI firmware descriptor offers secure boot with enrolled keys. */
+    OVMF_SECURE_BOOT,
+    /** `virtiofsd` is installed for shared folders. */
+    VIRTIOFS,
+    /** QEMU's SPICE display module is installed. */
+    SPICE,
+    /** QEMU's VNC display server, built into the emulator. */
+    VNC,
+    /** QEMU's USB redirection device module is installed. */
+    USB_REDIRECT,
+}
+
+@Serializable
+enum class CapabilityStatus { AVAILABLE, UNAVAILABLE, UNKNOWN }
+
+/** How a status was reached: seen directly on the host, or inferred from something else that was seen. */
+@Serializable
+enum class EvidenceBasis { OBSERVED, INFERRED }
+
+@Serializable
+data class CapabilityEvidence(
+    val capability: HostCapability,
+    val status: CapabilityStatus,
+    val basis: EvidenceBasis,
+    /** What was checked and what was found, for the person reading the report. */
+    val detail: String,
+)
+
+/** A point-in-time probe. It reports facilities only; it does not grant a workload any guarantee. */
+@Serializable
+data class HostCapabilityReport(val evidence: List<CapabilityEvidence>) {
+    fun status(capability: HostCapability): CapabilityStatus =
+        evidence.firstOrNull { it.capability == capability }?.status ?: CapabilityStatus.UNKNOWN
+
+    /** Only a directly observed positive counts as usable. */
+    fun usable(capability: HostCapability): Boolean =
+        evidence.any { it.capability == capability && it.status == CapabilityStatus.AVAILABLE }
+}
+
+@Serializable
+sealed interface HostCapabilityReply {
+    @Serializable
+    @SerialName("report")
+    data class Report(val report: HostCapabilityReport) : HostCapabilityReply
+
+    @Serializable
+    @SerialName("unavailable")
+    data class Unavailable(val reason: String) : HostCapabilityReply
+}
