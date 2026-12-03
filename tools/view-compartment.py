@@ -161,7 +161,12 @@ def request_session_view(args):
         request.bind(b"\0mytop-view-" + os.urandom(16).hex().encode("ascii"))
         request.connect(str(endpoint))
         request.send(record)
-        reply = request.recv(32)
+        try:
+            reply = request.recv(32)
+        except TimeoutError:
+            raise RuntimeError(
+                "Carabiner did not confirm whether the viewer opened. Check for an open VM window before retrying."
+            ) from None
     if reply == b"duplicate":
         print("This VM view is already open or starting.", file=sys.stderr)
         return 3
