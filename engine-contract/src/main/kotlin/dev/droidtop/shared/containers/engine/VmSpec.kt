@@ -24,6 +24,14 @@ data class VmSpec(
     val video: VmVideo = VmVideo.VIRTIO,
     /** The PipeWire runtime directory for guest audio, such as `/run/user/1000`. Null gives the guest no sound device. */
     val pipewireRuntimeDir: String? = null,
+    /** Host CPU numbers the guest's virtual CPUs run on, one per vCPU in order. Empty leaves placement to the host. */
+    val cpuPinning: List<Int> = emptyList(),
+    /** Host CPUs for QEMU's own emulator threads. Empty leaves them unpinned. */
+    val emulatorCpus: List<Int> = emptyList(),
+    /** Back guest memory with huge pages. Fails to start if the host has none reserved. */
+    val hugepages: Boolean = false,
+    /** Run virtio disk I/O in a dedicated thread. */
+    val iothreads: Boolean = false,
 ) {
     init {
         require(machine == null || MACHINE.matches(machine)) { "Use a machine type of letters, digits, dots, dashes or underscores" }
@@ -36,6 +44,10 @@ data class VmSpec(
             "Use up to 16 shares with distinct tags"
         }
         pipewireRuntimeDir?.let { requireAbsolutePath(it, "PipeWire runtime directory") }
+        require(cpuPinning.isEmpty() || cpuPinning.size == cpus) { "Pin every virtual CPU or none: ${cpuPinning.size} given for $cpus" }
+        require(cpuPinning.toSet().size == cpuPinning.size) { "Pin each virtual CPU to a different host CPU" }
+        require((cpuPinning + emulatorCpus).all { it in 0..4095 }) { "Use host CPU numbers from 0 to 4095" }
+        require(emulatorCpus.toSet().size == emulatorCpus.size && emulatorCpus.size <= 256) { "List each emulator CPU once" }
         arch.validate(this)
         if (guest == VmGuest.WINDOWS_11) {
             require(arch == GuestArch.X86_64) { "Windows 11 guests are supported on x86_64 only" }

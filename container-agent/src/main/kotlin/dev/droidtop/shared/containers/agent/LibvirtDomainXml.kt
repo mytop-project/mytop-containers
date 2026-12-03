@@ -109,7 +109,11 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
         val dev = prefix + ('a' + index)
         val children = mutableListOf(
             // Optical media is always raw, whatever format the spec carried.
-            node("driver", "name" to "qemu", "type" to if (disk.cdrom) "raw" else disk.format.name.lowercase()),
+            node(
+                "driver", "name" to "qemu", "type" to if (disk.cdrom) "raw" else disk.format.name.lowercase(),
+                // Only the virtio disks get the I/O thread; optical media and SATA do not support it.
+                *(if (spec.iothreads && disk.bus == VmBus.VIRTIO) arrayOf("iothread" to "1") else emptyArray()),
+            ),
             node("source", "file" to disk.path),
             node("target", "dev" to dev, "bus" to disk.bus.name.lowercase()),
         )
@@ -194,11 +198,25 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
         node("memory", "unit" to "MiB", text = spec.memoryMiB.toString()),
         node("currentMemory", "unit" to "MiB", text = spec.memoryMiB.toString()),
     )
-    if (spec.shares.isNotEmpty()) {
-        // virtiofs maps guest RAM from the host, so the memory must be shared.
-        top += node("memoryBacking", children = listOf(node("source", "type" to "memfd"), node("access", "mode" to "shared")))
+    if (spec.shares.isNotEmpty() || spec.hugepages) {
+        val backing = mutableListOf<Node>()
+        if (spec.hugepages) backing += node("hugepages")
+        if (spec.shares.isNotEmpty()) {
+            // virtiofs maps guest RAM from the host, so the memory must be shared.
+            backing += node("source", "type" to "memfd")
+            backing += node("access", "mode" to "shared")
+        }
+        top += node("memoryBacking", children = backing)
     }
     top += node("vcpu", "placement" to "static", text = spec.cpus.toString())
+    if (spec.iothreads) top += node("iothreads", text = "1")
+    if (spec.cpuPinning.isNotEmpty() || spec.emulatorCpus.isNotEmpty()) {
+        top += node(
+            "cputune",
+            children = spec.cpuPinning.mapIndexed { vcpu, host -> node("vcpupin", "vcpu" to vcpu.toString(), "cpuset" to host.toString()) } +
+                listOfNotNull(spec.emulatorCpus.takeIf { it.isNotEmpty() }?.let { node("emulatorpin", "cpuset" to it.joinToString(",")) }),
+        )
+    }
     // libvirt takes firmware="efi" for UEFI guests and no attribute for BIOS guests.
     top += if (uefi) node("os", "firmware" to "efi", children = os) else node("os", children = os)
     if (features.isNotEmpty()) top += node("features", children = features)
