@@ -34,6 +34,8 @@ enum class HostCapability {
     NVIDIA_CDI,
     /** The NVIDIA control and device nodes open for the service user. */
     NVIDIA_DEVICE_NODES,
+    /** QEMU's bridge helper exists and its policy file allows at least one bridge. */
+    QEMU_BRIDGE_HELPER,
     /** A DRM render node opens for the service user, for GL and Vulkan without a display server. */
     DRI_RENDER_NODE,
 }
@@ -56,7 +58,11 @@ data class CapabilityEvidence(
 
 /** A point-in-time probe. It reports facilities only; it does not grant a workload any guarantee. */
 @Serializable
-data class HostCapabilityReport(val evidence: List<CapabilityEvidence>) {
+data class HostCapabilityReport(
+    val evidence: List<CapabilityEvidence>,
+    /** Bridges QEMU's bridge helper will attach a guest to, from its policy file. */
+    val bridges: List<String> = emptyList(),
+) {
     fun status(capability: HostCapability): CapabilityStatus =
         evidence.firstOrNull { it.capability == capability }?.status ?: CapabilityStatus.UNKNOWN
 

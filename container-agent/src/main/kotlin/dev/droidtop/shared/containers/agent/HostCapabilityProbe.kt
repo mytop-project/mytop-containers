@@ -52,8 +52,10 @@ private val FIRMWARE_DIRS = listOf("/etc/qemu/firmware", "/usr/share/qemu/firmwa
 /** Probes the host and reports each capability with the evidence behind it. */
 internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityReport {
     val firmware = firmwareFacts(host)
+    val bridges = allowedBridges(host)
     return HostCapabilityReport(
-        listOf(
+        bridges = bridges.names,
+        evidence = listOf(
             probeKvm(host),
             probeNested(host),
             probeQemu(host),
@@ -69,6 +71,7 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
             probeNvidiaCdi(host),
             probeNvidiaNodes(host),
             probeRenderNode(host),
+            probeBridgeHelper(host, bridges),
         ),
     )
 }
@@ -309,5 +312,62 @@ private fun probeRenderNode(host: HostView): CapabilityEvidence {
         nodes.any { host.accessible(it, write = true) } ->
             evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Render node ${nodes.first { host.accessible(it, write = true) }} opens for the service user")
         else -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "${nodes.size} render node(s) exist but none opens for the service user; check the render group")
+    }
+}
+
+private val BRIDGE_CONF = listOf("/etc/qemu/bridge.conf", "/etc/qemu-kvm/bridge.conf")
+private val BRIDGE_HELPERS = listOf("/usr/libexec/qemu-bridge-helper", "/usr/lib/qemu/qemu-bridge-helper", "/usr/lib64/qemu-kvm/qemu-bridge-helper")
+
+/** The bridges a helper policy allows, and whether it could be read. */
+internal data class BridgePolicy(val names: List<String>, val readable: Boolean, val source: String?)
+
+/**
+ * Parses qemu-bridge-helper's `bridge.conf`: `allow NAME`, `allow all`, `deny NAME`, `deny all` and `include FILE`
+ * lines. A deny always wins over an allow for the same bridge, and `allow all` is reported as no name list because
+ * the policy then permits any bridge; [includes] resolves included files.
+ */
+internal fun parseBridgePolicy(text: String, includes: (String) -> String? = { null }, depth: Int = 0): Pair<Set<String>, Set<String>> {
+    val allow = mutableSetOf<String>()
+    val deny = mutableSetOf<String>()
+    for (raw in text.lineSequence()) {
+        val line = raw.substringBefore('#').trim()
+        val parts = line.split(Regex("\\s+"))
+        if (parts.size != 2) continue
+        when (parts[0]) {
+            "allow" -> allow += parts[1]
+            "deny" -> deny += parts[1]
+            "include" -> if (depth < 4) includes(parts[1])?.let {
+                val (a, d) = parseBridgePolicy(it, includes, depth + 1)
+                allow += a
+                deny += d
+            }
+        }
+    }
+    return allow to deny
+}
+
+private fun allowedBridges(host: HostView): BridgePolicy {
+    val path = BRIDGE_CONF.firstOrNull(host::exists) ?: return BridgePolicy(emptyList(), false, null)
+    val text = host.readText(path) ?: return BridgePolicy(emptyList(), false, path)
+    val (allow, deny) = parseBridgePolicy(text, host::readText)
+    if ("all" in deny) return BridgePolicy(emptyList(), true, path)
+    // `allow all` permits any name, which a name list cannot say; it is reported through the evidence detail.
+    val names = allow.filter { it != "all" && it !in deny }.sorted()
+    // With `allow all`, list "all" and each denied bridge as "!NAME" so a caller can still tell them apart.
+    return BridgePolicy(if ("all" in allow) listOf("all") + deny.sorted().map { "!$it" } else names, true, path)
+}
+
+private fun probeBridgeHelper(host: HostView, policy: BridgePolicy): CapabilityEvidence {
+    val cap = HostCapability.QEMU_BRIDGE_HELPER
+    val helper = BRIDGE_HELPERS.firstOrNull(host::exists)
+        ?: return evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "qemu-bridge-helper is not installed")
+    return when {
+        policy.source == null -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$helper exists but no bridge.conf allows any bridge")
+        !policy.readable -> evidence(cap, CapabilityStatus.UNKNOWN, EvidenceBasis.OBSERVED, "${policy.source} could not be read")
+        policy.names.isEmpty() -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "${policy.source} allows no bridge")
+        else -> evidence(
+            cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED,
+            "$helper with ${policy.source} allowing ${policy.names.joinToString()}; the helper must also be setuid, which was not checked",
+        )
     }
 }

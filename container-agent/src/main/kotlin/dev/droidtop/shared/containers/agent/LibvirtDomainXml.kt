@@ -130,8 +130,13 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
         if (share.readOnly) children += node("readonly")
         devices += node("filesystem", "type" to "mount", "accessmode" to "passthrough", children = children)
     }
-    if (spec.network == VmNetwork.USER) {
-        devices += node("interface", "type" to "user", children = listOf(node("model", "type" to "virtio")))
+    when (spec.network) {
+        VmNetwork.USER -> devices += node("interface", "type" to "user", children = listOf(node("model", "type" to "virtio")))
+        VmNetwork.BRIDGE -> devices += node(
+            "interface", "type" to "bridge",
+            children = listOf(node("source", "bridge" to requireNotNull(spec.bridge)), node("model", "type" to "virtio")),
+        )
+        VmNetwork.NONE -> Unit
     }
     if (spec.tpm) {
         devices += node(
@@ -264,6 +269,7 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) add(HostCapability.OVMF_SECURE_BOOT)
     if (spec.tpm) add(HostCapability.SWTPM)
     if (spec.shares.isNotEmpty()) add(HostCapability.VIRTIOFS)
+    if (spec.network == VmNetwork.BRIDGE) add(HostCapability.QEMU_BRIDGE_HELPER)
     when (spec.display) {
         VmDisplay.SPICE -> add(HostCapability.SPICE)
         VmDisplay.VNC -> add(HostCapability.VNC)
@@ -279,10 +285,16 @@ internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport): 
         val acceptable = evidence?.status == CapabilityStatus.AVAILABLE ||
             (capability == HostCapability.LIBVIRT_SESSION && evidence?.status == CapabilityStatus.UNKNOWN)
         if (acceptable) null else "$capability: ${evidence?.detail ?: "not probed"}"
-    }
+    } + listOfNotNull(
+        spec.bridge?.takeIf { !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
+    )
 
 /** `qemu-img create` arguments for each disk that does not exist yet. */
 internal fun diskCreationCommands(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): List<List<String>> =
     spec.disks.filter { it.createSizeGiB != null }.map { disk ->
         listOf(toolchain.imageTool, "create", "-f", disk.format.name.lowercase(), "--", disk.path, "${disk.createSizeGiB}G")
     }
+
+/** Whether a bridge list from the probe permits [bridge]: named, or `all` without a `!NAME` denial. */
+internal fun bridgeAllowed(bridge: String, bridges: List<String>): Boolean =
+    bridge in bridges || ("all" in bridges && "!$bridge" !in bridges)

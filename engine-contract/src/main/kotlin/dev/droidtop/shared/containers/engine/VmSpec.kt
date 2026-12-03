@@ -20,6 +20,8 @@ data class VmSpec(
     val provisioning: VmProvisioning? = null,
     val shares: List<VirtiofsShare> = emptyList(),
     val network: VmNetwork = VmNetwork.USER,
+    /** The host bridge for [VmNetwork.BRIDGE], such as `virbr0`. Null for every other mode. */
+    val bridge: String? = null,
     val display: VmDisplay = VmDisplay.SPICE,
     val video: VmVideo = VmVideo.VIRTIO,
     /** The PipeWire runtime directory for guest audio, such as `/run/user/1000`. Null gives the guest no sound device. */
@@ -34,6 +36,8 @@ data class VmSpec(
     val iothreads: Boolean = false,
 ) {
     init {
+        require((network == VmNetwork.BRIDGE) == (bridge != null)) { "Name a bridge when, and only when, the network is BRIDGE" }
+        require(bridge == null || BRIDGE_NAME.matches(bridge)) { "Use a bridge name of up to 15 letters, digits, dots, dashes or underscores" }
         require(machine == null || MACHINE.matches(machine)) { "Use a machine type of letters, digits, dots, dashes or underscores" }
         require(NAME.matches(name)) { "Use a VM name of 1 to 64 letters, digits, dots, dashes or underscores" }
         require(cpus in 1..256) { "Use 1 to 256 virtual CPUs" }
@@ -61,6 +65,7 @@ data class VmSpec(
 
     companion object {
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+        private val BRIDGE_NAME = Regex("[A-Za-z][A-Za-z0-9_.-]{0,14}")
         private val MACHINE = Regex("[a-z0-9][a-z0-9._-]{0,63}")
     }
 }
@@ -169,7 +174,17 @@ data class VirtiofsShare(val hostDir: String, val tag: String, val readOnly: Boo
 }
 
 @Serializable
-enum class VmNetwork { USER, NONE }
+enum class VmNetwork {
+    /** QEMU's user-mode network: the guest reaches out through the host, nothing reaches in. Works in a user session. */
+    USER,
+    /** No network device at all. */
+    NONE,
+    /**
+     * A host bridge through QEMU's setuid bridge helper. The guest is on the same layer 2 network as the host's
+     * bridge, so it is reachable and can reach what the bridge reaches. Needs the helper to allow the bridge.
+     */
+    BRIDGE,
+}
 
 @Serializable
 enum class VmDisplay { SPICE, VNC, NONE }
