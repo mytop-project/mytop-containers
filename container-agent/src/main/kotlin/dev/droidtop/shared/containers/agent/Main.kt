@@ -478,6 +478,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         Thread.currentThread().interrupt()
                     }
                     try {
+                        backend?.close()
                         inventory.close()
                     } finally {
                         try {

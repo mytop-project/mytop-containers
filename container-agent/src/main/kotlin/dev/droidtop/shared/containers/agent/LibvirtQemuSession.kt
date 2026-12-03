@@ -47,7 +47,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             inspection.copy(observation = observation.copy(executionId = execution?.id))
         }
 
-    override fun close() = executionObserver.close()
+    override fun close() {
+        super.close()
+        executionObserver.close()
+    }
 
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
 
