@@ -82,6 +82,7 @@ fun main(args: Array<String>) {
         println("Use integrated-quadlet SPEC.json [--install] to render or install a systemd unit for an integrated container; use integrated-adopt NAME COMPARTMENT_ID to enroll it once started.")
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
+        println("Use snapshot-create|snapshot-list|snapshot-delete COMPARTMENT_ID [NAME] for committed Podman images or libvirt internal snapshots; snapshot-revert COMPARTMENT_ID NAME --confirm for a VM.")
         println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
@@ -330,6 +331,37 @@ fun main(args: Array<String>) {
                     }
                 }
                 println(json.encodeToString(ComposeEnrollmentPlan.serializer(), plan))
+            }
+            "snapshot-create", "snapshot-list", "snapshot-delete", "snapshot-revert" -> {
+                val verb = args[0].removePrefix("snapshot-")
+                val needsName = verb != "list"
+                val confirm = verb == "revert" && args.lastOrNull() == "--confirm"
+                val positional = if (confirm) args.dropLast(1) else args.toList()
+                require(positional.size == if (needsName) 3 else 2) { "Usage: mytop-container-agent ${args[0]} COMPARTMENT_ID${if (needsName) " NAME" else ""}${if (verb == "revert") " --confirm" else ""}" }
+                val runtime = inventoryEditingUser()
+                val compartment = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                    .firstOrNull { it.id == positional[1] } ?: throw IllegalArgumentException("No compartment with ID ${positional[1]}")
+                val name = positional.getOrNull(2).orEmpty()
+                val reply: SnapshotReply = if (compartment.runtime.backend.isPodmanFamily) {
+                    require(verb != "revert") { "Podman snapshots are images: create a new container from the snapshot instead of reverting" }
+                    val podman = PodmanSnapshots { command -> runProvider(command, null, 600, 64 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) }
+                    when (verb) {
+                        "create" -> podman.create(compartment, name)
+                        "list" -> podman.list(compartment.id)
+                        else -> podman.delete(compartment.id, name)
+                    }
+                } else {
+                    val vm = LibvirtSnapshots { command, stdin -> runProvider(command, stdin, 600, 64 * 1024) }
+                    val uuid = compartment.runtime.instanceId
+                    when (verb) {
+                        "create" -> vm.create(uuid, name, "Mytop snapshot of ${compartment.id}")
+                        "list" -> vm.list(uuid)
+                        "delete" -> vm.delete(uuid, name)
+                        else -> vm.revert(uuid, name, confirm)
+                    }
+                }
+                println(json.encodeToString(SnapshotReply.serializer(), reply))
+                if (reply is SnapshotReply.Refused || reply is SnapshotReply.Failed) exitProcess(2)
             }
             "image-trust" -> {
                 require(args.size == 2) { "Usage: mytop-container-agent image-trust IMAGE" }
