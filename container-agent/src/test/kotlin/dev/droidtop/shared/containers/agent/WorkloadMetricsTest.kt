@@ -88,7 +88,7 @@ class WorkloadMetricsTest {
     @Test
     fun metricsCombineBothProvidersAndNameWhatProducedNothing() {
         val statsJson = """[{"id":"${a.take(12)}","cpu_percent":"1%","mem_usage":"1MB / 1GB","pids":"2"}]"""
-        val reply = observer("stats" to ProviderOutput(0, statsJson), "libvirt" to ProviderOutput(0, "$vmId 10 1024\n")).metrics(all) as MetricsReply.Metrics
+        val reply = observer("--no-stream" to ProviderOutput(0, statsJson), "libvirt" to ProviderOutput(0, "$vmId 10 1024\n")).metrics(all) as MetricsReply.Metrics
         assertEquals(listOf("ctr", "vm"), reply.readings.map { it.compartmentId })
         // The integrated container stopped, so it has no reading and is not shown as idle.
         assertEquals(listOf("box"), reply.unavailable)
@@ -96,7 +96,7 @@ class WorkloadMetricsTest {
 
     @Test
     fun aFailingProviderMarksItsWorkloadsUnavailableAndSparesTheOther() {
-        val reply = observer("stats" to ProviderOutput(125, ""), "libvirt" to ProviderOutput(0, "$vmId 10 1024")).metrics(all) as MetricsReply.Metrics
+        val reply = observer("--no-stream" to ProviderOutput(125, ""), "libvirt" to ProviderOutput(0, "$vmId 10 1024")).metrics(all) as MetricsReply.Metrics
         assertEquals(listOf("vm"), reply.readings.map { it.compartmentId })
         assertEquals(listOf("box", "ctr"), reply.unavailable)
         val none = WorkloadObserver { throw IOException("down") }.metrics(all) as MetricsReply.Metrics
@@ -106,7 +106,7 @@ class WorkloadMetricsTest {
 
     @Test
     fun garbledStatsOutputIsUnavailableNotACrash() {
-        val reply = observer("stats" to ProviderOutput(0, "garbage")).metrics(listOf(ctr)) as MetricsReply.Metrics
+        val reply = observer("--no-stream" to ProviderOutput(0, "garbage")).metrics(listOf(ctr)) as MetricsReply.Metrics
         assertEquals(listOf("ctr"), reply.unavailable)
     }
 
