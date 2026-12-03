@@ -180,6 +180,37 @@ class HostCapabilityProbeTest {
     }
 
     @Test
+    fun nvidiaCdiNeedsASpecAndOtherwiseExplainsHowItWouldBeMade() {
+        assertTrue(report(FakeHost(mutableMapOf("/etc/cdi/nvidia.yaml" to ""))).usable(HostCapability.NVIDIA_CDI))
+        assertTrue(report(FakeHost(mutableMapOf("/var/run/cdi/nvidia.yaml" to ""))).usable(HostCapability.NVIDIA_CDI))
+        val tool = report(FakeHost(mutableMapOf("/usr/bin/nvidia-ctk" to ""))).of(HostCapability.NVIDIA_CDI)
+        assertEquals(CapabilityStatus.UNAVAILABLE, tool.status)
+        assertTrue(tool.detail.contains("nvidia-ctk") && tool.detail.contains("not made here"))
+        assertTrue(report(FakeHost()).of(HostCapability.NVIDIA_CDI).detail.contains("no nvidia-ctk"))
+    }
+
+    @Test
+    fun nvidiaNodesNeedTheControlNodeAndAGpuNodeBothOpenable() {
+        val ok = FakeHost(mutableMapOf("/dev/nvidiactl" to "", "/dev/nvidia0" to "", "/dev/nvidia-uvm" to ""))
+        assertTrue(report(ok).usable(HostCapability.NVIDIA_DEVICE_NODES))
+        assertEquals(CapabilityStatus.UNAVAILABLE, report(FakeHost()).status(HostCapability.NVIDIA_DEVICE_NODES))
+        val noGpu = report(FakeHost(mutableMapOf("/dev/nvidiactl" to "", "/dev/nvidia-uvm" to ""))).of(HostCapability.NVIDIA_DEVICE_NODES)
+        assertTrue(noGpu.detail.contains("no /dev/nvidiaN"))
+        val locked = FakeHost(mutableMapOf("/dev/nvidiactl" to "", "/dev/nvidia0" to ""), denied = setOf("/dev/nvidia0"))
+        assertFalse(report(locked).usable(HostCapability.NVIDIA_DEVICE_NODES))
+        val noControl = FakeHost(mutableMapOf("/dev/nvidiactl" to "", "/dev/nvidia0" to ""), denied = setOf("/dev/nvidiactl"))
+        assertTrue(report(noControl).of(HostCapability.NVIDIA_DEVICE_NODES).detail.contains("cannot open"))
+    }
+
+    @Test
+    fun renderNodesAreFoundByNameAndMustOpen() {
+        assertTrue(report(FakeHost(mutableMapOf("/dev/dri/renderD128" to "", "/dev/dri/card0" to ""))).usable(HostCapability.DRI_RENDER_NODE))
+        assertEquals(CapabilityStatus.UNAVAILABLE, report(FakeHost(mutableMapOf("/dev/dri/card0" to ""))).status(HostCapability.DRI_RENDER_NODE))
+        val locked = FakeHost(mutableMapOf("/dev/dri/renderD128" to ""), denied = setOf("/dev/dri/renderD128"))
+        assertTrue(report(locked).of(HostCapability.DRI_RENDER_NODE).detail.contains("render group"))
+    }
+
+    @Test
     fun replyRoundTripsThroughTheWireFormat() {
         val reply: HostCapabilityReply = HostCapabilityReply.Report(report(FakeHost(mutableMapOf("/dev/kvm" to ""))))
         val json = Json { encodeDefaults = true }

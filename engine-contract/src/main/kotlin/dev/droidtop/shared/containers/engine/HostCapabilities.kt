@@ -30,6 +30,12 @@ enum class HostCapability {
     VNC,
     /** QEMU's USB redirection device module is installed. */
     USB_REDIRECT,
+    /** A CDI spec for NVIDIA GPUs exists, so `--device nvidia.com/gpu=all` can name them. */
+    NVIDIA_CDI,
+    /** The NVIDIA control and device nodes open for the service user. */
+    NVIDIA_DEVICE_NODES,
+    /** A DRM render node opens for the service user, for GL and Vulkan without a display server. */
+    DRI_RENDER_NODE,
 }
 
 @Serializable

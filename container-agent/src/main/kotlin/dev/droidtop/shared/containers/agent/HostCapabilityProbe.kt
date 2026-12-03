@@ -66,6 +66,9 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
             probeModule(host, HostCapability.SPICE, "ui-spice-core.so", "SPICE display module"),
             probeVnc(host),
             probeModule(host, HostCapability.USB_REDIRECT, "hw-usb-redirect.so", "USB redirection module"),
+            probeNvidiaCdi(host),
+            probeNvidiaNodes(host),
+            probeRenderNode(host),
         ),
     )
 }
@@ -267,3 +270,44 @@ private fun probeVnc(host: HostView): CapabilityEvidence =
     } else {
         evidence(HostCapability.VNC, CapabilityStatus.UNKNOWN, EvidenceBasis.INFERRED, "QEMU is not installed")
     }
+
+private val CDI_SPECS = listOf("/etc/cdi/nvidia.yaml", "/var/run/cdi/nvidia.yaml", "/run/cdi/nvidia.yaml", "/etc/cdi/nvidia.json")
+
+private fun probeNvidiaCdi(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.NVIDIA_CDI
+    val spec = CDI_SPECS.firstOrNull(host::exists)
+    if (spec != null) return evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "CDI spec $spec exists")
+    val tool = listOf("/usr/bin/nvidia-ctk", "/usr/local/bin/nvidia-ctk").firstOrNull(host::exists)
+    return if (tool != null) {
+        evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No CDI spec yet; $tool can generate /etc/cdi/nvidia.yaml (a host change, not made here)")
+    } else {
+        evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No NVIDIA CDI spec and no nvidia-ctk to generate one")
+    }
+}
+
+private fun probeNvidiaNodes(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.NVIDIA_DEVICE_NODES
+    val control = "/dev/nvidiactl"
+    if (!host.exists(control)) return evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No $control; the NVIDIA driver is not loaded")
+    val gpus = host.list("/dev").filter { Regex("nvidia[0-9]+").matches(it.substringAfterLast('/')) }
+    return when {
+        !host.accessible(control, write = true) ->
+            evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$control exists but the service user cannot open it")
+        gpus.isEmpty() ->
+            evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$control opens but no /dev/nvidiaN device exists")
+        gpus.none { host.accessible(it, write = true) } ->
+            evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "${gpus.size} NVIDIA device node(s) exist but none opens for the service user")
+        else -> evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "$control and ${gpus.size} GPU node(s) open for the service user")
+    }
+}
+
+private fun probeRenderNode(host: HostView): CapabilityEvidence {
+    val cap = HostCapability.DRI_RENDER_NODE
+    val nodes = host.list("/dev/dri").filter { it.substringAfterLast('/').startsWith("renderD") }
+    return when {
+        nodes.isEmpty() -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No DRM render node under /dev/dri")
+        nodes.any { host.accessible(it, write = true) } ->
+            evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Render node ${nodes.first { host.accessible(it, write = true) }} opens for the service user")
+        else -> evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "${nodes.size} render node(s) exist but none opens for the service user; check the render group")
+    }
+}
