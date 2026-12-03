@@ -187,15 +187,23 @@ def check_lifecycle(baseline, vm_rows, vms):
 
 def restart_workload(baseline, selected, stopped_states, execution=None):
     key = selected["id"]
-    lifecycle("stop", selected, execution)
     try:
+        lifecycle("stop", selected, execution)
         wait_for_state(baseline, key, stopped_states, timeout=60)
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
-        # Restore only the original binding if a sibling changes while it stops.
+        # The stop may have taken effect even when its reply was lost.
         try:
-            current = statuses({key}).get(key)
-            if current and current["runtime"] == selected["runtime"] and current["state"] in stopped_states:
-                lifecycle("start", selected)
+            deadline = time.monotonic() + 10
+            while True:
+                current = statuses({key}).get(key)
+                if not current or current["runtime"] != selected["runtime"]:
+                    break
+                if current["state"] in stopped_states:
+                    lifecycle("start", selected)
+                    break
+                if current["state"] not in ("stopping", "shutting-down") or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.5)
         except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
             print(f"Could not restore {key} after the restart check failed: {error}", file=sys.stderr)
         raise
