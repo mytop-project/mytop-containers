@@ -83,6 +83,16 @@ void FakeDaemon::addEvent(const QString &id, const QString &name, const QString 
     });
 }
 
+void FakeDaemon::enroll(const QString &id, const QString &instanceId)
+{
+    enrolled.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("runtime"), QJsonObject{{QStringLiteral("instanceId"), instanceId}}}});
+}
+
+void FakeDaemon::addWorkload(const QJsonObject &workload)
+{
+    m_workloads.append(workload);
+}
+
 void FakeDaemon::setState(const QString &id, const QString &state)
 {
     for (int i = 0; i < m_workloads.size(); ++i) {
