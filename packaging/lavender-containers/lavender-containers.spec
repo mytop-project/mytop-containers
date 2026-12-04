@@ -1,5 +1,7 @@
-%global lavender_libdir /usr/lib/lavender/lib
-%global controls_datadir %{_datadir}/lavender-containers
+%global lavender_prefix /usr/lib/lavender
+%global lavender_libdir %{lavender_prefix}/lib64
+%global controls_datadir %{lavender_prefix}/share
+%global controls_licensedir %{controls_datadir}/lavender-containers
 %global controls_qmldir %{lavender_libdir}/qt6/qml/Lavender/Containers
 
 Name:           lavender-containers
@@ -38,7 +40,7 @@ through the Lavender desktop's container service.
 
 %install
 %cmake_install
-install -Dpm 0644 LICENSE %{buildroot}%{controls_datadir}/LICENSE
+install -Dpm 0644 LICENSE %{buildroot}%{controls_licensedir}/LICENSE
 
 %files
 %dir %{lavender_libdir}
@@ -50,7 +52,8 @@ install -Dpm 0644 LICENSE %{buildroot}%{controls_datadir}/LICENSE
 %{controls_qmldir}/liblavendercontainersplugin.so
 %{controls_qmldir}/qmldir
 %dir %{controls_datadir}
-%license %{controls_datadir}/LICENSE
+%dir %{controls_licensedir}
+%license %{controls_licensedir}/LICENSE
 %dir %{controls_datadir}/plasma
 %dir %{controls_datadir}/plasma/plasmoids
 %{controls_datadir}/plasma/plasmoids/org.lavender.containers/
