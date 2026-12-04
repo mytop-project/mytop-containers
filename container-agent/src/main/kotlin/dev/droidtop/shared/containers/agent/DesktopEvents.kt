@@ -20,7 +20,7 @@ internal data class JournalRead(val cursor: Long, val reset: Boolean, val events
 
 /**
  * Turns successive observations into events the desktop can notify about. Polling clients pass the last cursor they saw.
- * A failed observation (null state) never produces an event and never replaces the last known state.
+ * A failed observation never produces an event and never replaces the last known state.
  */
 internal class DesktopEventJournal(private val capacity: Int = 256) {
     private val events = ArrayDeque<DesktopEvent>()
@@ -30,7 +30,10 @@ internal class DesktopEventJournal(private val capacity: Int = 256) {
     @Synchronized
     fun observe(workloads: List<DesktopWorkload>) {
         val before = known
-        val after = workloads.associate { it.id to (it.name to it.state) }
+        val after = workloads.associate {
+            val observedState = it.state?.takeUnless { state -> state == DESKTOP_STATE_UNAVAILABLE }
+            it.id to (it.name to observedState)
+        }
         if (before != null) {
             for ((id, now) in after) {
                 val was = before[id]

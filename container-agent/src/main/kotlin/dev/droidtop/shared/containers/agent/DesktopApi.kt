@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 
 /** The desktop surface's view of the daemon (apiVersion 1). See docs/lavender-containers-desktop-design.md. */
 internal const val DESKTOP_API_VERSION = 1
+internal const val DESKTOP_STATE_UNAVAILABLE = "unavailable"
 
 /** The desktop API has its own encoder: it is new, so nothing strict and older reads it. */
 internal val desktopJson = Json { encodeDefaults = true }
@@ -23,7 +24,7 @@ internal data class DesktopWorkload(
     /** The runtime ID the lifecycle verbs require to confirm they act on the enrolled workload. */
     val instanceId: String,
     val group: String?,
-    /** The provider's own state name, or null when it could not be observed. Never guessed. */
+    /** The observed provider state, or unavailable if the provider could not confirm it. */
     val state: String?,
     /** Only the actions the daemon would accept in [state]. An unobserved or transitional state offers none. */
     val actions: Set<DesktopAction>,
@@ -55,7 +56,7 @@ internal fun actionsFor(state: String?): Set<DesktopAction> = when (state) {
 internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<CompartmentStatus>): List<DesktopWorkload> {
     val byId = statuses.associateBy { it.id }
     return entries.map { compartment ->
-        val state = byId[compartment.id]?.state
+        val state = byId[compartment.id]?.state ?: DESKTOP_STATE_UNAVAILABLE
         val vmRunning = compartment.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION && state == "running"
         DesktopWorkload(
             id = compartment.id,

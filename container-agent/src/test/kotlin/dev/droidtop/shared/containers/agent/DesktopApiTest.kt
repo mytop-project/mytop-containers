@@ -54,10 +54,19 @@ class DesktopApiTest {
     }
 
     @Test
-    fun aMissingStatusIsAnUnknownStateWithNoActions() {
-        val item = desktopWorkloads(listOf(podman), emptyList())[0]
-        assertNull(item.state)
-        assertTrue(item.actions.isEmpty())
+    fun missingObservationsAreUnavailableAndLeaveSiblingActionsIntact() {
+        val (container, machine, sibling) = desktopWorkloads(
+            listOf(podman, vm, integrated),
+            listOf(status(vm, null), status(integrated, "running")),
+        )
+        for (workload in listOf(container, machine)) {
+            assertEquals("unavailable", workload.state)
+            assertTrue(workload.actions.isEmpty())
+            assertFalse(workload.display)
+            assertFalse(workload.console)
+        }
+        assertEquals("running", sibling.state)
+        assertEquals(setOf(DesktopAction.STOP, DesktopAction.PAUSE), sibling.actions)
     }
 
     @Test
@@ -98,7 +107,7 @@ class DesktopApiTest {
     fun anObservationGapProducesNoEventAndKeepsTheLastKnownState() {
         val journal = DesktopEventJournal()
         journal.observe(listOf(workload("a", "running")))
-        journal.observe(listOf(workload("a", null)))
+        journal.observe(listOf(workload("a", DESKTOP_STATE_UNAVAILABLE)))
         assertEquals(0L, journal.read(null).cursor)
         journal.observe(listOf(workload("a", "running")))
         assertEquals(0L, journal.read(null).cursor)
