@@ -59,3 +59,24 @@ jobs:
 
       - name: Test against the fake daemon
         run: ctest --test-dir build/lavender-containers --output-on-failure
+
+  # The same sources on Fedora with the KDE Frameworks, so the System Settings plugin compiles and the tests also run on a second Qt.
+  desktop-kcm:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    steps:
+      - name: Install build tools
+        run: dnf install -y git cmake ninja-build gcc-c++ extra-cmake-modules qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kcoreaddons-devel kf6-kcmutils-devel
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build with the settings plugin
+        run: |
+          cmake -S lavender-containers -B build/kcm -G Ninja -DCMAKE_BUILD_TYPE=Release -DLAVENDER_BUILD_KCM=ON
+          cmake --build build/kcm
+
+      - name: Test against the fake daemon
+        run: ctest --test-dir build/kcm --output-on-failure

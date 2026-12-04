@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Id": "kcm_lavender_containers",
+        "Name": "Containers and Virtual Machines",
+        "Description": "Create, edit and remove containers, virtual machines and Windows guests",
+        "Icon": "applications-system",
+        "Authors": [{ "Name": "Droidtop development" }],
+        "License": "GPL-3.0-or-later"
+    },
+    "X-KDE-System-Settings-Parent-Category": "workspace",
+    "X-KDE-Keywords": "container,podman,docker,virtual machine,libvirt,vm,distrobox"
+}
