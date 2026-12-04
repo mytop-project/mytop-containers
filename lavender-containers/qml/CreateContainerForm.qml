@@ -8,9 +8,19 @@ Rectangle {
     property var controller
     property string submitText: "Create"
     /// The IntegratedSpec the daemon reads, as a plain object.
+    property bool busy: false
+    readonly property var folders: foldersArea.text.split("\n").map(line => line.trim()).filter(line => line.length > 0)
+    readonly property var limits: {
+        const limits = {}
+        if (memoryField.text.length > 0) limits.memoryMiB = parseInt(memoryField.text)
+        if (cpusField.text.length > 0) limits.cpus = parseFloat(cpusField.text)
+        return limits
+    }
     readonly property var spec: ({
         name: nameField.text,
         image: imageField.text,
+        limits: limits,
+        folders: folders.map(path => ({ hostPath: path, containerPath: path, readOnly: !writableCheck.checked })),
         pull: pullCheck.checked ? "MISSING" : "NEVER",
         home: ["NONE", "READ_ONLY", "READ_WRITE"][homeBox.currentIndex],
         display: displayCheck.checked,
@@ -25,6 +35,7 @@ Rectangle {
         if (audioCheck.checked) items.push("your audio")
         if (gpuBox.currentIndex > 0) items.push("the GPU")
         if (networkBox.currentIndex === 1) items.push("the host network")
+        for (const path of folders) items.push(path + (writableCheck.checked ? " (read and write)" : " (read only)"))
         return items
     }
     readonly property bool valid: nameField.text.length > 0 && imageField.text.length > 0
@@ -46,6 +57,10 @@ Rectangle {
         ComboBox { id: homeBox; objectName: "homeBox"; width: parent.width; model: ["Do not share my home folder", "Share my home folder (read only)", "Share my home folder (read and write)"] }
         ComboBox { id: gpuBox; objectName: "gpuBox"; width: parent.width; model: ["No GPU", "GPU (render nodes)", "NVIDIA GPU (CDI)", "GPU and NVIDIA (CDI)"] }
         ComboBox { id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Own network (default)", "Host network", "No network"] }
+        TextField { id: memoryField; objectName: "memoryField"; width: parent.width; placeholderText: "Memory limit in MiB (optional)"; validator: IntValidator { bottom: 16; top: 4194304 } }
+        TextField { id: cpusField; objectName: "cpusField"; width: parent.width; placeholderText: "CPU limit, such as 2 or 0.5 (optional)"; validator: DoubleValidator { bottom: 0.1; top: 1024; decimals: 2 } }
+        TextArea { id: foldersArea; objectName: "foldersArea"; width: parent.width; placeholderText: "Folders to share, one absolute path per line"; implicitHeight: 64 }
+        CheckBox { id: writableCheck; objectName: "writableCheck"; text: "Let the container change files in those folders" }
         CheckBox { id: displayCheck; objectName: "displayCheck"; text: "Show windows on my display" }
         CheckBox { id: audioCheck; objectName: "audioCheck"; text: "Play sound" }
         Label {
@@ -66,7 +81,7 @@ Rectangle {
         Button {
             objectName: "createButton"
             text: form.submitText
-            enabled: form.valid
+            enabled: form.valid && !form.busy
             onClicked: form.submitted(form.spec)
         }
     }

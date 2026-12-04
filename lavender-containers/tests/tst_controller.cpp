@@ -223,6 +223,82 @@ private Q_SLOTS:
         QVERIFY(controller.lastResult().contains(QStringLiteral("podman: boom")));
     }
 
+    static QString agentScript(QTemporaryDir &dir, const QString &outputLine)
+    {
+        const QString path = dir.path() + QStringLiteral("/agent.sh");
+        QFile file(path);
+        file.open(QIODevice::WriteOnly);
+        file.write(QByteArray("#!/bin/sh\necho \"$@\" > \"$LAVENDER_TEST_OUT\"\necho '") + outputLine.toUtf8() + QByteArray("'\n"));
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        return path;
+    }
+
+    void aValidSpecIsCreatedThroughTheAgentAndTheInventoryReloaded()
+    {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+        QTemporaryDir dir;
+        const QString out = dir.path() + QStringLiteral("/out.txt");
+        qputenv("LAVENDER_TEST_OUT", out.toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(agentScript(dir, QStringLiteral("{\"compartmentId\":\"box\",\"containerId\":\"x\",\"shares\":[\"your display\"],\"notes\":[]}")));
+        controller.createContainer(QStringLiteral("box"), QStringLiteral("{\"name\":\"box\",\"image\":\"fedora:latest\"}"));
+        QVERIFY(controller.creating());
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY2(!controller.lastResultIsError(), qPrintable(controller.lastResult()));
+        QVERIFY(controller.lastResult().startsWith(QStringLiteral("Created box")));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("your display")));
+        QVERIFY(daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("reload-inventory")));
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString args = QString::fromUtf8(file.readAll()).trimmed();
+        QVERIFY2(args.startsWith(QStringLiteral("integrated-create ")) && args.endsWith(QStringLiteral("/mytop-container-agent/specs/box.json box")), qPrintable(args));
+    }
+
+    void aSpecTheDaemonRejectsIsNeverCreated()
+    {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+        QTemporaryDir dir;
+        const QString out = dir.path() + QStringLiteral("/out.txt");
+        qputenv("LAVENDER_TEST_OUT", out.toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(agentScript(dir, QStringLiteral("{}")));
+        controller.createContainer(QStringLiteral("bad"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("Use a plain image reference")));
+        QVERIFY(!QFile::exists(out));
+    }
+
+    void theAgentsRefusalReasonsAreShown()
+    {
+        QTemporaryDir runtime;
+        qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+        QTemporaryDir dir;
+        qputenv("LAVENDER_TEST_OUT", (dir.path() + QStringLiteral("/out.txt")).toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(agentScript(dir, QStringLiteral("{\"reasons\":[\"There is no Wayland socket in this session.\"]}")));
+        controller.createContainer(QStringLiteral("box"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("There is no Wayland socket")));
+    }
+
+    void compartmentIdsFollowTheDaemonsRule()
+    {
+        QCOMPARE(ContainersController::compartmentIdFor(QStringLiteral("My Dev_Box")), QStringLiteral("my-dev-box"));
+        QCOMPARE(ContainersController::compartmentIdFor(QStringLiteral("42box")), QStringLiteral("c-42box"));
+        QVERIFY(ContainersController::compartmentIdFor(QString(100, QLatin1Char('a'))).size() <= 64);
+    }
+
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()
     {
         QTemporaryDir runtime;

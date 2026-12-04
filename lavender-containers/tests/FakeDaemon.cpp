@@ -164,6 +164,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             {QStringLiteral("unmet"), QJsonArray()},
             {QStringLiteral("note"), QStringLiteral("Only guarantees the daemon observed are marked proven. A guarantee that is not proven is not claimed, even if it may hold.")},
         };
+    } else if (words.at(1) == QLatin1String("reload-inventory")) {
+        reply = {{QStringLiteral("type"), QStringLiteral("reloaded")}, {QStringLiteral("compartments"), QJsonArray()}};
     } else if (words.at(1) == QLatin1String("compartment-capabilities") && words.size() == 4) {
         reply = {
             {QStringLiteral("type"), QStringLiteral("report")},

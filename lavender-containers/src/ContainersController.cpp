@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -285,31 +286,143 @@ QString ContainersController::stagingDirectory()
 
 bool ContainersController::validateSpec(const QString &kind, const QString &name, const QString &specJson)
 {
+    startValidation(kind, name, specJson, nullptr);
+    return true;
+}
+
+void ContainersController::startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done)
+{
     static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"));
-    auto fail = [this](const QString &problem) {
+    auto fail = [this, done](const QString &problem) {
         m_validation = QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{problem}}};
         Q_EMIT validationChanged();
-        return false;
+        if (done) {
+            done(false);
+        }
     };
     if ((kind != QLatin1String("vm") && kind != QLatin1String("container")) || !plain.match(name).hasMatch()) {
-        return fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
+        fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
+        return;
     }
     const QString directory = stagingDirectory();
     if (qgetenv("XDG_RUNTIME_DIR").isEmpty() || !QDir().mkpath(directory)) {
-        return fail(QStringLiteral("Cannot prepare the spec staging directory."));
+        fail(QStringLiteral("Cannot prepare the spec staging directory."));
+        return;
     }
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     QFile file(directory + QLatin1Char('/') + name + QStringLiteral(".json"));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return fail(QStringLiteral("Cannot write the staged spec."));
+        fail(QStringLiteral("Cannot write the staged spec."));
+        return;
     }
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     file.write(specJson.toUtf8());
     file.close();
-    m_client.request(QStringLiteral("desktop-validate %1 %2").arg(kind, name), [this](const QJsonObject &reply, const QString &error) {
+    m_client.request(QStringLiteral("desktop-validate %1 %2").arg(kind, name), [this, done](const QJsonObject &reply, const QString &error) {
         m_validation = error.isEmpty() ? reply.toVariantMap()
                                        : QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{error}}};
         Q_EMIT validationChanged();
+        if (done) {
+            done(error.isEmpty() && reply.value(QStringLiteral("ok")).toBool());
+        }
     });
-    return true;
+}
+
+bool ContainersController::creating() const
+{
+    return m_creating;
+}
+
+QString ContainersController::agentCommand() const
+{
+    return m_agentCommand;
+}
+
+void ContainersController::setAgentCommand(const QString &command)
+{
+    if (command != m_agentCommand) {
+        m_agentCommand = command;
+        Q_EMIT agentCommandChanged();
+    }
+}
+
+QString ContainersController::compartmentIdFor(const QString &name)
+{
+    QString id = name.toLower();
+    id.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
+    id.remove(QRegularExpression(QStringLiteral("^-+|-+$")));
+    if (id.isEmpty() || !id.at(0).isLetter()) {
+        id.prepend(QStringLiteral("c-"));
+    }
+    return id.left(64);
+}
+
+void ContainersController::createContainer(const QString &name, const QString &specJson)
+{
+    if (m_creating) {
+        return;
+    }
+    m_creating = true;
+    Q_EMIT creatingChanged();
+    setResult(QStringLiteral("Checking %1\u2026").arg(name), false);
+    auto finishCreate = [this](const QString &text, bool isError) {
+        m_creating = false;
+        Q_EMIT creatingChanged();
+        setResult(text, isError);
+        refresh();
+    };
+    startValidation(QStringLiteral("container"), name, specJson, [this, name, finishCreate](bool ok) {
+        if (!ok) {
+            const QStringList problems = m_validation.value(QStringLiteral("problems")).toStringList();
+            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, problems.join(QLatin1Char(' '))), true);
+            return;
+        }
+        const QString agent = m_agentCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : m_agentCommand;
+        if (agent.isEmpty()) {
+            finishCreate(QStringLiteral("%1 was not created: the container agent command is not installed.").arg(name), true);
+            return;
+        }
+        setResult(QStringLiteral("Creating %1\u2026").arg(name), false);
+        auto *process = new QProcess(this);
+        const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
+        connect(process, &QProcess::errorOccurred, this, [process, name, finishCreate](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                finishCreate(QStringLiteral("%1 was not created: the container agent could not be started.").arg(name), true);
+                process->deleteLater();
+            }
+        });
+        connect(process, &QProcess::finished, this, [this, process, name, finishCreate](int, QProcess::ExitStatus) {
+            // The tool prints the daemon's own reply as its last line; read what it says rather than the exit code alone.
+            const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
+            const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+            process->deleteLater();
+            if (reply.contains(QStringLiteral("containerId"))) {
+                const QStringList shares = [&] {
+                    QStringList list;
+                    for (const QJsonValue &value : reply.value(QStringLiteral("shares")).toArray()) {
+                        list << value.toString();
+                    }
+                    return list;
+                }();
+                // Make the daemon read the new inventory entry, then show it.
+                m_client.request(QStringLiteral("reload-inventory"), [finishCreate, name, shares](const QJsonObject &, const QString &error) {
+                    QString text = QStringLiteral("Created %1. It shares: %2.").arg(name, shares.isEmpty() ? QStringLiteral("nothing you did not choose") : shares.join(QStringLiteral(", ")));
+                    if (!error.isEmpty()) {
+                        text += QStringLiteral(" The daemon could not reload its list: ") + error;
+                    }
+                    finishCreate(text, !error.isEmpty());
+                });
+                return;
+            }
+            QStringList reasons;
+            for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                reasons << value.toString();
+            }
+            if (reasons.isEmpty()) {
+                reasons << reply.value(QStringLiteral("reason")).toString(QStringLiteral("The container agent did not report why."));
+            }
+            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        });
+        process->start(agent, {QStringLiteral("integrated-create"), staged, compartmentIdFor(name)});
+    });
 }
