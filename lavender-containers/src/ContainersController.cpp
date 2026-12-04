@@ -286,11 +286,10 @@ QString ContainersController::stagingDirectory()
 
 bool ContainersController::validateSpec(const QString &kind, const QString &name, const QString &specJson)
 {
-    startValidation(kind, name, specJson, nullptr);
-    return true;
+    return startValidation(kind, name, specJson, nullptr);
 }
 
-void ContainersController::startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done)
+bool ContainersController::startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done)
 {
     static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"));
     auto fail = [this, done](const QString &problem) {
@@ -302,18 +301,18 @@ void ContainersController::startValidation(const QString &kind, const QString &n
     };
     if ((kind != QLatin1String("vm") && kind != QLatin1String("container")) || !plain.match(name).hasMatch()) {
         fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
-        return;
+        return false;
     }
     const QString directory = stagingDirectory();
     if (qgetenv("XDG_RUNTIME_DIR").isEmpty() || !QDir().mkpath(directory)) {
         fail(QStringLiteral("Cannot prepare the spec staging directory."));
-        return;
+        return false;
     }
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     QFile file(directory + QLatin1Char('/') + name + QStringLiteral(".json"));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         fail(QStringLiteral("Cannot write the staged spec."));
-        return;
+        return false;
     }
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     file.write(specJson.toUtf8());
@@ -326,6 +325,7 @@ void ContainersController::startValidation(const QString &kind, const QString &n
             done(error.isEmpty() && reply.value(QStringLiteral("ok")).toBool());
         }
     });
+    return true;
 }
 
 bool ContainersController::creating() const

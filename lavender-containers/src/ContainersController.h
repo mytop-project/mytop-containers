@@ -83,7 +83,7 @@ Q_SIGNALS:
 
 private:
     void setConnected(bool connected, const QString &error);
-    void startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);
+    bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);
     void setResult(const QString &text, bool isError);
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();

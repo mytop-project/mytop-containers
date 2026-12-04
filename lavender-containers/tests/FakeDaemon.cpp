@@ -124,7 +124,7 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             }
         }
         reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
-    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.size() == 4) {
+    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.at(1) != QLatin1String("compartment-capabilities") && words.size() == 4) {
         const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
         const QString id = words.at(2);
         if (id == failingId) {
