@@ -164,6 +164,13 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             {QStringLiteral("unmet"), QJsonArray()},
             {QStringLiteral("note"), QStringLiteral("Only guarantees the daemon observed are marked proven. A guarantee that is not proven is not claimed, even if it may hold.")},
         };
+    } else if (words.at(1) == QLatin1String("compartment-capabilities") && words.size() == 4) {
+        reply = {
+            {QStringLiteral("type"), QStringLiteral("report")},
+            {QStringLiteral("compartmentId"), words.at(2)},
+            {QStringLiteral("runtimeState"), QStringLiteral("running")},
+            {QStringLiteral("executionId"), words.at(2) == QLatin1String("win") ? QJsonValue(QString(64, QLatin1Char('e'))) : QJsonValue(QJsonValue::Null)},
+        };
     } else if (words.at(1) == QLatin1String("desktop-validate") && words.size() == 4) {
         const bool bad = words.at(3) == QLatin1String("bad");
         reply = {{QStringLiteral("ok"), !bad}, {QStringLiteral("problems"), bad ? QJsonArray{QStringLiteral("Use a plain image reference")} : QJsonArray()}};

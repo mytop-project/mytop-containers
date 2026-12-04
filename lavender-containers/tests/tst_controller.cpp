@@ -2,6 +2,7 @@
 #include "FakeDaemon.h"
 
 #include <QSignalSpy>
+#include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -112,7 +113,8 @@ private Q_SLOTS:
         QCOMPARE(controller.model()->count(), 3);
         controller.setSocketPath(QStringLiteral("/nonexistent/agent.sock"));
         controller.refresh();
-        QVERIFY(waitFor([&] { return controller.error().contains(QStringLiteral("not reachable")); }));
+        QVERIFY(waitFor([&] { return controller.serviceDown(); }));
+        QVERIFY(controller.error().contains(QStringLiteral("not running")));
     }
 
     void isolationIsTheDaemonsPanelUnchanged()
@@ -127,6 +129,98 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return spy.count() == 1; }));
         QCOMPARE(controller.isolation().value(QStringLiteral("type")).toString(), QStringLiteral("panel"));
         QCOMPARE(controller.isolation().value(QStringLiteral("claims")).toList().size(), 3);
+    }
+
+    // A stand-in for mytop-view-compartment: answers --available, otherwise records its arguments.
+    static QString viewerScript(QTemporaryDir &dir, int availableExit)
+    {
+        const QString path = dir.path() + QStringLiteral("/viewer.sh");
+        QFile file(path);
+        file.open(QIODevice::WriteOnly);
+        file.write(QByteArray("#!/bin/sh\nif [ \"$1\" = \"--available\" ]; then exit ") + QByteArray::number(availableExit)
+                   + QByteArray("; fi\necho \"$@\" > \"$LAVENDER_TEST_OUT\"\n"));
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        return path;
+    }
+
+    void aVmViewerIsStartedWithTheExecutionTheDaemonReported()
+    {
+        FakeDaemon daemon;
+        QTemporaryDir dir;
+        const QString out = dir.path() + QStringLiteral("/out.txt");
+        qputenv("LAVENDER_TEST_OUT", out.toUtf8());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setViewerCommand(viewerScript(dir, 0));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        const QString expected = QStringLiteral("win 11111111-2222-3333-4444-555555555555 ") + QString(64, QLatin1Char('e'));
+        controller.openViewer(QStringLiteral("win"), QStringLiteral("display"));
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        QTest::qWait(100);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()).trimmed(), expected);
+        file.close();
+        QFile::remove(out);
+        controller.openViewer(QStringLiteral("win"), QStringLiteral("console"));
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        QTest::qWait(100);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()).trimmed(), QStringLiteral("--serial ") + expected);
+        QVERIFY(!controller.lastResultIsError());
+    }
+
+    void aContainerHasNoViewerAndTheReasonIsShown()
+    {
+        FakeDaemon daemon;
+        QTemporaryDir dir;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setViewerCommand(viewerScript(dir, 0));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.openViewer(QStringLiteral("web"), QStringLiteral("display"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("running virtual machine")));
+    }
+
+    void aMissingOrBrokenViewerIsReportedNotHidden()
+    {
+        FakeDaemon daemon;
+        QTemporaryDir dir;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", "/nonexistent");
+        controller.openViewer(QStringLiteral("win"), QStringLiteral("display"));
+        qputenv("PATH", path);
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("not installed")));
+        controller.setViewerCommand(viewerScript(dir, 1));
+        controller.openViewer(QStringLiteral("win"), QStringLiteral("display"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("cannot start")));
+    }
+
+    void anActionShowsItsProgressAndOutcome()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("pause"));
+        QVERIFY(controller.lastResult().startsWith(QStringLiteral("Pausing")));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("done")); }));
+        QVERIFY(!controller.lastResultIsError());
+        daemon.failingId = QStringLiteral("dev");
+        controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("podman: boom")));
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

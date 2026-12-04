@@ -33,6 +33,11 @@ void DaemonClient::setSocketPath(const QString &path)
     m_path = path;
 }
 
+QString DaemonClient::notRunningMessage()
+{
+    return QStringLiteral("The container service is not running. Start it with: systemctl --user start mytop-container-agent");
+}
+
 void DaemonClient::request(const QString &command, Callback callback, int timeoutMs)
 {
     auto *socket = new QLocalSocket(this);
@@ -85,7 +90,11 @@ void DaemonClient::request(const QString &command, Callback callback, int timeou
             parse(*buffer);
         }
     });
-    connect(socket, &QLocalSocket::errorOccurred, socket, [socket, finish](QLocalSocket::LocalSocketError) {
+    connect(socket, &QLocalSocket::errorOccurred, socket, [socket, finish](QLocalSocket::LocalSocketError code) {
+        if (code == QLocalSocket::ServerNotFoundError || code == QLocalSocket::ConnectionRefusedError) {
+            finish({}, notRunningMessage());
+            return;
+        }
         finish({}, QStringLiteral("The container service is not reachable: ") + socket->errorString());
     });
     connect(timer, &QTimer::timeout, socket, [finish]() {

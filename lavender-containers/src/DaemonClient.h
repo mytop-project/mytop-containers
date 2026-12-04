@@ -19,6 +19,9 @@ public:
     void setSocketPath(const QString &path);
     static QString defaultSocketPath();
 
+    /// The message for a missing or refused socket: the service is not running, as opposed to running and failing.
+    static QString notRunningMessage();
+
     void request(const QString &command, Callback callback, int timeoutMs = 15000);
 
 private:
