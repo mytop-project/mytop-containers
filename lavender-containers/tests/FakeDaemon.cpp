@@ -45,7 +45,7 @@ QJsonArray FakeDaemon::actionsFor(const QString &state) const
         return {QStringLiteral("STOP"), QStringLiteral("PAUSE")};
     }
     if (state == QLatin1String("paused")) {
-        return {QStringLiteral("RESUME"), QStringLiteral("STOP")};
+        return {QStringLiteral("RESUME")};
     }
     if (state == QLatin1String("exited")) {
         return {QStringLiteral("START")};
@@ -127,7 +127,18 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
     } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.at(1) != QLatin1String("compartment-capabilities") && words.size() == 4) {
         const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
         const QString id = words.at(2);
-        if (id == failingId) {
+        if (id == stuckId) {
+            // Accepts the request and reports success, but nothing changed.
+            const QString current = [&] {
+                for (const QJsonValue &value : std::as_const(m_workloads)) {
+                    if (value.toObject().value(QStringLiteral("id")).toString() == id) {
+                        return value.toObject().value(QStringLiteral("state")).toString();
+                    }
+                }
+                return QString();
+            }();
+            reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), current}};
+        } else if (id == failingId) {
             addEvent(id, id, QStringLiteral("OPERATION_FAILED"), QString(), QString(), QStringLiteral("podman: boom"));
             reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), QStringLiteral("podman: boom")}};
         } else {

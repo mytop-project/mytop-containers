@@ -47,7 +47,9 @@ internal data class DesktopSnapshot(
 
 internal fun actionsFor(state: String?): Set<DesktopAction> = when (state) {
     "running" -> setOf(DesktopAction.STOP, DesktopAction.PAUSE)
-    "paused", "suspended" -> setOf(DesktopAction.RESUME, DesktopAction.STOP)
+    // Podman refuses to stop a paused container, so a paused workload offers only Resume; stopping follows.
+    "paused" -> setOf(DesktopAction.RESUME)
+    "suspended" -> setOf(DesktopAction.RESUME, DesktopAction.STOP)
     "exited", "stopped", "shutoff", "created", "configured", "crashed" -> setOf(DesktopAction.START)
     // Unknown, blocked, stopping, shutting-down and any state we do not name: offer nothing rather than guess.
     else -> emptySet()

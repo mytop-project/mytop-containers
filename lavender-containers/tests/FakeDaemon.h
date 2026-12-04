@@ -24,6 +24,8 @@ public:
     bool answering = true;
     /// Lifecycle requests for this workload fail with a daemon-recorded failure event.
     QString failingId;
+    /// Lifecycle requests for this workload report success but change nothing.
+    QString stuckId;
 
     void setState(const QString &id, const QString &state);
 
