@@ -27,9 +27,9 @@ KCM.SimpleKCM {
         CreateContainerForm {
             Layout.fillWidth: true
             controller: containers
-            submitText: "Check"
-            // Validates only: creation still goes through the daemon's own CLI verbs until a service-side create exists.
-            onSubmitted: spec => containers.validateSpec("container", spec.name, JSON.stringify(spec))
+            busy: containers.creating
+            // Validates with the daemon, then runs its own integrated-create; the outcome shows in the list's result line.
+            onSubmitted: spec => containers.createContainer(spec.name, JSON.stringify(spec))
         }
     }
 }

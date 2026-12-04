@@ -3,7 +3,10 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
 #include <QRegularExpression>
+#include <QStandardPaths>
 
 ContainersController::ContainersController(QObject *parent)
     : QObject(parent)
@@ -56,6 +59,41 @@ void ContainersController::setPollIntervalMs(int interval)
         m_timer.setInterval(interval);
         Q_EMIT pollIntervalChanged();
     }
+}
+
+bool ContainersController::serviceDown() const
+{
+    return !m_connected && m_error == DaemonClient::notRunningMessage();
+}
+
+QString ContainersController::lastResult() const
+{
+    return m_lastResult;
+}
+
+bool ContainersController::lastResultIsError() const
+{
+    return m_lastResultIsError;
+}
+
+QString ContainersController::viewerCommand() const
+{
+    return m_viewerCommand;
+}
+
+void ContainersController::setViewerCommand(const QString &command)
+{
+    if (command != m_viewerCommand) {
+        m_viewerCommand = command;
+        Q_EMIT viewerCommandChanged();
+    }
+}
+
+void ContainersController::setResult(const QString &text, bool isError)
+{
+    m_lastResult = text;
+    m_lastResultIsError = isError;
+    Q_EMIT lastResultChanged();
 }
 
 QVariantMap ContainersController::isolation() const
@@ -145,20 +183,86 @@ void ContainersController::handleEvents(const QJsonArray &events)
 void ContainersController::perform(const QString &id, const QString &action)
 {
     const QString verb = action.toLower();
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString(id);
     if (!m_model.allows(id, verb)) {
-        Q_EMIT notification(id, QStringLiteral("That action is not available in the current state."), true);
+        setResult(QStringLiteral("%1: %2 is not available in the current state.").arg(name, verb), true);
+        Q_EMIT notification(name, QStringLiteral("That action is not available in the current state."), true);
         return;
     }
-    const QString instance = m_model.workload(id).value(QStringLiteral("instanceId")).toString();
-    m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id](const QJsonObject &reply, const QString &error) {
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    static const QHash<QString, QString> progressive = {
+        {QStringLiteral("start"), QStringLiteral("Starting")},
+        {QStringLiteral("stop"), QStringLiteral("Stopping")},
+        {QStringLiteral("pause"), QStringLiteral("Pausing")},
+        {QStringLiteral("resume"), QStringLiteral("Resuming")},
+    };
+    setResult(QStringLiteral("%1 %2\u2026").arg(progressive.value(verb), name), false);
+    m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id, name, verb](const QJsonObject &reply, const QString &error) {
+        const QString type = reply.value(QStringLiteral("type")).toString();
         if (!error.isEmpty()) {
-            Q_EMIT notification(id, error, true);
-        } else if (reply.value(QStringLiteral("type")).toString() == QLatin1String("invalid")) {
-            // The daemon records failed and unavailable results itself; an invalid request it does not.
-            Q_EMIT notification(id, reply.value(QStringLiteral("reason")).toString(), true);
+            setResult(error, true);
+            Q_EMIT notification(name, error, true);
+        } else if (type == QLatin1String("completed")) {
+            const QString state = reply.value(QStringLiteral("state")).toString();
+            setResult(QStringLiteral("%1: %2 done%3").arg(name, verb, state.isEmpty() ? QString() : QStringLiteral(" (now %1)").arg(state)), false);
+        } else {
+            // The daemon records failed and unavailable results as events; an invalid request it does not.
+            const QString reason = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."));
+            setResult(QStringLiteral("%1: %2").arg(name, reason), true);
+            if (type == QLatin1String("invalid")) {
+                Q_EMIT notification(name, reason, true);
+            }
         }
         refresh();
     }, 35000);
+}
+
+void ContainersController::openViewer(const QString &id, const QString &which)
+{
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    const bool serial = which == QLatin1String("console");
+    const bool available = item.value(serial ? QStringLiteral("console") : QStringLiteral("display")).toBool();
+    if (!available) {
+        setResult(QStringLiteral("%1: a %2 is available only for a running virtual machine.").arg(name, serial ? QStringLiteral("console") : QStringLiteral("display")), true);
+        return;
+    }
+    const QString helper = m_viewerCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-view-compartment")) : m_viewerCommand;
+    if (helper.isEmpty()) {
+        setResult(QStringLiteral("The viewer is not installed. Install the mytop-container-agent-vm package."), true);
+        return;
+    }
+    QProcess check;
+    check.start(helper, {QStringLiteral("--available")});
+    if (!check.waitForFinished(5000) || check.exitStatus() != QProcess::NormalExit || check.exitCode() != 0) {
+        setResult(QStringLiteral("The viewer cannot start on this system: its dependencies are missing or it did not answer."), true);
+        return;
+    }
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    setResult(QStringLiteral("Opening the %1 of %2\u2026").arg(serial ? QStringLiteral("console") : QStringLiteral("display"), name), false);
+    // The viewer is bound to one execution of the VM, which the daemon reports.
+    m_client.request(QStringLiteral("compartment-capabilities %1 %2").arg(id, instance), [this, helper, id, instance, name, serial](const QJsonObject &reply, const QString &error) {
+        const QString execution = reply.value(QStringLiteral("executionId")).toString();
+        if (!error.isEmpty()) {
+            setResult(error, true);
+            return;
+        }
+        if (reply.value(QStringLiteral("type")).toString() != QLatin1String("report") || execution.isEmpty()) {
+            setResult(QStringLiteral("%1: the daemon could not confirm which run of the VM to show. Try again in a moment.").arg(name), true);
+            return;
+        }
+        QStringList arguments;
+        if (serial) {
+            arguments << QStringLiteral("--serial");
+        }
+        arguments << id << instance << execution;
+        if (QProcess::startDetached(helper, arguments)) {
+            setResult(QStringLiteral("Opened the %1 of %2.").arg(serial ? QStringLiteral("console") : QStringLiteral("display"), name), false);
+        } else {
+            setResult(QStringLiteral("%1: the viewer could not be started.").arg(name), true);
+        }
+    });
 }
 
 void ContainersController::loadIsolation(const QString &id)
@@ -182,31 +286,143 @@ QString ContainersController::stagingDirectory()
 
 bool ContainersController::validateSpec(const QString &kind, const QString &name, const QString &specJson)
 {
+    return startValidation(kind, name, specJson, nullptr);
+}
+
+bool ContainersController::startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done)
+{
     static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"));
-    auto fail = [this](const QString &problem) {
+    auto fail = [this, done](const QString &problem) {
         m_validation = QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{problem}}};
         Q_EMIT validationChanged();
-        return false;
+        if (done) {
+            done(false);
+        }
     };
     if ((kind != QLatin1String("vm") && kind != QLatin1String("container")) || !plain.match(name).hasMatch()) {
-        return fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
+        fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
+        return false;
     }
     const QString directory = stagingDirectory();
     if (qgetenv("XDG_RUNTIME_DIR").isEmpty() || !QDir().mkpath(directory)) {
-        return fail(QStringLiteral("Cannot prepare the spec staging directory."));
+        fail(QStringLiteral("Cannot prepare the spec staging directory."));
+        return false;
     }
     QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     QFile file(directory + QLatin1Char('/') + name + QStringLiteral(".json"));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        return fail(QStringLiteral("Cannot write the staged spec."));
+        fail(QStringLiteral("Cannot write the staged spec."));
+        return false;
     }
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     file.write(specJson.toUtf8());
     file.close();
-    m_client.request(QStringLiteral("desktop-validate %1 %2").arg(kind, name), [this](const QJsonObject &reply, const QString &error) {
+    m_client.request(QStringLiteral("desktop-validate %1 %2").arg(kind, name), [this, done](const QJsonObject &reply, const QString &error) {
         m_validation = error.isEmpty() ? reply.toVariantMap()
                                        : QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{error}}};
         Q_EMIT validationChanged();
+        if (done) {
+            done(error.isEmpty() && reply.value(QStringLiteral("ok")).toBool());
+        }
     });
     return true;
+}
+
+bool ContainersController::creating() const
+{
+    return m_creating;
+}
+
+QString ContainersController::agentCommand() const
+{
+    return m_agentCommand;
+}
+
+void ContainersController::setAgentCommand(const QString &command)
+{
+    if (command != m_agentCommand) {
+        m_agentCommand = command;
+        Q_EMIT agentCommandChanged();
+    }
+}
+
+QString ContainersController::compartmentIdFor(const QString &name)
+{
+    QString id = name.toLower();
+    id.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
+    id.remove(QRegularExpression(QStringLiteral("^-+|-+$")));
+    if (id.isEmpty() || !id.at(0).isLetter()) {
+        id.prepend(QStringLiteral("c-"));
+    }
+    return id.left(64);
+}
+
+void ContainersController::createContainer(const QString &name, const QString &specJson)
+{
+    if (m_creating) {
+        return;
+    }
+    m_creating = true;
+    Q_EMIT creatingChanged();
+    setResult(QStringLiteral("Checking %1\u2026").arg(name), false);
+    auto finishCreate = [this](const QString &text, bool isError) {
+        m_creating = false;
+        Q_EMIT creatingChanged();
+        setResult(text, isError);
+        refresh();
+    };
+    startValidation(QStringLiteral("container"), name, specJson, [this, name, finishCreate](bool ok) {
+        if (!ok) {
+            const QStringList problems = m_validation.value(QStringLiteral("problems")).toStringList();
+            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, problems.join(QLatin1Char(' '))), true);
+            return;
+        }
+        const QString agent = m_agentCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : m_agentCommand;
+        if (agent.isEmpty()) {
+            finishCreate(QStringLiteral("%1 was not created: the container agent command is not installed.").arg(name), true);
+            return;
+        }
+        setResult(QStringLiteral("Creating %1\u2026").arg(name), false);
+        auto *process = new QProcess(this);
+        const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
+        connect(process, &QProcess::errorOccurred, this, [process, name, finishCreate](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) {
+                finishCreate(QStringLiteral("%1 was not created: the container agent could not be started.").arg(name), true);
+                process->deleteLater();
+            }
+        });
+        connect(process, &QProcess::finished, this, [this, process, name, finishCreate](int, QProcess::ExitStatus) {
+            // The tool prints the daemon's own reply as its last line; read what it says rather than the exit code alone.
+            const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
+            const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+            process->deleteLater();
+            if (reply.contains(QStringLiteral("containerId"))) {
+                const QStringList shares = [&] {
+                    QStringList list;
+                    for (const QJsonValue &value : reply.value(QStringLiteral("shares")).toArray()) {
+                        list << value.toString();
+                    }
+                    return list;
+                }();
+                // Make the daemon read the new inventory entry, then show it.
+                m_client.request(QStringLiteral("reload-inventory"), [finishCreate, name, shares](const QJsonObject &, const QString &error) {
+                    QString text = QStringLiteral("Created %1. It shares: %2.").arg(name, shares.isEmpty() ? QStringLiteral("nothing you did not choose") : shares.join(QStringLiteral(", ")));
+                    if (!error.isEmpty()) {
+                        text += QStringLiteral(" The daemon could not reload its list: ") + error;
+                    }
+                    finishCreate(text, !error.isEmpty());
+                });
+                return;
+            }
+            QStringList reasons;
+            for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                reasons << value.toString();
+            }
+            if (reasons.isEmpty()) {
+                reasons << reply.value(QStringLiteral("reason")).toString(QStringLiteral("The container agent did not report why."));
+            }
+            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        });
+        process->start(agent, {QStringLiteral("integrated-create"), staged, compartmentIdFor(name)});
+    });
 }

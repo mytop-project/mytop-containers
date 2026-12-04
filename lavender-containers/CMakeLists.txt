@@ -37,7 +37,21 @@ install(TARGETS lavendercontainers LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(TARGETS lavendercontainersplugin LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/qml/Lavender/Containers)
 install(FILES plugin/qmldir DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/qml/Lavender/Containers)
 install(DIRECTORY plasmoid/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/plasmoids/org.lavender.containers)
-install(DIRECTORY kcm/ DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
+install(DIRECTORY kcm/contents DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
+install(FILES kcm/metadata.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
+
+# The Settings module needs a compiled KCM plugin; Plasma 6 does not load a data-only package. It needs the KDE
+# Frameworks, so it is opt in: the headless tests below do not.
+option(LAVENDER_BUILD_KCM "Build the System Settings plugin (needs KF6 KCMUtils)" OFF)
+if(LAVENDER_BUILD_KCM)
+    find_package(ECM REQUIRED NO_MODULE)
+    list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
+    find_package(KF6 REQUIRED COMPONENTS CoreAddons KCMUtils)
+    add_library(kcm_lavender_containers MODULE kcm/src/LavenderContainersKcm.cpp)
+    set_target_properties(kcm_lavender_containers PROPERTIES PREFIX "")
+    target_link_libraries(kcm_lavender_containers PRIVATE Qt6::Qml KF6::CoreAddons KF6::KCMUtilsQuick)
+    install(TARGETS kcm_lavender_containers LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/plugins/plasma/kcms/systemsettings)
+endif()
 
 # Headless tests against a fake daemon. No Podman, libvirt, KDE libraries or Lavender session.
 enable_testing()

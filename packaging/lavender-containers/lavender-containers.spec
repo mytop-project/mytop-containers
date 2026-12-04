@@ -21,8 +21,12 @@ BuildRequires:  pkgconfig(Qt6Qml)
 BuildRequires:  pkgconfig(Qt6Quick)
 BuildRequires:  pkgconfig(Qt6QuickControls2)
 BuildRequires:  pkgconfig(Qt6Test)
+BuildRequires:  extra-cmake-modules
+BuildRequires:  cmake(KF6CoreAddons)
+BuildRequires:  cmake(KF6KCMUtils)
 Requires:       mytop-container-agent
 Requires:       qt6-qtdeclarative
+Requires:       kf6-kcmutils
 
 %description
 Panel applet, Settings module, and Qt client for managing workloads
@@ -35,6 +39,7 @@ through the Lavender desktop's container service.
 %cmake -S lavender-containers \
     -DCMAKE_INSTALL_LIBDIR:PATH=%{lavender_libdir} \
     -DCMAKE_INSTALL_DATADIR:PATH=%{controls_datadir} \
+    -DLAVENDER_BUILD_KCM:BOOL=ON \
     -DCMAKE_INSTALL_RPATH:STRING=%{lavender_libdir}
 %cmake_build
 
@@ -51,6 +56,11 @@ install -Dpm 0644 LICENSE %{buildroot}%{controls_licensedir}/LICENSE
 %dir %{controls_qmldir}
 %{controls_qmldir}/liblavendercontainersplugin.so
 %{controls_qmldir}/qmldir
+%dir %{lavender_libdir}/qt6/plugins
+%dir %{lavender_libdir}/qt6/plugins/plasma
+%dir %{lavender_libdir}/qt6/plugins/plasma/kcms
+%dir %{lavender_libdir}/qt6/plugins/plasma/kcms/systemsettings
+%{lavender_libdir}/qt6/plugins/plasma/kcms/systemsettings/kcm_lavender_containers.so
 %dir %{controls_datadir}
 %dir %{controls_licensedir}
 %license %{controls_licensedir}/LICENSE

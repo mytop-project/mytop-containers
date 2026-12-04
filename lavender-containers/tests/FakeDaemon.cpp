@@ -124,7 +124,7 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             }
         }
         reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
-    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.size() == 4) {
+    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.at(1) != QLatin1String("compartment-capabilities") && words.size() == 4) {
         const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
         const QString id = words.at(2);
         if (id == failingId) {
@@ -163,6 +163,15 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             {QStringLiteral("residual"), residual},
             {QStringLiteral("unmet"), QJsonArray()},
             {QStringLiteral("note"), QStringLiteral("Only guarantees the daemon observed are marked proven. A guarantee that is not proven is not claimed, even if it may hold.")},
+        };
+    } else if (words.at(1) == QLatin1String("reload-inventory")) {
+        reply = {{QStringLiteral("type"), QStringLiteral("reloaded")}, {QStringLiteral("compartments"), QJsonArray()}};
+    } else if (words.at(1) == QLatin1String("compartment-capabilities") && words.size() == 4) {
+        reply = {
+            {QStringLiteral("type"), QStringLiteral("report")},
+            {QStringLiteral("compartmentId"), words.at(2)},
+            {QStringLiteral("runtimeState"), QStringLiteral("running")},
+            {QStringLiteral("executionId"), words.at(2) == QLatin1String("win") ? QJsonValue(QString(64, QLatin1Char('e'))) : QJsonValue(QJsonValue::Null)},
         };
     } else if (words.at(1) == QLatin1String("desktop-validate") && words.size() == 4) {
         const bool bad = words.at(3) == QLatin1String("bad");

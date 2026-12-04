@@ -156,6 +156,96 @@ private Q_SLOTS:
         delete view;
     }
 
+    // Click the first visible button with this name and wait for the daemon-confirmed state of the first row.
+    static bool clickAndExpect(QQuickWindow &window, QQuickItem *view, ContainersController &controller, const QString &button, const QString &expectedState)
+    {
+        QQuickItem *target = nullptr;
+        for (QQuickItem *item : allItems(view, button)) {
+            if (item->isVisible()) {
+                target = item;
+                break;
+            }
+        }
+        if (!target || !QMetaObject::invokeMethod(target, "clicked")) {
+            return false;
+        }
+        return waitFor([&] { return controller.model()->data(controller.model()->index(0, 0), WorkloadModel::StateLabelRole).toString() == expectedState; });
+    }
+
+    void everyActionButtonChangesTheRowAndReportsTheOutcome()
+    {
+        FakeDaemon daemon;
+        daemon.setState(QStringLiteral("win"), QStringLiteral("exited"));
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("pauseButton"), QStringLiteral("Paused")));
+        QTest::qWait(100);
+        QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("resumeButton"), QStringLiteral("Running")));
+        QTest::qWait(100);
+        QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("stopButton"), QStringLiteral("Exited")));
+        QTest::qWait(100);
+        QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("startButton"), QStringLiteral("Running")));
+        QTest::qWait(100);
+        const QString result = allItems(view, QStringLiteral("resultLabel")).first()->property("text").toString();
+        QVERIFY2(result.contains(QStringLiteral("done")), qPrintable(result));
+        delete view;
+    }
+
+    void aFailedActionShowsTheDaemonsReasonInTheView()
+    {
+        FakeDaemon daemon;
+        daemon.failingId = QStringLiteral("web");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QQuickItem *stop = nullptr;
+        for (QQuickItem *item : allItems(view, QStringLiteral("stopButton"))) {
+            if (item->isVisible() && !stop) stop = item;
+        }
+        QVERIFY(stop);
+        QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QTest::qWait(100);
+        QQuickItem *label = allItems(view, QStringLiteral("resultLabel")).first();
+        QVERIFY(label->isVisible());
+        QVERIFY(label->property("text").toString().contains(QStringLiteral("podman: boom")));
+        delete view;
+    }
+
+    void aDaemonThatIsNotRunningGetsItsOwnBanner()
+    {
+        ContainersController controller;
+        controller.setSocketPath(QStringLiteral("/nonexistent/agent.sock"));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.serviceDown(); }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QQuickItem *banner = allItems(view, QStringLiteral("banner")).first();
+        QVERIFY(banner->isVisible());
+        QVERIFY(banner->property("text").toString().startsWith(QStringLiteral("The container service is not running")));
+        QVERIFY(!allItems(view, QStringLiteral("emptyLabel")).first()->isVisible());
+        delete view;
+    }
+
     void isolationShowsProvenAndNotProvenAndNeverMoreThanTheDaemonSaid()
     {
         FakeDaemon daemon;
@@ -231,11 +321,20 @@ private Q_SLOTS:
         allItems(form, QStringLiteral("imageField")).first()->setProperty("text", QStringLiteral("fedora:latest"));
         allItems(form, QStringLiteral("displayCheck")).first()->setProperty("checked", true);
         allItems(form, QStringLiteral("homeBox")).first()->setProperty("currentIndex", 1);
+        allItems(form, QStringLiteral("memoryField")).first()->setProperty("text", QStringLiteral("2048"));
+        allItems(form, QStringLiteral("cpusField")).first()->setProperty("text", QStringLiteral("1.5"));
+        allItems(form, QStringLiteral("foldersArea")).first()->setProperty("text", QStringLiteral("/srv/data\n\n/home/u/src"));
         QTest::qWait(50);
         QVERIFY(form->property("valid").toBool());
         const QVariantMap spec = toMap(form->property("spec"));
         QCOMPARE(spec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_ONLY"));
         QCOMPARE(spec.value(QStringLiteral("pull")).toString(), QStringLiteral("NEVER"));
+        QCOMPARE(spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("memoryMiB")).toInt(), 2048);
+        QCOMPARE(spec.value(QStringLiteral("limits")).toMap().value(QStringLiteral("cpus")).toDouble(), 1.5);
+        const QVariantList folders = spec.value(QStringLiteral("folders")).toList();
+        QCOMPARE(folders.size(), 2);
+        QCOMPARE(folders.at(0).toMap().value(QStringLiteral("hostPath")).toString(), QStringLiteral("/srv/data"));
+        QVERIFY(folders.at(0).toMap().value(QStringLiteral("readOnly")).toBool());
         QVERIFY(spec.value(QStringLiteral("display")).toBool());
         const QString sharing = allItems(form, QStringLiteral("sharingLabel")).first()->property("text").toString();
         QVERIFY(sharing.contains(QStringLiteral("your display")) && sharing.contains(QStringLiteral("home folder (read only)")));
