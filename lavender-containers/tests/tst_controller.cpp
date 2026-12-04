@@ -299,6 +299,38 @@ private Q_SLOTS:
         QVERIFY(ContainersController::compartmentIdFor(QString(100, QLatin1Char('a'))).size() <= 64);
     }
 
+    void aPausedWorkloadOffersOnlyResumeSoStopIsNeverRefusedSilently()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("pause"));
+        QVERIFY(waitFor([&] { return controller.model()->allows(QStringLiteral("web"), QStringLiteral("resume")); }));
+        QVERIFY(!controller.model()->allows(QStringLiteral("web"), QStringLiteral("stop")));
+        const int before = daemon.requests.size();
+        controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
+        QVERIFY(controller.lastResultIsError());
+        QCOMPARE(daemon.requests.size(), before);
+        // Resume, then stop works.
+        controller.perform(QStringLiteral("web"), QStringLiteral("resume"));
+        QVERIFY(waitFor([&] { return controller.model()->allows(QStringLiteral("web"), QStringLiteral("stop")); }));
+    }
+
+    void aSuccessReplyThatLeavesTheStateUnchangedIsShownAsAFailure()
+    {
+        FakeDaemon daemon;
+        daemon.stuckId = QStringLiteral("web");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QVERIFY2(controller.lastResult().contains(QStringLiteral("did not take effect (it is running)")), qPrintable(controller.lastResult()));
+    }
+
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()
     {
         QTemporaryDir runtime;

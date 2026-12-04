@@ -205,6 +205,19 @@ void ContainersController::perform(const QString &id, const QString &action)
             Q_EMIT notification(name, error, true);
         } else if (type == QLatin1String("completed")) {
             const QString state = reply.value(QStringLiteral("state")).toString();
+            // Only a state that plainly contradicts the request counts; an unfamiliar state is shown, not judged.
+            static const QHash<QString, QStringList> contradicting = {
+                {QStringLiteral("start"), {QStringLiteral("exited"), QStringLiteral("stopped"), QStringLiteral("created"), QStringLiteral("configured"), QStringLiteral("shutoff"), QStringLiteral("paused")}},
+                {QStringLiteral("resume"), {QStringLiteral("paused"), QStringLiteral("exited"), QStringLiteral("stopped"), QStringLiteral("shutoff")}},
+                {QStringLiteral("pause"), {QStringLiteral("running"), QStringLiteral("exited"), QStringLiteral("stopped"), QStringLiteral("shutoff")}},
+                {QStringLiteral("stop"), {QStringLiteral("running"), QStringLiteral("paused")}},
+            };
+            if (contradicting.value(verb).contains(state)) {
+                // The provider said yes and the state says otherwise: trust the state.
+                setResult(QStringLiteral("%1: %2 did not take effect (it is %3)").arg(name, verb, state), true);
+                refresh();
+                return;
+            }
             setResult(QStringLiteral("%1: %2 done%3").arg(name, verb, state.isEmpty() ? QString() : QStringLiteral(" (now %1)").arg(state)), false);
         } else {
             // The daemon records failed and unavailable results as events; an invalid request it does not.

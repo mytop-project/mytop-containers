@@ -30,7 +30,8 @@ class DesktopApiTest {
     @Test
     fun actionsFollowTheObservedStateAndNeverGuess() {
         assertEquals(setOf(DesktopAction.STOP, DesktopAction.PAUSE), actionsFor("running"))
-        assertEquals(setOf(DesktopAction.RESUME, DesktopAction.STOP), actionsFor("paused"))
+        assertEquals(setOf(DesktopAction.RESUME), actionsFor("paused"))
+        assertEquals(setOf(DesktopAction.RESUME, DesktopAction.STOP), actionsFor("suspended"))
         assertEquals(setOf(DesktopAction.START), actionsFor("exited"))
         assertEquals(setOf(DesktopAction.START), actionsFor("shutoff"))
         assertTrue(actionsFor(null).isEmpty())
