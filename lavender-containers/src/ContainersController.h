@@ -4,6 +4,8 @@
 #include "WorkloadModel.h"
 
 #include <QObject>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QProcess>
 #include <QTimer>
 #include <functional>
@@ -24,6 +26,7 @@ class ContainersController : public QObject
     Q_PROPERTY(QString lastResult READ lastResult NOTIFY lastResultChanged)
     Q_PROPERTY(bool lastResultIsError READ lastResultIsError NOTIFY lastResultChanged)
     Q_PROPERTY(QString viewerCommand READ viewerCommand WRITE setViewerCommand NOTIFY viewerCommandChanged)
+    Q_PROPERTY(int shutdownTimeoutMs READ shutdownTimeoutMs WRITE setShutdownTimeoutMs NOTIFY shutdownTimeoutChanged)
     Q_PROPERTY(bool creating READ creating NOTIFY creatingChanged)
     Q_PROPERTY(QString agentCommand READ agentCommand WRITE setAgentCommand NOTIFY agentCommandChanged)
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
@@ -45,6 +48,8 @@ public:
     /// The viewer helper to run. Empty means `mytop-view-compartment` from PATH.
     QString viewerCommand() const;
     void setViewerCommand(const QString &command);
+    int shutdownTimeoutMs() const;
+    void setShutdownTimeoutMs(int timeout);
     bool creating() const;
     /// The daemon's command line tool. Empty means `mytop-container-agent` from PATH.
     QString agentCommand() const;
@@ -76,6 +81,7 @@ Q_SIGNALS:
     void isolationChanged();
     void lastResultChanged();
     void creatingChanged();
+    void shutdownTimeoutChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
     void validationChanged();
@@ -84,6 +90,12 @@ Q_SIGNALS:
 private:
     void setConnected(bool connected, const QString &error);
     bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);
+    struct PendingShutdown {
+        QString instanceId;
+        QString name;
+        QElapsedTimer since;
+    };
+    void evaluateShutdowns();
     void setResult(const QString &text, bool isError);
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();
@@ -101,6 +113,8 @@ private:
     QString m_viewerCommand;
     QString m_agentCommand;
     bool m_creating = false;
+    int m_shutdownTimeoutMs = 90000;
+    QHash<QString, PendingShutdown> m_shutdowns;
     QVariantMap m_isolation;
     QVariantMap m_validation;
 };

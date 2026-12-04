@@ -199,6 +199,39 @@ private Q_SLOTS:
         delete view;
     }
 
+    void aRequestedVmShutdownShowsInTheRowAndNeverAsStopped()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        QTest::qWait(300);
+        QStringList visible;
+        for (QQuickItem *label : allItems(view, QStringLiteral("feedbackLabel"))) {
+            if (label->isVisible()) visible << label->property("text").toString();
+        }
+        QCOMPARE(visible, QStringList{QStringLiteral("Shutdown requested")});
+        daemon.setState(QStringLiteral("win"), QStringLiteral("shutoff"));
+        controller.refresh();
+        QTest::qWait(300);
+        visible.clear();
+        for (QQuickItem *label : allItems(view, QStringLiteral("feedbackLabel"))) {
+            if (label->isVisible()) visible << label->property("text").toString();
+        }
+        QCOMPARE(visible, QStringList{QStringLiteral("Stopped")});
+        delete view;
+    }
+
     void aFailedActionShowsTheDaemonsReasonInTheView()
     {
         FakeDaemon daemon;
