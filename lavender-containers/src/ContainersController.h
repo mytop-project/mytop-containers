@@ -24,6 +24,7 @@ class ContainersController : public QObject
     Q_PROPERTY(QString lastResult READ lastResult NOTIFY lastResultChanged)
     Q_PROPERTY(bool lastResultIsError READ lastResultIsError NOTIFY lastResultChanged)
     Q_PROPERTY(QString viewerCommand READ viewerCommand WRITE setViewerCommand NOTIFY viewerCommandChanged)
+    Q_PROPERTY(QVariantMap creation READ creation NOTIFY creationChanged)
     Q_PROPERTY(bool creating READ creating NOTIFY creatingChanged)
     Q_PROPERTY(QString agentCommand READ agentCommand WRITE setAgentCommand NOTIFY agentCommandChanged)
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
@@ -45,6 +46,7 @@ public:
     /// The viewer helper to run. Empty means `mytop-view-compartment` from PATH.
     QString viewerCommand() const;
     void setViewerCommand(const QString &command);
+    QVariantMap creation() const;
     bool creating() const;
     /// The daemon's command line tool. Empty means `mytop-container-agent` from PATH.
     QString agentCommand() const;
@@ -63,6 +65,12 @@ public:
     Q_INVOKABLE void openViewer(const QString &id, const QString &which);
     /// Validates the spec with the daemon, then runs its own `integrated-create` and reloads the inventory. Result in lastResult.
     Q_INVOKABLE void createContainer(const QString &name, const QString &specJson);
+    /// A separate computer. Definition, enrollment and the inventory refresh are reported as three outcomes in `creation`.
+    Q_INVOKABLE void createVm(const QString &name, const QString &specJson);
+    /// After a definition that was not enrolled or not reloaded: repeats only the failed steps for the SAME VM. Never defines again.
+    Q_INVOKABLE void retryEnrollment();
+    /// Where a new VM disk named `name` would be created: under the user's data directory, never a system path.
+    Q_INVOKABLE QString defaultDiskPath(const QString &name) const;
     Q_INVOKABLE void loadIsolation(const QString &id);
     /// Writes the spec where the daemon reads staged specs, then asks the daemon to validate it. kind is vm or container.
     Q_INVOKABLE bool validateSpec(const QString &kind, const QString &name, const QString &specJson);
@@ -76,6 +84,7 @@ Q_SIGNALS:
     void isolationChanged();
     void lastResultChanged();
     void creatingChanged();
+    void creationChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
     void validationChanged();
@@ -84,6 +93,15 @@ Q_SIGNALS:
 private:
     void setConnected(bool connected, const QString &error);
     bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);
+    using AgentDone = std::function<void(const QJsonObject &reply, const QString &errorText, bool ok)>;
+    QString agentPath() const;
+    void runAgent(const QStringList &arguments, AgentDone done);
+    /// status is ok, rejected, missing or error.
+    void reloadAndVerify(const QString &id, const QString &instanceId, std::function<void(const QString &status, const QString &text)> done);
+    void enrollAndReload();
+    void updateCreation(const QVariantMap &changes);
+    void saveCreation() const;
+    static QString stateFile();
     void setResult(const QString &text, bool isError);
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();
@@ -101,6 +119,7 @@ private:
     QString m_viewerCommand;
     QString m_agentCommand;
     bool m_creating = false;
+    QVariantMap m_creation;
     QVariantMap m_isolation;
     QVariantMap m_validation;
 };

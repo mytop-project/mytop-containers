@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
@@ -13,6 +14,11 @@ ContainersController::ContainersController(QObject *parent)
 {
     m_timer.setInterval(3000);
     connect(&m_timer, &QTimer::timeout, this, &ContainersController::refresh);
+    // A VM that was defined but not finished enrolling survives closing Settings: reopening shows its UUID and the retry.
+    QFile pending(stateFile());
+    if (pending.open(QIODevice::ReadOnly)) {
+        m_creation = QJsonDocument::fromJson(pending.readAll()).object().toVariantMap();
+    }
 }
 
 WorkloadModel *ContainersController::model() const
@@ -370,6 +376,100 @@ QString ContainersController::compartmentIdFor(const QString &name)
     return id.left(64);
 }
 
+QVariantMap ContainersController::creation() const
+{
+    return m_creation;
+}
+
+QString ContainersController::stateFile()
+{
+    QString base = QString::fromUtf8(qgetenv("XDG_STATE_HOME"));
+    if (base.isEmpty()) {
+        base = QDir::homePath() + QStringLiteral("/.local/state");
+    }
+    return base + QStringLiteral("/lavender-containers/pending-creation.json");
+}
+
+void ContainersController::saveCreation() const
+{
+    const QString path = stateFile();
+    // Only an unfinished creation is worth keeping: it holds the UUID of a VM that exists but is not managed yet.
+    if (!m_creation.value(QStringLiteral("retryable")).toBool()) {
+        QFile::remove(path);
+        return;
+    }
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        file.write(QJsonDocument(QJsonObject::fromVariantMap(m_creation)).toJson(QJsonDocument::Compact));
+    }
+}
+
+void ContainersController::updateCreation(const QVariantMap &changes)
+{
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        m_creation.insert(it.key(), it.value());
+    }
+    saveCreation();
+    Q_EMIT creationChanged();
+}
+
+QString ContainersController::agentPath() const
+{
+    return m_agentCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : m_agentCommand;
+}
+
+void ContainersController::runAgent(const QStringList &arguments, AgentDone done)
+{
+    const QString agent = agentPath();
+    if (agent.isEmpty()) {
+        done({}, QStringLiteral("the container agent command is not installed."), false);
+        return;
+    }
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::errorOccurred, this, [process, done](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+            done({}, QStringLiteral("the container agent could not be started."), false);
+        }
+    });
+    connect(process, &QProcess::finished, this, [process, done](int exitCode, QProcess::ExitStatus status) {
+        // The tool prints the daemon's own reply as its last line of output; failures go to stderr.
+        const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
+        const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
+        const QString errorText = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        done(reply, errorText, exitCode == 0 && status == QProcess::NormalExit);
+    });
+    process->start(agent, arguments);
+}
+
+void ContainersController::reloadAndVerify(const QString &id, const QString &instanceId, std::function<void(const QString &, const QString &)> done)
+{
+    m_client.request(QStringLiteral("reload-inventory"), [id, instanceId, done](const QJsonObject &reply, const QString &error) {
+        if (!error.isEmpty()) {
+            done(QStringLiteral("error"), error);
+            return;
+        }
+        if (reply.value(QStringLiteral("type")).toString() == QLatin1String("rejected")) {
+            done(QStringLiteral("rejected"), reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon rejected the inventory.")));
+            return;
+        }
+        const QJsonArray compartments = reply.value(QStringLiteral("compartments")).toArray();
+        for (const QJsonValue &value : compartments) {
+            const QJsonObject item = value.toObject();
+            if (item.value(QStringLiteral("id")).toString() == id
+                && item.value(QStringLiteral("runtime")).toObject().value(QStringLiteral("instanceId")).toString() == instanceId) {
+                done(QStringLiteral("ok"), QString());
+                return;
+            }
+        }
+        // A reload that does not list the new workload changed nothing: that is not a success.
+        done(QStringLiteral("missing"), QStringLiteral("The daemon reloaded its list but it does not include the new workload."));
+    });
+}
+
 void ContainersController::createContainer(const QString &name, const QString &specJson)
 {
     if (m_creating) {
@@ -377,7 +477,7 @@ void ContainersController::createContainer(const QString &name, const QString &s
     }
     m_creating = true;
     Q_EMIT creatingChanged();
-    setResult(QStringLiteral("Checking %1\u2026").arg(name), false);
+    setResult(QStringLiteral("Checking %1…").arg(name), false);
     auto finishCreate = [this](const QString &text, bool isError) {
         m_creating = false;
         Q_EMIT creatingChanged();
@@ -390,52 +490,138 @@ void ContainersController::createContainer(const QString &name, const QString &s
             finishCreate(QStringLiteral("%1 was not created: %2").arg(name, problems.join(QLatin1Char(' '))), true);
             return;
         }
-        const QString agent = m_agentCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : m_agentCommand;
-        if (agent.isEmpty()) {
-            finishCreate(QStringLiteral("%1 was not created: the container agent command is not installed.").arg(name), true);
-            return;
-        }
-        setResult(QStringLiteral("Creating %1\u2026").arg(name), false);
-        auto *process = new QProcess(this);
+        setResult(QStringLiteral("Creating %1…").arg(name), false);
         const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
-        connect(process, &QProcess::errorOccurred, this, [process, name, finishCreate](QProcess::ProcessError error) {
-            if (error == QProcess::FailedToStart) {
-                finishCreate(QStringLiteral("%1 was not created: the container agent could not be started.").arg(name), true);
-                process->deleteLater();
-            }
-        });
-        connect(process, &QProcess::finished, this, [this, process, name, finishCreate](int, QProcess::ExitStatus) {
-            // The tool prints the daemon's own reply as its last line; read what it says rather than the exit code alone.
-            const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
-            const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
-            process->deleteLater();
-            if (reply.contains(QStringLiteral("containerId"))) {
-                const QStringList shares = [&] {
-                    QStringList list;
-                    for (const QJsonValue &value : reply.value(QStringLiteral("shares")).toArray()) {
-                        list << value.toString();
-                    }
-                    return list;
-                }();
-                // Make the daemon read the new inventory entry, then show it.
-                m_client.request(QStringLiteral("reload-inventory"), [finishCreate, name, shares](const QJsonObject &, const QString &error) {
-                    QString text = QStringLiteral("Created %1. It shares: %2.").arg(name, shares.isEmpty() ? QStringLiteral("nothing you did not choose") : shares.join(QStringLiteral(", ")));
-                    if (!error.isEmpty()) {
-                        text += QStringLiteral(" The daemon could not reload its list: ") + error;
-                    }
-                    finishCreate(text, !error.isEmpty());
-                });
+        runAgent({QStringLiteral("integrated-create"), staged, compartmentIdFor(name)}, [this, name, finishCreate](const QJsonObject &reply, const QString &errorText, bool) {
+            if (!reply.contains(QStringLiteral("containerId"))) {
+                QStringList reasons;
+                for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                    reasons << value.toString();
+                }
+                if (reasons.isEmpty()) {
+                    reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The container agent did not report why.") : errorText);
+                }
+                finishCreate(QStringLiteral("%1 was not created: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
                 return;
             }
-            QStringList reasons;
-            for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
-                reasons << value.toString();
+            QStringList shares;
+            for (const QJsonValue &value : reply.value(QStringLiteral("shares")).toArray()) {
+                shares << value.toString();
             }
-            if (reasons.isEmpty()) {
-                reasons << reply.value(QStringLiteral("reason")).toString(QStringLiteral("The container agent did not report why."));
-            }
-            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+            const QString instance = reply.value(QStringLiteral("containerId")).toString();
+            reloadAndVerify(compartmentIdFor(name), instance, [name, shares, finishCreate](const QString &status, const QString &text) {
+                if (status == QLatin1String("ok")) {
+                    finishCreate(QStringLiteral("Created %1. It shares: %2.").arg(name, shares.isEmpty() ? QStringLiteral("nothing you did not choose") : shares.join(QStringLiteral(", "))), false);
+                } else {
+                    finishCreate(QStringLiteral("%1 exists but is not managed yet: the daemon did not take it into its list (%2).").arg(name, text), true);
+                }
+            });
         });
-        process->start(agent, {QStringLiteral("integrated-create"), staged, compartmentIdFor(name)});
     });
+}
+
+void ContainersController::createVm(const QString &name, const QString &specJson)
+{
+    if (m_creating) {
+        return;
+    }
+    m_creating = true;
+    Q_EMIT creatingChanged();
+    m_creation = QVariantMap{{QStringLiteral("kind"), QStringLiteral("vm")}, {QStringLiteral("name"), name}, {QStringLiteral("id"), compartmentIdFor(name)},
+                             {QStringLiteral("uuid"), QString()}, {QStringLiteral("define"), QStringLiteral("pending")}, {QStringLiteral("enroll"), QStringLiteral("pending")},
+                             {QStringLiteral("inventory"), QStringLiteral("pending")}, {QStringLiteral("retryable"), false}, {QStringLiteral("disks"), QStringList()}};
+    Q_EMIT creationChanged();
+    setResult(QStringLiteral("Checking %1…").arg(name), false);
+    startValidation(QStringLiteral("vm"), name, specJson, [this, name](bool ok) {
+        if (!ok) {
+            const QStringList problems = m_validation.value(QStringLiteral("problems")).toStringList();
+            updateCreation({{QStringLiteral("define"), QStringLiteral("refused")}});
+            m_creating = false;
+            Q_EMIT creatingChanged();
+            setResult(QStringLiteral("%1 was not defined: %2").arg(name, problems.join(QLatin1Char(' '))), true);
+            return;
+        }
+        setResult(QStringLiteral("Defining %1…").arg(name), false);
+        const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
+        runAgent({QStringLiteral("vm-define"), staged}, [this, name](const QJsonObject &reply, const QString &errorText, bool) {
+            const QString uuid = reply.value(QStringLiteral("uuid")).toString();
+            if (uuid.isEmpty()) {
+                QStringList reasons;
+                for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                    reasons << value.toString();
+                }
+                if (reasons.isEmpty()) {
+                    reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The container agent did not report why.") : errorText);
+                }
+                updateCreation({{QStringLiteral("define"), QStringLiteral("failed")}});
+                m_creating = false;
+                Q_EMIT creatingChanged();
+                setResult(QStringLiteral("%1 was not defined: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+                return;
+            }
+            QStringList disks;
+            for (const QJsonValue &value : reply.value(QStringLiteral("createdDisks")).toArray()) {
+                disks << value.toString();
+            }
+            // From here the VM exists. Whatever happens next, its UUID is kept and shown.
+            updateCreation({{QStringLiteral("uuid"), uuid}, {QStringLiteral("define"), QStringLiteral("ok")}, {QStringLiteral("disks"), disks}, {QStringLiteral("retryable"), true}});
+            enrollAndReload();
+        });
+    });
+}
+
+void ContainersController::enrollAndReload()
+{
+    const QString id = m_creation.value(QStringLiteral("id")).toString();
+    const QString name = m_creation.value(QStringLiteral("name")).toString();
+    const QString uuid = m_creation.value(QStringLiteral("uuid")).toString();
+    auto reload = [this, id, name, uuid]() {
+        reloadAndVerify(id, uuid, [this, name, uuid](const QString &status, const QString &text) {
+            m_creating = false;
+            Q_EMIT creatingChanged();
+            if (status == QLatin1String("ok")) {
+                updateCreation({{QStringLiteral("inventory"), QStringLiteral("ok")}, {QStringLiteral("retryable"), false}});
+                setResult(QStringLiteral("%1 was defined, enrolled and is in the daemon's list. VM ID: %2").arg(name, uuid), false);
+            } else {
+                updateCreation({{QStringLiteral("inventory"), status}, {QStringLiteral("retryable"), true}});
+                setResult(QStringLiteral("%1 is defined (VM ID %2) and enrolled, but the daemon's list was not refreshed: %3 You can retry; nothing is defined again.").arg(name, uuid, text), true);
+            }
+            refresh();
+        });
+    };
+    if (m_creation.value(QStringLiteral("enroll")).toString() == QLatin1String("ok")) {
+        reload();
+        return;
+    }
+    setResult(QStringLiteral("Enrolling %1…").arg(name), false);
+    runAgent({QStringLiteral("enroll"), id, name, QStringLiteral("LIBVIRT_QEMU_SESSION"), uuid}, [this, name, uuid, reload](const QJsonObject &, const QString &errorText, bool ok) {
+        if (!ok) {
+            m_creating = false;
+            Q_EMIT creatingChanged();
+            updateCreation({{QStringLiteral("enroll"), QStringLiteral("failed")}, {QStringLiteral("retryable"), true}});
+            setResult(QStringLiteral("%1 is defined (VM ID %2) but not enrolled: %3 You can retry enrollment; nothing is defined again and your disks are untouched.").arg(name, uuid, errorText.isEmpty() ? QStringLiteral("the agent gave no reason.") : errorText), true);
+            return;
+        }
+        updateCreation({{QStringLiteral("enroll"), QStringLiteral("ok")}});
+        reload();
+    });
+}
+
+void ContainersController::retryEnrollment()
+{
+    if (m_creating || !m_creation.value(QStringLiteral("retryable")).toBool() || m_creation.value(QStringLiteral("uuid")).toString().isEmpty()) {
+        return;
+    }
+    m_creating = true;
+    Q_EMIT creatingChanged();
+    enrollAndReload();
+}
+
+QString ContainersController::defaultDiskPath(const QString &name) const
+{
+    QString base = QString::fromUtf8(qgetenv("XDG_DATA_HOME"));
+    if (base.isEmpty()) {
+        base = QDir::homePath() + QStringLiteral("/.local/share");
+    }
+    return base + QStringLiteral("/lavender-containers/disks/") + name + QStringLiteral(".qcow2");
 }

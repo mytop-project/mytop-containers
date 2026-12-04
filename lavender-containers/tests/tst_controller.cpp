@@ -244,6 +244,7 @@ private Q_SLOTS:
         FakeDaemon daemon;
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
+        daemon.enroll(QStringLiteral("box"), QStringLiteral("x"));
         controller.setAgentCommand(agentScript(dir, QStringLiteral("{\"compartmentId\":\"box\",\"containerId\":\"x\",\"shares\":[\"your display\"],\"notes\":[]}")));
         controller.createContainer(QStringLiteral("box"), QStringLiteral("{\"name\":\"box\",\"image\":\"fedora:latest\"}"));
         QVERIFY(controller.creating());
@@ -329,6 +330,202 @@ private Q_SLOTS:
         controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
         QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
         QVERIFY2(controller.lastResult().contains(QStringLiteral("did not take effect (it is running)")), qPrintable(controller.lastResult()));
+    }
+
+    static const QString Uuid() { return QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"); }
+
+    struct VmRig {
+        QTemporaryDir dir;
+        QTemporaryDir state;
+        QString log;
+        QString failFlag;
+        QString script;
+    };
+
+    // Stands in for the agent's vm-define and enroll verbs. Records every call; enrollment fails while the flag file exists.
+    static void prepareVmRig(VmRig &rig)
+    {
+        rig.log = rig.dir.path() + QStringLiteral("/log.txt");
+        rig.failFlag = rig.dir.path() + QStringLiteral("/fail");
+        qputenv("LAVENDER_TEST_LOG", rig.log.toUtf8());
+        qputenv("LAVENDER_TEST_ENROLL_FAIL", rig.failFlag.toUtf8());
+        qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
+        rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
+        QFile file(rig.script);
+        file.open(QIODevice::WriteOnly);
+        file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
+                              "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
+                              "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
+                              "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static int callsTo(const VmRig &rig, const QString &verb)
+    {
+        QFile file(rig.log);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return 0;
+        }
+        int count = 0;
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            count += line.startsWith(verb.toUtf8() + ' ');
+        }
+        return count;
+    }
+
+    void aVmIsDefinedEnrolledAndListedAsThreeSeparateOutcomes()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        const QVariantMap creation = controller.creation();
+        QCOMPARE(creation.value(QStringLiteral("define")).toString(), QStringLiteral("ok"));
+        QCOMPARE(creation.value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
+        QCOMPARE(creation.value(QStringLiteral("inventory")).toString(), QStringLiteral("ok"));
+        QCOMPARE(creation.value(QStringLiteral("uuid")).toString(), Uuid());
+        QVERIFY(controller.lastResult().contains(Uuid()));
+        QVERIFY(!controller.lastResultIsError());
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 1);
+        QVERIFY(!QFile::exists(rig.state.path() + QStringLiteral("/lavender-containers/pending-creation.json")));
+    }
+
+    void aFailedEnrollmentKeepsTheUuidAndIsRetriedWithoutDefiningAgain()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        QFile(rig.failFlag).open(QIODevice::WriteOnly);
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("failed"));
+        QCOMPARE(controller.creation().value(QStringLiteral("uuid")).toString(), Uuid());
+        QVERIFY(controller.creation().value(QStringLiteral("retryable")).toBool());
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(Uuid()));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("boom")));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("disks are untouched")));
+
+        // Reopen Settings: a new controller still knows the VM and offers the retry.
+        {
+            ContainersController reopened;
+            QCOMPARE(reopened.creation().value(QStringLiteral("uuid")).toString(), Uuid());
+            QVERIFY(reopened.creation().value(QStringLiteral("retryable")).toBool());
+        }
+        QFile::remove(rig.failFlag);
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        controller.retryEnrollment();
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("inventory")).toString(), QStringLiteral("ok"));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 2);
+        QVERIFY(!QFile::exists(rig.state.path() + QStringLiteral("/lavender-containers/pending-creation.json")));
+    }
+
+    void aRejectedReloadIsASeparateFailureAndTheRetryOnlyReloads()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        daemon.reloadRejects = QStringLiteral("The inventory is invalid.");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("inventory")).toString(), QStringLiteral("rejected"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("The inventory is invalid.")));
+        daemon.reloadRejects.clear();
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        controller.retryEnrollment();
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("inventory")).toString(), QStringLiteral("ok"));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 1);
+    }
+
+    void aReloadThatDoesNotListTheNewVmIsNotASuccess()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("inventory")).toString(), QStringLiteral("missing"));
+        QVERIFY(controller.lastResultIsError());
+    }
+
+    void aDefinitionTheDaemonRefusesCreatesNothing()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("bad"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("refused"));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+        QVERIFY(controller.lastResultIsError());
+    }
+
+    void theSameVmIdShowsInTheListAfterReopening()
+    {
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        for (int round = 0; round < 2; ++round) {
+            ContainersController controller;
+            controller.setSocketPath(daemon.socketPath());
+            controller.refresh();
+            QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+            QCOMPARE(controller.model()->data(controller.model()->index(3, 0), WorkloadModel::InstanceIdRole).toString(), Uuid());
+        }
+    }
+
+    void aContainerWhoseReloadIsRejectedOrDoesNotListItIsNotReportedCreated()
+    {
+        for (const QString &mode : {QStringLiteral("rejected"), QStringLiteral("unlisted")}) {
+            QTemporaryDir runtime;
+            qputenv("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+            QTemporaryDir dir;
+            qputenv("LAVENDER_TEST_OUT", (dir.path() + QStringLiteral("/out.txt")).toUtf8());
+            FakeDaemon daemon;
+            if (mode == QLatin1String("rejected")) {
+                daemon.reloadRejects = QStringLiteral("stale inventory");
+            }
+            ContainersController controller;
+            controller.setSocketPath(daemon.socketPath());
+            controller.setAgentCommand(agentScript(dir, QStringLiteral("{\"compartmentId\":\"box\",\"containerId\":\"x\",\"shares\":[],\"notes\":[]}")));
+            controller.createContainer(QStringLiteral("box"), QStringLiteral("{}"));
+            QVERIFY(waitFor([&] { return !controller.creating(); }));
+            QVERIFY2(controller.lastResultIsError(), qPrintable(mode));
+            QVERIFY2(controller.lastResult().contains(QStringLiteral("not managed yet")), qPrintable(controller.lastResult()));
+            QVERIFY(!controller.lastResult().startsWith(QStringLiteral("Created")));
+        }
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

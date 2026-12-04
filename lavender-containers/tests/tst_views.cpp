@@ -4,7 +4,10 @@
 
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QDir>
+#include <QFile>
 #include <QJSValue>
+#include <QTemporaryDir>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -197,6 +200,55 @@ private Q_SLOTS:
         const QString result = allItems(view, QStringLiteral("resultLabel")).first()->property("text").toString();
         QVERIFY2(result.contains(QStringLiteral("done")), qPrintable(result));
         delete view;
+    }
+
+    void theCreationPanelShowsThreeOutcomesTheUuidAndTheRetry()
+    {
+        QTemporaryDir state;
+        qputenv("XDG_STATE_HOME", state.path().toUtf8());
+        QDir().mkpath(state.path() + QStringLiteral("/lavender-containers"));
+        QFile file(state.path() + QStringLiteral("/lavender-containers/pending-creation.json"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("{\"kind\":\"vm\",\"name\":\"vm1\",\"id\":\"vm1\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"define\":\"ok\",\"enroll\":\"failed\",\"inventory\":\"pending\",\"retryable\":true}");
+        file.close();
+        ContainersController controller;
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreationStatus {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QCOMPARE(allItems(view, QStringLiteral("defineLabel")).first()->property("text").toString(), QStringLiteral("Defined: done"));
+        QCOMPARE(allItems(view, QStringLiteral("enrollLabel")).first()->property("text").toString(), QStringLiteral("Enrolled: failed"));
+        QCOMPARE(allItems(view, QStringLiteral("inventoryLabel")).first()->property("text").toString(), QStringLiteral("In the daemon's list: not yet"));
+        QCOMPARE(allItems(view, QStringLiteral("uuidLabel")).first()->property("text").toString(), QStringLiteral("VM ID: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"));
+        QVERIFY(allItems(view, QStringLiteral("retryButton")).first()->isVisible());
+        delete view;
+    }
+
+    void theVmFormBuildsASpecWithItsOwnDiskAndWindowsRequirements()
+    {
+        ContainersController controller;
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateVmForm {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(form);
+        host(window, form);
+        allItems(form, QStringLiteral("vmNameField")).first()->setProperty("text", QStringLiteral("win"));
+        allItems(form, QStringLiteral("guestBox")).first()->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY(form->property("valid").toBool());
+        const QVariantMap spec = toMap(form->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("guest")).toString(), QStringLiteral("WINDOWS_11"));
+        QVERIFY(spec.value(QStringLiteral("tpm")).toBool());
+        const QVariantList disks = spec.value(QStringLiteral("disks")).toList();
+        QCOMPARE(disks.size(), 1);
+        QVERIFY(disks.at(0).toMap().value(QStringLiteral("path")).toString().endsWith(QStringLiteral("/lavender-containers/disks/win.qcow2")));
+        QCOMPARE(disks.at(0).toMap().value(QStringLiteral("createSizeGiB")).toInt(), 32);
+        QSignalSpy submitted(form, SIGNAL(submitted(QVariant)));
+        QVERIFY(QMetaObject::invokeMethod(allItems(form, QStringLiteral("vmCreateButton")).first(), "clicked"));
+        QCOMPARE(submitted.count(), 1);
+        delete form;
     }
 
     void aFailedActionShowsTheDaemonsReasonInTheView()

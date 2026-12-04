@@ -29,6 +29,8 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/WorkloadList.qml
         qml/IsolationView.qml
         qml/CreateContainerForm.qml
+        qml/CreateVmForm.qml
+        qml/CreationStatus.qml
 )
 
 # The QML module plugin that `import Lavender.Containers` loads in the applet and the settings module.
