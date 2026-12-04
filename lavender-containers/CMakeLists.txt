@@ -37,7 +37,8 @@ install(TARGETS lavendercontainers LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(TARGETS lavendercontainersplugin LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/qml/Lavender/Containers)
 install(FILES plugin/qmldir DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/qml/Lavender/Containers)
 install(DIRECTORY plasmoid/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/plasmoids/org.lavender.containers)
-install(DIRECTORY kcm/contents kcm/metadata.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
+install(DIRECTORY kcm/contents DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
+install(FILES kcm/metadata.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kcms/kcm_lavender_containers)
 
 # The Settings module needs a compiled KCM plugin; Plasma 6 does not load a data-only package. It needs the KDE
 # Frameworks, so it is opt in: the headless tests below do not.
