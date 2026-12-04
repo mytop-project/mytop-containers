@@ -50,7 +50,7 @@ internal fun compartmentStatuses(inventory: List<Compartment>, observe: Boolean)
 
 private fun observeProviderStates(backend: CompartmentBackend, instances: Set<String>): Map<CompartmentRuntime, String> {
     val command = when (backend) {
-        CompartmentBackend.ROOTLESS_PODMAN -> localPodmanCommand(
+        CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER -> localPodmanCommand(
             listOf("ps", "--all", "--no-trunc", "--format", "{{.ID}} {{.State}}") +
                 instances.map { "--filter=id=$it" },
         )

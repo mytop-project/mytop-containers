@@ -1,0 +1,212 @@
+#include "ContainersController.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QRegularExpression>
+
+ContainersController::ContainersController(QObject *parent)
+    : QObject(parent)
+{
+    m_timer.setInterval(3000);
+    connect(&m_timer, &QTimer::timeout, this, &ContainersController::refresh);
+}
+
+WorkloadModel *ContainersController::model() const
+{
+    return const_cast<WorkloadModel *>(&m_model);
+}
+
+bool ContainersController::connected() const
+{
+    return m_connected;
+}
+
+QString ContainersController::error() const
+{
+    return m_error;
+}
+
+int ContainersController::runningCount() const
+{
+    return m_running;
+}
+
+QString ContainersController::socketPath() const
+{
+    return m_client.socketPath();
+}
+
+void ContainersController::setSocketPath(const QString &path)
+{
+    if (path != m_client.socketPath()) {
+        m_client.setSocketPath(path);
+        Q_EMIT socketPathChanged();
+    }
+}
+
+int ContainersController::pollIntervalMs() const
+{
+    return m_timer.interval();
+}
+
+void ContainersController::setPollIntervalMs(int interval)
+{
+    if (interval >= 250 && interval != m_timer.interval()) {
+        m_timer.setInterval(interval);
+        Q_EMIT pollIntervalChanged();
+    }
+}
+
+QVariantMap ContainersController::isolation() const
+{
+    return m_isolation;
+}
+
+QVariantMap ContainersController::validation() const
+{
+    return m_validation;
+}
+
+void ContainersController::startPolling()
+{
+    m_timer.start();
+    refresh();
+}
+
+void ContainersController::stopPolling()
+{
+    m_timer.stop();
+}
+
+void ContainersController::setConnected(bool connected, const QString &error)
+{
+    if (m_connected != connected) {
+        m_connected = connected;
+        Q_EMIT connectedChanged();
+    }
+    if (m_error != error) {
+        m_error = error;
+        Q_EMIT errorChanged();
+    }
+}
+
+void ContainersController::refresh()
+{
+    if (m_refreshing) {
+        return;
+    }
+    m_refreshing = true;
+    QString command = QStringLiteral("desktop-snapshot");
+    if (m_cursor >= 0) {
+        command += QLatin1Char(' ') + QString::number(m_cursor);
+    }
+    m_client.request(command, [this](const QJsonObject &reply, const QString &error) {
+        m_refreshing = false;
+        if (!error.isEmpty()) {
+            // Keep what was last shown; say that it may be stale.
+            setConnected(false, error);
+            return;
+        }
+        setConnected(true, QString());
+        m_model.setWorkloads(reply.value(QStringLiteral("workloads")).toArray());
+        const int running = m_model.runningCount();
+        if (running != m_running) {
+            m_running = running;
+            Q_EMIT runningCountChanged();
+        }
+        const bool first = m_cursor < 0;
+        m_cursor = reply.value(QStringLiteral("cursor")).toInteger(0);
+        if (!first && !reply.value(QStringLiteral("reset")).toBool()) {
+            handleEvents(reply.value(QStringLiteral("events")).toArray());
+        }
+    });
+}
+
+void ContainersController::handleEvents(const QJsonArray &events)
+{
+    for (const QJsonValue &value : events) {
+        const QJsonObject event = value.toObject();
+        const QString name = event.value(QStringLiteral("name")).toString();
+        const QString kind = event.value(QStringLiteral("kind")).toString();
+        const QString to = event.value(QStringLiteral("to")).toString();
+        if (kind == QLatin1String("STATE_CHANGED")) {
+            Q_EMIT notification(name, event.value(QStringLiteral("from")).toString() + QStringLiteral(" → ") + to, to == QLatin1String("crashed"));
+        } else if (kind == QLatin1String("APPEARED")) {
+            Q_EMIT notification(name, QStringLiteral("Added to your containers and VMs"), false);
+        } else if (kind == QLatin1String("REMOVED")) {
+            Q_EMIT notification(name, QStringLiteral("Removed"), false);
+        } else if (kind == QLatin1String("OPERATION_FAILED")) {
+            Q_EMIT notification(name, event.value(QStringLiteral("message")).toString(), true);
+        }
+    }
+}
+
+void ContainersController::perform(const QString &id, const QString &action)
+{
+    const QString verb = action.toLower();
+    if (!m_model.allows(id, verb)) {
+        Q_EMIT notification(id, QStringLiteral("That action is not available in the current state."), true);
+        return;
+    }
+    const QString instance = m_model.workload(id).value(QStringLiteral("instanceId")).toString();
+    m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id](const QJsonObject &reply, const QString &error) {
+        if (!error.isEmpty()) {
+            Q_EMIT notification(id, error, true);
+        } else if (reply.value(QStringLiteral("type")).toString() == QLatin1String("invalid")) {
+            // The daemon records failed and unavailable results itself; an invalid request it does not.
+            Q_EMIT notification(id, reply.value(QStringLiteral("reason")).toString(), true);
+        }
+        refresh();
+    }, 35000);
+}
+
+void ContainersController::loadIsolation(const QString &id)
+{
+    const QJsonObject item = m_model.workload(id);
+    if (item.isEmpty()) {
+        return;
+    }
+    m_client.request(QStringLiteral("desktop-isolation %1 %2").arg(id, item.value(QStringLiteral("instanceId")).toString()),
+                     [this](const QJsonObject &reply, const QString &error) {
+                         m_isolation = error.isEmpty() ? reply.toVariantMap()
+                                                       : QVariantMap{{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), error}};
+                         Q_EMIT isolationChanged();
+                     });
+}
+
+QString ContainersController::stagingDirectory()
+{
+    return QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + QStringLiteral("/mytop-container-agent/specs");
+}
+
+bool ContainersController::validateSpec(const QString &kind, const QString &name, const QString &specJson)
+{
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"));
+    auto fail = [this](const QString &problem) {
+        m_validation = QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{problem}}};
+        Q_EMIT validationChanged();
+        return false;
+    };
+    if ((kind != QLatin1String("vm") && kind != QLatin1String("container")) || !plain.match(name).hasMatch()) {
+        return fail(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores."));
+    }
+    const QString directory = stagingDirectory();
+    if (qgetenv("XDG_RUNTIME_DIR").isEmpty() || !QDir().mkpath(directory)) {
+        return fail(QStringLiteral("Cannot prepare the spec staging directory."));
+    }
+    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    QFile file(directory + QLatin1Char('/') + name + QStringLiteral(".json"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return fail(QStringLiteral("Cannot write the staged spec."));
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    file.write(specJson.toUtf8());
+    file.close();
+    m_client.request(QStringLiteral("desktop-validate %1 %2").arg(kind, name), [this](const QJsonObject &reply, const QString &error) {
+        m_validation = error.isEmpty() ? reply.toVariantMap()
+                                       : QVariantMap{{QStringLiteral("ok"), false}, {QStringLiteral("problems"), QStringList{error}}};
+        Q_EMIT validationChanged();
+    });
+    return true;
+}

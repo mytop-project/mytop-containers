@@ -8,7 +8,12 @@ import kotlinx.serialization.Serializable
 sealed interface EngineInfoReply {
     @Serializable
     @SerialName("info")
-    data class Info(val observations: EngineFeatures, val controllersRead: Boolean) : EngineInfoReply
+    data class Info(
+        val observations: EngineFeatures,
+        val controllersRead: Boolean,
+        /** The compartment kinds this daemon manages. Sent only to clients that declared support; null means not stated. */
+        val compartmentKinds: List<CompartmentBackend>? = null,
+    ) : EngineInfoReply
 
     @Serializable
     @SerialName("unavailable")

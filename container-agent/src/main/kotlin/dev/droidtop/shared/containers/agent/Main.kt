@@ -1,6 +1,8 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.ComposeProjectsReply
+import dev.droidtop.shared.containers.engine.DockerCompatReport
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
 import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
@@ -8,8 +10,14 @@ import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
+import dev.droidtop.shared.containers.engine.DaemonHello
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.IntegratedSpec
+import dev.droidtop.shared.containers.engine.HostCapabilityReply
+import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
+import dev.droidtop.shared.containers.engine.VmDefineReply
+import dev.droidtop.shared.containers.engine.VmSpec
 import dev.droidtop.shared.containers.engine.ManagedContainer
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
@@ -58,6 +66,9 @@ private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
 
+/** Newer clients declare the protocol once they have asked the daemon what it speaks; older ones never do. */
+private val negotiated = java.util.concurrent.ConcurrentHashMap<Path, Boolean>()
+
 fun main(args: Array<String>) {
     if (args.contentEquals(arrayOf("--help"))) {
         println(USAGE)
@@ -67,6 +78,17 @@ fun main(args: Array<String>) {
         println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
         println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
+        println("Use host-capabilities [SOCKET] to report the host's KVM, libvirt, TPM, UEFI, virtiofs and display facilities.")
+        println("Use integrated-quadlet SPEC.json [--install] to render or install a systemd unit for an integrated container; use integrated-adopt NAME COMPARTMENT_ID to enroll it once started.")
+        println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
+        println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
+        println("Use snapshot-create|snapshot-list|snapshot-delete COMPARTMENT_ID [NAME] for committed Podman images or libvirt internal snapshots; snapshot-revert COMPARTMENT_ID NAME --confirm for a VM.")
+        println("Use compartment-metrics for a CPU, memory and process reading of each enrolled workload, and compartment-events [SECONDS] for recent container events.")
+        println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
+        println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
+        println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
+        println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
+        println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
@@ -219,6 +241,215 @@ fun main(args: Array<String>) {
                     "unavailable" -> exitProcess(2)
                     else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
                 }
+            }
+            "integrated-quadlet" -> {
+                require(args.size in 2..3 && (args.size == 2 || args[2] == "--install")) {
+                    "Usage: mytop-container-agent integrated-quadlet SPEC.json [--install]"
+                }
+                val runtime = inventoryEditingUser()
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(IntegratedSpec.serializer(), Files.readString(specPath))
+                val session = SessionFacts(
+                    runtime.uid, System.getProperty("user.home"), runtime.path.toString(),
+                    System.getenv("WAYLAND_DISPLAY")?.takeIf { !it.contains('/') },
+                )
+                val configHome = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.startsWith("/") }?.let { Path.of(it) }
+                    ?: Path.of(session.home, ".config")
+                val reply = quadletForSpec(
+                    spec, session, configHome, install = args.size == 3,
+                    hostReady = integratedHostRequirements(probeHostCapabilities(), readContainersPolicy(RealHost)),
+                )
+                println(json.encodeToString(QuadletReply.serializer(), reply))
+                if (reply is QuadletReply.Refused) exitProcess(2)
+            }
+            "integrated-adopt" -> {
+                require(args.size == 3) { "Usage: mytop-container-agent integrated-adopt NAME COMPARTMENT_ID" }
+                val runtime = inventoryEditingUser()
+                val reply = adoptIntegratedContainer(
+                    args[1], args[2],
+                    run = { command -> runProvider(command, null, 20, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    enroll = { compartment ->
+                        try {
+                            val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                            if (inspect !is ContainerLifecycleReply.Completed) "Could not verify the container."
+                            else {
+                                enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                                null
+                            }
+                        } catch (error: IllegalArgumentException) {
+                            error.message ?: "Could not enroll the container."
+                        }
+                    },
+                )
+                println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
+                if (reply !is IntegratedCreateReply.Created) exitProcess(2)
+            }
+            "integrated-create" -> {
+                require(args.size == 3) { "Usage: mytop-container-agent integrated-create SPEC.json COMPARTMENT_ID" }
+                val runtime = inventoryEditingUser()
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(IntegratedSpec.serializer(), Files.readString(specPath))
+                val session = SessionFacts(
+                    runtime.uid, System.getProperty("user.home"), runtime.path.toString(),
+                    System.getenv("WAYLAND_DISPLAY")?.takeIf { !it.contains('/') },
+                )
+                val reply = IntegratedProvisioner(
+                    run = { command -> runProvider(command, null, 120, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    enroll = { compartment ->
+                        try {
+                            val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                            if (inspect !is ContainerLifecycleReply.Completed) "Could not verify the new container."
+                            else {
+                                enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                                null
+                            }
+                        } catch (error: IllegalArgumentException) {
+                            error.message ?: "Could not enroll the container."
+                        }
+                    },
+                ).create(spec, args[2], session, integratedHostRequirements(probeHostCapabilities(), readContainersPolicy(RealHost)))
+                println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
+                if (reply !is IntegratedCreateReply.Created) exitProcess(2)
+            }
+            "compose-enroll" -> {
+                require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
+                    "Usage: mytop-container-agent compose-enroll PROJECT [--dry-run]"
+                }
+                val runtime = inventoryEditingUser()
+                val projects = (discoverComposeProjects() as? ComposeProjectsReply.Projects)?.projects
+                    ?: throw IllegalStateException("Podman could not list the Compose containers")
+                val project = projects.firstOrNull { it.name == args[1] }
+                    ?: throw IllegalArgumentException("No Compose project named ${args[1]} has containers")
+                val current = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                val plan = composeEnrollmentPlan(project, current)
+                if (args.size == 2) {
+                    for (compartment in plan.enroll) {
+                        val inspect = compartmentBackend(compartment.runtime).execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
+                        require(inspect is ContainerLifecycleReply.Completed) { "Could not verify ${compartment.id}; nothing further was enrolled" }
+                        enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                    }
+                }
+                println(json.encodeToString(ComposeEnrollmentPlan.serializer(), plan))
+            }
+            "snapshot-create", "snapshot-list", "snapshot-delete", "snapshot-revert" -> {
+                val verb = args[0].removePrefix("snapshot-")
+                val needsName = verb != "list"
+                val confirm = verb == "revert" && args.lastOrNull() == "--confirm"
+                val positional = if (confirm) args.dropLast(1) else args.toList()
+                require(positional.size == if (needsName) 3 else 2) { "Usage: mytop-container-agent ${args[0]} COMPARTMENT_ID${if (needsName) " NAME" else ""}${if (verb == "revert") " --confirm" else ""}" }
+                val runtime = inventoryEditingUser()
+                val compartment = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                    .firstOrNull { it.id == positional[1] } ?: throw IllegalArgumentException("No compartment with ID ${positional[1]}")
+                val name = positional.getOrNull(2).orEmpty()
+                val reply: SnapshotReply = if (compartment.runtime.backend.isPodmanFamily) {
+                    require(verb != "revert") { "Podman snapshots are images: create a new container from the snapshot instead of reverting" }
+                    val podman = PodmanSnapshots { command -> runProvider(command, null, 600, 64 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) }
+                    when (verb) {
+                        "create" -> podman.create(compartment, name)
+                        "list" -> podman.list(compartment.id)
+                        else -> podman.delete(compartment.id, name)
+                    }
+                } else {
+                    val vm = LibvirtSnapshots { command, stdin -> runProvider(command, stdin, 600, 64 * 1024) }
+                    val uuid = compartment.runtime.instanceId
+                    when (verb) {
+                        "create" -> vm.create(uuid, name, "Mytop snapshot of ${compartment.id}")
+                        "list" -> vm.list(uuid)
+                        "delete" -> vm.delete(uuid, name)
+                        else -> vm.revert(uuid, name, confirm)
+                    }
+                }
+                println(json.encodeToString(SnapshotReply.serializer(), reply))
+                if (reply is SnapshotReply.Refused || reply is SnapshotReply.Failed) exitProcess(2)
+            }
+            "compartment-metrics", "compartment-events" -> {
+                require(args.size <= 2) { "Usage: mytop-container-agent ${args[0]}${if (args[0] == "compartment-events") " [SECONDS]" else ""}" }
+                val runtime = inventoryEditingUser()
+                val enrolled = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                val observer = WorkloadObserver { command -> runProvider(command, null, 30, 512 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) }
+                val reply = if (args[0] == "compartment-metrics") {
+                    observer.metrics(enrolled)
+                } else {
+                    observer.events(enrolled, args.getOrNull(1)?.toIntOrNull() ?: 600)
+                }
+                println(json.encodeToString(MetricsReply.serializer(), reply))
+                if (reply is MetricsReply.Failed) exitProcess(2)
+            }
+            "image-trust" -> {
+                require(args.size == 2) { "Usage: mytop-container-agent image-trust IMAGE" }
+                println(json.encodeToString(ImageTrust.serializer(), imageTrust(args[1], readContainersPolicy(RealHost))))
+            }
+            "docker-context" -> {
+                require(args.size in 2..3 && args[1] == "install") { "Usage: mytop-container-agent docker-context install [NAME]" }
+                val runtime = inventoryEditingUser()
+                val reply = installDockerContext(
+                    Path.of(System.getProperty("user.home")), runtime.path.toString(), args.getOrNull(2) ?: "mytop-podman",
+                )
+                println(json.encodeToString(ContextInstallReply.serializer(), reply))
+                if (reply is ContextInstallReply.Refused) exitProcess(2)
+            }
+            "podman-socket" -> {
+                require(args.size == 2 && args[1] in setOf("status", "enable")) { "Usage: mytop-container-agent podman-socket status|enable" }
+                val supervisor = PodmanSocketSupervisor(currentUserRuntime().uid)
+                if (args[1] == "enable") {
+                    val failure = supervisor.enable()
+                    if (failure != null) {
+                        System.err.println("mytop-container-agent: $failure")
+                        exitProcess(2)
+                    }
+                }
+                println(json.encodeToString(PodmanSocketStatus.serializer(), supervisor.status()))
+            }
+            "docker-compat" -> {
+                require(args.size == 1) { "Usage: mytop-container-agent docker-compat" }
+                println(json.encodeToString(DockerCompatReport.serializer(), probeDockerCompat(RealHost)))
+            }
+            "compose-projects" -> {
+                require(args.size == 1) { "Usage: mytop-container-agent compose-projects" }
+                val reply = discoverComposeProjects()
+                println(json.encodeToString(ComposeProjectsReply.serializer(), reply))
+                if (reply is ComposeProjectsReply.Unavailable) exitProcess(2)
+            }
+            "vm-define" -> {
+                require(args.size == 2) { "Usage: mytop-container-agent vm-define SPEC.json" }
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a VM spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(VmSpec.serializer(), Files.readString(specPath))
+                val reply = VmProvisioner(
+                    RealDiskFiles,
+                    LibvirtSessionDomainManager(),
+                    runCommand = { command -> runProvider(command, null, seconds = 600, maxBytes = 4096).exitCode == 0 },
+                ).define(spec, probeHostCapabilities(), probeLibvirtSession())
+                println(json.encodeToString(VmDefineReply.serializer(), reply))
+                if (reply !is VmDefineReply.Defined) exitProcess(2)
+            }
+            "libvirt-capabilities" -> {
+                require(args.size <= 2) { "Usage: mytop-container-agent libvirt-capabilities [SOCKET]" }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "libvirt-capabilities", 25_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(LibvirtCapabilityReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid libvirt capability reply", error)
+                }
+                println(json.encodeToString(LibvirtCapabilityReply.serializer(), reply))
+                if (reply is LibvirtCapabilityReply.Unavailable) exitProcess(2)
+            }
+            "host-capabilities" -> {
+                require(args.size <= 2) { "Usage: mytop-container-agent host-capabilities [SOCKET]" }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "host-capabilities", IO_TIMEOUT_NS)
+                val reply = try {
+                    json.decodeFromString(HostCapabilityReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid host capability reply", error)
+                }
+                println(json.encodeToString(HostCapabilityReply.serializer(), reply))
+                if (reply is HostCapabilityReply.Unavailable) exitProcess(2)
             }
             "compartment-capabilities" -> {
                 val hasExecution = args.size >= 5 && args[args.lastIndex - 1] == "--execution"
@@ -439,6 +670,7 @@ private fun encodeCompartmentInventory(compartments: List<Compartment>): String 
 private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
     CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(runtime.instanceId)
     CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(runtime.instanceId)
+    CompartmentBackend.INTEGRATED_CONTAINER -> IntegratedContainer(runtime.instanceId)
 }
 
 private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: ManagedContainerBackend?) {
@@ -622,6 +854,26 @@ private fun exchange(
     replyTimeout: Long,
     maxReplyBytes: Int = MAX_REPLY_BYTES,
 ): String {
+    if (command == "daemon-capabilities") return exchangeRaw(runtime, socket, command, replyTimeout, maxReplyBytes)
+    // Ask once what the daemon speaks. An older daemon does not know the question and the client then declares nothing.
+    val declares = negotiated.getOrPut(socket) {
+        try {
+            val hello = json.decodeFromString(DaemonHello.serializer(), exchangeRaw(runtime, socket, "daemon-capabilities", IO_TIMEOUT_NS))
+            hello.protocol >= DAEMON_PROTOCOL
+        } catch (_: kotlinx.serialization.SerializationException) {
+            false
+        }
+    }
+    return exchangeRaw(runtime, socket, if (declares) "@proto=$DAEMON_PROTOCOL $command" else command, replyTimeout, maxReplyBytes)
+}
+
+private fun exchangeRaw(
+    runtime: UserRuntime,
+    socket: Path,
+    command: String,
+    replyTimeout: Long,
+    maxReplyBytes: Int = MAX_REPLY_BYTES,
+): String {
     val endpoint = endpointInRuntime(runtime, socket)
     val socketMode = Files.getAttribute(endpoint, "unix:mode", LinkOption.NOFOLLOW_LINKS) as Int
     require((socketMode and UNIX_TYPE_MASK) == UNIX_SOCKET_TYPE) { "The agent path is not a Unix socket" }
@@ -664,17 +916,34 @@ private fun servePeer(
     peer.configureBlocking(false)
     Selector.open().use { selector ->
         val key = peer.register(selector, SelectionKey.OP_READ)
-        val command = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
+        val line = readRecord(peer, selector, MAX_REQUEST_BYTES) ?: return
+        val declared = parseClientRequest(line)
+        if (declared == null) {
+            key.interestOps(SelectionKey.OP_WRITE)
+            writeRecord(
+                peer, selector,
+                json.encodeToString(ContainerLifecycleReply.serializer(), ContainerLifecycleReply.Invalid("Malformed client declaration")),
+            )
+            return
+        }
+        val command = declared.command
+        val protocol = declared.protocol
         if (command == "reload-inventory") {
             val reply = if (backend == null) inventory.reload() else InventoryReloadReply.Rejected(
                 "The service is configured for a legacy managed container. Remove that setting before using compartments.",
             )
             key.interestOps(SelectionKey.OP_WRITE)
-            writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), reply))
+            val shown = if (reply is InventoryReloadReply.Reloaded) {
+                reply.copy(compartments = visibleCompartments(protocol, reply.compartments))
+            } else {
+                reply
+            }
+            writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), shown))
             return
         }
         val record = inventory.withSnapshot { snapshot ->
-            val bindings = snapshot.bindings
+            // A client that did not declare support for a kind cannot address it: it answers as an unknown ID.
+            val bindings = visibleBindings(protocol, snapshot.bindings)
             if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
                 // Keep workers available for lifecycle and inventory requests while previews run.
                 val allowed = previewSlots.tryAcquire()
@@ -708,13 +977,37 @@ private fun servePeer(
                 }
             }
             when (command) {
-                "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
+                "info" -> infoJson.encodeToString(EngineInfoReply.serializer(), infoFor(protocol, dispatch(EngineRequest.Info)))
+                "daemon-capabilities" -> json.encodeToString(DaemonHello.serializer(), daemonHello())
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
-                "compartments" -> snapshot.record
+                "libvirt-capabilities" -> {
+                    // Share the preview slots so capability queries cannot starve lifecycle requests.
+                    val allowed = previewSlots.tryAcquire()
+                    try {
+                        json.encodeToString(
+                            LibvirtCapabilityReply.serializer(),
+                            if (allowed) probeLibvirtSession() else LibvirtCapabilityReply.Unavailable("The service is busy with VM queries. Try again shortly."),
+                        )
+                    } finally {
+                        if (allowed) previewSlots.release()
+                    }
+                }
+                "host-capabilities" -> json.encodeToString(
+                    HostCapabilityReply.serializer(),
+                    try {
+                        HostCapabilityReply.Report(probeHostCapabilities())
+                    } catch (_: RuntimeException) {
+                        HostCapabilityReply.Unavailable("The host capability probe failed")
+                    },
+                )
+                "compartments" -> {
+                    val visible = visibleCompartments(protocol, snapshot.entries)
+                    if (visible.size == snapshot.entries.size) snapshot.record else encodeCompartmentInventory(visible)
+                }
                 "compartment-statuses" -> {
                     val observe = statusOverviewSlot.tryAcquire()
                     try {
-                        val statuses = compartmentStatuses(snapshot.entries, observe)
+                        val statuses = compartmentStatuses(visibleCompartments(protocol, snapshot.entries), observe)
                         json.encodeToString(statuses)
                     } finally {
                         if (observe) statusOverviewSlot.release()
@@ -732,15 +1025,90 @@ private fun servePeer(
                         CompartmentCapabilitiesReply.serializer(),
                         compartmentCapabilities(command.substringAfter(' '), bindings),
                     )
+                    command.startsWith("desktop-") -> desktopCommand(command, protocol, snapshot, bindings, statusOverviewSlot)
                     else -> json.encodeToString(
                         ContainerLifecycleReply.serializer(),
-                        if (command.startsWith("compartment-")) compartmentLifecycle(command, bindings) else lifecycle(command, backend),
+                        if (command.startsWith("compartment-")) {
+                            compartmentLifecycle(command, bindings).also { recordLifecycleFailure(command, bindings, it) }
+                        } else {
+                            lifecycle(command, backend)
+                        },
                     )
                 }
             }
         }
         key.interestOps(SelectionKey.OP_WRITE)
         writeRecord(peer, selector, record)
+    }
+}
+
+private val desktopJournal = DesktopEventJournal()
+
+// The JDK does not give the peer's PID, so polkit is asked about this process. See DesktopAuthorization.kt.
+private val desktopAuthorizer = DesktopAuthorizer { action ->
+    val pid = ProcessHandle.current().pid()
+    val start = runCatching { processStartTime(Files.readString(Path.of("/proc/$pid/stat"))) }.getOrNull()
+    start != null && runProvider(pkcheckCommand(action, pid, start), null, seconds = 120, maxBytes = 1024).exitCode == 0
+}
+
+private fun desktopError(message: String): String = desktopJson.encodeToString(DesktopError.serializer(), DesktopError(message))
+
+private fun recordLifecycleFailure(
+    command: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    reply: ContainerLifecycleReply,
+) {
+    val reason = when (reply) {
+        is ContainerLifecycleReply.Failed -> reply.reason
+        is ContainerLifecycleReply.Unavailable -> reply.reason
+        else -> return
+    }
+    val compartment = bindings[command.substringAfter(' ', "").substringBefore(' ')]?.first ?: return
+    desktopJournal.recordFailure(compartment.id, compartment.name, reason)
+}
+
+private fun desktopCommand(
+    command: String,
+    protocol: Int,
+    snapshot: InventorySnapshot,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+    observeSlot: Semaphore,
+): String {
+    val operation = DesktopOperation.forCommand(command) ?: return desktopError("Unknown desktop command")
+    val authorization = desktopAuthorizer.authorize(operation)
+    if (authorization is Authorization.Denied) return desktopError(authorization.reason)
+    val args = command.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }
+    return when (operation) {
+        DesktopOperation.CAPABILITIES -> desktopJson.encodeToString(DesktopCapabilities.serializer(), desktopCapabilities())
+        DesktopOperation.SNAPSHOT -> {
+            val entries = visibleCompartments(protocol, snapshot.entries)
+            if (!observeSlot.tryAcquire()) return desktopError("The daemon is still observing workloads. Try again shortly.")
+            val workloads = try {
+                desktopWorkloads(entries, compartmentStatuses(entries, true))
+            } finally {
+                observeSlot.release()
+            }
+            desktopJournal.observe(workloads)
+            val read = desktopJournal.read(args.firstOrNull()?.toLongOrNull())
+            desktopJson.encodeToString(DesktopSnapshot.serializer(), DesktopSnapshot(read.cursor, read.reset, workloads, read.events))
+        }
+        DesktopOperation.ISOLATION -> {
+            if (args.size != 2) return desktopError("Use desktop-isolation ID INSTANCE")
+            val kind = bindings[args[0]]?.first?.runtime?.backend
+            val reply = when (val report = compartmentCapabilities("${args[0]} ${args[1]}", bindings)) {
+                is CompartmentCapabilitiesReply.Report -> isolationPanel(report, checkNotNull(kind))
+                is CompartmentCapabilitiesReply.Unavailable -> DesktopIsolationReply.Unavailable(report.reason)
+            }
+            desktopJson.encodeToString(DesktopIsolationReply.serializer(), reply)
+        }
+        DesktopOperation.VALIDATE -> {
+            if (args.size != 2) return desktopError("Use desktop-validate vm|container NAME")
+            val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "mytop-container-agent", "specs") }
+                ?: return desktopError("No user runtime directory")
+            val text = readStagedSpec(dir, args[1]) ?: return desktopError("No staged spec named ${args[1]}")
+            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text) { probeHostCapabilities() })
+        }
+        DesktopOperation.SYSTEM_VM, DesktopOperation.ROOTFUL_CONTAINER -> desktopError("Not supported by this daemon")
     }
 }
 
@@ -763,7 +1131,8 @@ private fun <T> forSelectedVm(
 
 private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilities {
     val residualAuthority = when (runtime.backend) {
-        CompartmentBackend.ROOTLESS_PODMAN -> setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
+        CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER ->
+            setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
     }
     return CompartmentCapabilities(runtime, emptySet(), residualAuthority)

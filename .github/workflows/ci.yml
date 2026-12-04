@@ -35,3 +35,27 @@ jobs:
 
       - name: Test every module
         run: ./gradlew test --stacktrace
+
+  # The Lavender desktop client (applet and settings views) against a fake daemon, headless. See lavender-containers/README.md.
+  desktop-ui:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Qt 6
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-declarative-dev \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qtquick-layouts qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qt-labs-platform
+
+      - name: Build
+        run: |
+          cmake -S lavender-containers -B build/lavender-containers -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/lavender-containers
+
+      - name: Test against the fake daemon
+        run: ctest --test-dir build/lavender-containers --output-on-failure
