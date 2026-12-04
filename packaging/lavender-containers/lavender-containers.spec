@@ -6,7 +6,7 @@
 
 Name:           lavender-containers
 Version:        0.1.0
-Release:        1%{?dist}
+Release:        %{?build_release}%{!?build_release:2}%{?dist}
 Summary:        Lavender desktop controls for container workloads
 License:        GPL-3.0-only
 URL:            https://github.com/mytop-project/mytop-containers
