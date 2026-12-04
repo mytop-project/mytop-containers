@@ -31,6 +31,13 @@ internal abstract class ProcessLifecycleBackend(
     private val operationLock = ReentrantLock()
     @Volatile
     private var activeProcess: Process? = null
+    @Volatile
+    private var closed = false
+
+    override fun close() {
+        closed = true
+        activeProcess?.destroyForcibly()
+    }
 
     override fun hasRunningHelper(): Boolean = activeProcess?.isAlive == true
 
@@ -45,12 +52,15 @@ internal abstract class ProcessLifecycleBackend(
     protected fun executeOperation(
         request: EngineRequest.Lifecycle,
         processBuilder: ProcessBuilder = command(request),
+        confirmsOutput: (String) -> Boolean = { true },
         onInspect: (RuntimeObservation) -> Unit = {},
     ): ContainerLifecycleReply {
         if (request.containers.singleOrNull() != allowedId) {
             return ContainerLifecycleReply.Invalid("Only the configured runtime ID is allowed")
         }
-        return executeRuntimeOperation(request.operation, processBuilder, { failedOperation(request, it) }, onInspect = onInspect)
+        return executeRuntimeOperation(
+            request.operation, processBuilder, { failedOperation(request, it) }, confirmsOutput, onInspect,
+        )
     }
 
     protected fun executeRuntimeOperation(
@@ -69,7 +79,9 @@ internal abstract class ProcessLifecycleBackend(
             return busy("A $providerName operation is already running. Try again after it completes")
         }
         return try {
-            if (activeProcess?.isAlive == true) {
+            if (closed) {
+                busy("The local $providerName provider is stopping")
+            } else if (activeProcess?.isAlive == true) {
                 busy("The previous $providerName process is still stopping. Try again once it exits")
             } else {
                 activeProcess = null
@@ -83,7 +95,15 @@ internal abstract class ProcessLifecycleBackend(
 
     protected fun startRuntimeProcess(command: ProcessBuilder): Process {
         check(operationLock.isHeldByCurrentThread && activeProcess == null)
-        return command.redirectError(ProcessBuilder.Redirect.INHERIT).start().also { activeProcess = it }
+        if (closed) throw IOException("The local $providerName provider is stopping")
+        return command.redirectError(ProcessBuilder.Redirect.INHERIT).start().also { process ->
+            activeProcess = process
+            // Retirement can race with starting the subprocess.
+            if (closed) {
+                process.destroyForcibly()
+                throw IOException("The local $providerName provider is stopping")
+            }
+        }
     }
 
     protected abstract fun command(request: EngineRequest.Lifecycle): ProcessBuilder

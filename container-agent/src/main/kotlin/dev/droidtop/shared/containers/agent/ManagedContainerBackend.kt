@@ -12,7 +12,7 @@ internal data class BackendInspection(
 internal val containerStateName = Regex("[a-z][a-z-]{0,31}")
 
 /** Lifecycle operations for a single enrolled runtime instance. */
-internal interface ManagedContainerBackend {
+internal interface ManagedContainerBackend : AutoCloseable {
     val allowedId: String
 
     /** Reject requests outside the backend's configured runtime scope. */
@@ -27,4 +27,6 @@ internal interface ManagedContainerBackend {
     fun inspectRuntime(): BackendInspection
 
     fun hasRunningHelper(): Boolean
+
+    override fun close() = Unit
 }

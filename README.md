@@ -12,6 +12,8 @@ builds the programs that pin it against each change; it publishes no releases or
 
 `engine-contract` holds the container operation types shared by the CLI, API front ends, and host engine. The types
 carry intent. The host still checks authorization and backend capabilities before executing an operation.
+JVM front ends can depend on `:engine-contract` without including the Linux agent or its providers.
+The contract exposes Kotlin serialization's core types so consumers can use its generated serializers.
 
 - **Platform-neutral:** no Android-only code; an Android adapter, where one is needed, is a separate, marked module.
   The programs also target mobile Linux.
@@ -137,7 +139,18 @@ the reload is rejected. Requests already accepted can finish using their
 original binding. Runtime provider locks survive a reload for continuing
 workloads and retired workloads with pending requests. Changes to which
 file the systemd service uses still need a service restart.
-To add required guarantees, edit the saved inventory before reloading.
+To change a single requirement for an enrolled workload, use the same
+binding as enrollment and reload the inventory:
+
+```sh
+mytop-container-agent set-requirements dev-vm LIBVIRT_QEMU_SESSION DOMAIN_UUID --add SEPARATE_KERNEL
+mytop-container-agent reload-inventory
+mytop-container-agent compartment-capabilities dev-vm DOMAIN_UUID
+```
+
+The capabilities reply should list the rule under `requiredGuarantees`.
+Use `--remove SEPARATE_KERNEL` to clear that rule while keeping any others.
+Policy edits take effect on future starts and resumes after reload.
 
 Run `mytop-container-agent check-inventory` before applying changes.
 The check reads the invoking user's environment. If you configured a
@@ -169,9 +182,12 @@ enrollment and see its effective guarantees, recorded residual authority,
 and requirements unmet in the current runtime. An inactive VM can list
 `SEPARATE_KERNEL` under `plannedGuarantees` after the next-start check.
 Only active VM evidence appears under `effectiveGuarantees`. Libvirt XML
-with a direct host directory mount, including a read-only mount, reports
-`HOST_FILESYSTEM_PASSTHROUGH` under active `residualAuthority` or under
-`plannedResidualAuthority` for an inactive VM. A start that requires
+with a direct host directory mount, including a read-only mount, and
+Podman with a host bind mount report `HOST_FILESYSTEM_PASSTHROUGH`.
+Libvirt filesystem devices backed by an external socket report
+`EXTERNAL_FILESYSTEM_SERVICE`. Active evidence appears under
+`residualAuthority`, and configured startup access appears under
+`plannedResidualAuthority`. A start that requires
 `MEDIATED_FILES` refuses a directly mapped host directory and also refuses
 when no file mediation has been verified. The report shares no host
 directory paths. An empty residual-authority set leaves any other
@@ -196,13 +212,16 @@ and changes after a provider disconnect or a new domain activation.
 Append `--execution EXECUTION` to a VM serial or display preview to
 require the observed activation. The helper matches the active domain ID
 before capture and the agent checks the observation connection again
-before returning bytes. A mismatch returns unavailable. Plain captures
-remain scoped to the existing enrolled UUID and their own live connection.
+before returning bytes. A mismatch returns unavailable. A preview without
+an explicit execution ID binds to the active execution observed at request
+time. Every successful preview reports the verified execution ID.
 The execution ID does not attest a guest OS boot or authorize a connector.
 
 The service can handle four client requests concurrently, with up to two
 display or serial previews in flight. Lifecycle calls
-against different enrolled runtimes can run in parallel. Calls against the
+against different enrolled runtimes can run in parallel. Each enrolled
+VM has a separate libvirt execution observer, retained while that VM is
+enrolled or a request still uses its provider. Calls against the
 same runtime are serialized by rejecting competing operations. A successful
 VM stop means libvirt accepted a graceful shutdown request. Inspect the VM
 until its state is `shutoff` to confirm completion. Run
@@ -213,11 +232,111 @@ container or resume a paused or power-management-suspended libvirt VM.
 Resume verifies the expected runtime binding and required isolation before
 requesting the provider action. Inspect again to confirm the new state.
 
-To validate independent management, enroll two running-capable rootless
-Podman containers and two QEMU session VMs that support guest shutdown. Start
-all four concurrently and inspect each until it reports `running`. Stop
-each in turn, check its state, and confirm the other three are unaffected
-before restarting it and proceeding to the next compartment.
+For a VM's Stop, Pause, or Resume action, append `--execution EXECUTION`
+after `--instance UUID` to require the execution ID from its capability
+report. The daemon checks the observation and the provider compares the
+active QEMU ID immediately before the operation. Start still targets
+the enrolled UUID because a stopped VM has no live execution.
+
+#### Four-workload acceptance
+
+After the four workloads are running, run
+`mytop-check-running-compartments ID1 ID2 ID3 ID4` in the same login
+session as the installed agent. Fedora installs this command with
+`mytop-container-agent-vm`. From a source checkout, the equivalent is
+`python3 tools/check-running-compartments.py ID1 ID2 ID3 ID4`. The check reads status and requests
+both VM display previews concurrently, followed by both serial previews.
+It checks the returned VM and execution identities without writing guest
+data to the terminal. To verify that the bytes belong to the expected guest,
+add `--expect-serial ID MARKER` twice, once for each VM. Configure each guest
+to emit its own distinct marker within every serial sample window.
+For the display check, give each guest a different static screen and pass
+`--expect-display-sha256 ID SHA256` twice. Compute each digest from the raw
+image bytes of an independently identified reference capture in the same
+format, with animated elements disabled. This catches swapped display
+payloads even when both replies report the expected VM IDs.
+For a cold start trial, add `--start-stopped` while all four disposable
+workloads are stopped. The verifier sends four start requests concurrently
+with the enrolled runtime IDs and waits for all four to report running.
+It leaves started workloads running, including any that started before a
+partial failure. Check their status before retrying.
+With disposable workloads, add `--exercise-lifecycle`
+to pause and resume each workload while confirming the other three stay running.
+It also pauses three pairs concurrently, one container and one VM, both containers,
+and both VMs. For each pair, the other two workloads must stay running.
+The check attempts to resume any pause it confirms. Add
+`--restart-vm ID` to stop and start one of the two disposable VMs and verify
+that an old execution is refused for display, serial, isolation details,
+the live-view lease, Stop and Pause. The check pauses the replacement VM to
+verify stale Resume and then restores it. It binds the restart to the selected
+VM execution from the initial check. If graceful shutdown fails or another
+workload changes state, inspect the four workloads before retrying.
+Use `--restart-container ID` to stop and start one disposable Podman
+container and confirm only its execution changes.
+
+In a Lavender session with Carabiner and the live viewer dependencies below,
+add `--open-live-views`. The command leaves two display windows and two
+read-only serial windows open. Carabiner confirms that each window mapped
+for its selected execution. The verifier then checks all four leases concurrently. Check each window for its guest's marker,
+then close one and confirm the other three remain active. To check revocation
+on VM exit, share views from both VMs, stop one disposable VM, and confirm
+that its two views close and its share ends while the other VM's views and
+share keep running. The command itself checks window admission and execution
+identity. Guest content and share revocation require observation in the session.
+
+Use four disposable workloads in the same login session as the agent: two
+rootless Podman containers that stay running, and two QEMU session VMs
+configured for graceful guest shutdown. Configure a graphical display on
+each VM and arrange for both serial consoles to emit distinguishable text.
+Start with all four workloads stopped.
+
+1. Discover both backends, enroll the workloads with distinct compartment
+   IDs, and run `reload-inventory`. Record each compartment ID and full
+   runtime ID from `compartments`. Check that each entry points to the
+   intended workload. For one VM, use `enroll ID NAME LIBVIRT_QEMU_SESSION
+   UUID --require SEPARATE_KERNEL` or choose that requirement in Lavender.
+   Compare its planned isolation while stopped with effective isolation once
+   it is running.
+2. Run `compartment-start ID --instance INSTANCE` for all four in parallel,
+   using a separate terminal or job for each request. Save all four replies.
+   Poll `compartment-inspect ID --instance INSTANCE` until every workload
+   reports `running`. One `compartment-statuses` reply must then show all four
+   running together.
+3. For each workload in turn, pause it, inspect it, and check that the other
+   three still report `running`. Resume it and confirm all four are running.
+   Repeat with `compartment-stop` and `compartment-start`. Allow the guest to
+   reach `shutoff` after the VM stop acknowledgement before restarting it.
+4. Read each VM's execution ID with `compartment-capabilities ID UUID`.
+   Request a bound display preview for both VMs concurrently and confirm
+   each reply names the intended compartment, UUID and execution ID.
+   Repeat with both serial previews. Check the decoded output against the
+   two VMs' distinct content.
+5. Shut down and restart one VM externally, then retry its preview with the
+   old execution ID. Expect an unavailable reply. Verify a preview with the
+   other VM's existing execution ID still succeeds. Refresh the restarted
+   VM's capabilities and verify a preview works with its new execution ID.
+6. Stop one of the two enrolled Podman containers and record its
+   compartment ID, name and full runtime ID. Add `SEPARATE_KERNEL` with
+   `set-requirements` and reload. Confirm the report identifies the unmet
+   requirement, Start is refused, and the other three are still running.
+   Unenroll the test container and check in Podman that its original runtime
+   ID still exists and remains stopped. Re-enroll that same runtime with
+   its original compartment ID and name without the test requirement,
+   reload, and restart it. Verify that one status reply shows all four
+   workloads running before continuing.
+7. With all four running again, pause the VM that already requires
+   `SEPARATE_KERNEL`. Add `MEDIATED_FILES` with `set-requirements` and reload.
+   Confirm both rules appear in `requiredGuarantees` and that
+   `MEDIATED_FILES` is absent from `effectiveGuarantees`. Attempt Resume
+   and confirm it is refused, the VM stays paused, and the other three
+   still report `running`. Remove only `MEDIATED_FILES`, reload, verify
+   `SEPARATE_KERNEL` is still required, and resume the VM. Repeat with the
+   same VM shut off to verify that Start is refused while file mediation
+   is required and succeeds once that test requirement is cleared.
+
+Save the package revisions, four lifecycle replies and observed states for
+each check. This procedure covers local daemon previews. The Carabiner
+console and display connector requires its own end-to-end acceptance.
 
 ### Rootless Podman lifecycle
 
@@ -282,14 +401,31 @@ to serve a single stream. The compositor closes the grant when the window
 or desktop session ends or the user revokes it. The grant carries no
 remote-input authority.
 
-A future compartment connector, including Carabiner if implemented, needs
-a provider-authenticated connection tied to one live execution of the
-enrolled workload. A session supervisor can hand the compositor one end
+Carabiner's compartment connector needs a provider-authenticated
+connection tied to one live execution of the enrolled workload. The
+existing `window_capture_grant` takes an already selected Wayland toplevel
+and gives its consumer a private view-only connection. The staged Carabiner
+session can run up to four independent grants with separate trusted launchers.
+Each grant owns its client and capture interfaces. The compositor still
+selects the toplevel using desktop focus and has no workload identity input.
+
+For compartment windows, a session supervisor can hand Carabiner one end
 of a fresh private socket and bind the other end to the verified connector
-for that execution. The compositor can associate each toplevel with that
-exact connection before issuing its existing view-only grant. Wayland
-titles, application IDs, client-supplied compartment IDs, and Unix user
-IDs shared by several workloads cannot establish that association.
+for that execution. Before granting capture, Carabiner can associate each
+toplevel with that exact connection. Wayland titles, application IDs,
+client-supplied compartment IDs, and Unix user IDs shared by several
+workloads cannot establish that association. The connector must bind
+each workload execution to its own grant so revoking one leaves the others
+active.
+
+To verify the compositor half, open two distinct supported windows on
+the same workspace, start a share for each, and verify each trusted client
+can see only its own window. Close one and check the second continues.
+Reopen the first and confirm the new connection has a fresh grant. Then
+use **Ctrl+Super+Shift+S** and verify both clients lose capture. Repeat
+with a session lock. The local four-workload acceptance case above can
+run independently. To verify routed captures, repeat the isolation checks
+using windows that the provider connector binds to their executions.
 
 Each permission must identify the operation, authenticated recipient and
 live session. Revoke it on connector disconnect, workload exit, or
@@ -299,6 +435,24 @@ checking the active domain and opening its configured serial stream on
 that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
+
+The optional Fedora package `mytop-container-agent-vm` provides
+`mytop-view-compartment ID UUID EXECUTION`. Install `gtk-vnc2` and
+`python3-gobject` to enable live viewing. Use the execution ID from the
+VM's capability report. The command verifies the enrollment before and
+after opening a private libvirt socket and closes the view if a later
+verification fails. The VM must expose exactly one VNC graphics backend.
+The viewer provides a live view without keyboard, mouse, or clipboard
+handoff. Under Lavender, the workload menu requests a fresh private Wayland
+connection from Carabiner. The compositor confirms startup when a window maps
+on that exact connection. To start a Windowcast share, use the normal share
+shortcut while that window has focus.
+
+Use `mytop-view-compartment --serial ID UUID EXECUTION` for live serial
+output from the enrolled VM. The viewer renders plain text and sends no
+input to the guest. The serial device must support libvirt's safe console
+connection. Use `--through-compositor` to request a separate restricted
+Wayland connection when running under the Carabiner session.
 
 For local diagnostics, run `mytop-container-agent compartment-console ID UUID`
 against an active enrolled libvirt VM with a configured serial console.
@@ -320,6 +474,19 @@ domain ID before returning the image. The JSON reply contains
 is limited to 8 MiB and at most 4096 × 2160 pixels, with each side at most
 4096 pixels. The operation provides no input, continuous capture, guest
 compositor metadata, or graphics endpoint.
+
+To bind either preview to the VM execution you inspected, take
+`executionId` from `compartment-capabilities ID UUID` and pass it explicitly:
+
+```sh
+mytop-container-agent compartment-display ID UUID --execution EXECUTION
+mytop-container-agent compartment-console ID UUID --execution EXECUTION
+```
+
+In each captured reply, check that `compartmentId`, `instanceId`, and
+`executionId` match the corresponding capability report before decoding
+the content. If the VM has restarted, refresh its capabilities and use the
+new execution ID. Keep each VM's IDs with its own capture files.
 
 Serial and display previews share the enrolled VM's operation lock with
 its lifecycle requests. A competing request for that VM receives a

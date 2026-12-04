@@ -43,12 +43,13 @@ import kotlin.system.exitProcess
 private const val MAX_REQUEST_BYTES = 224
 private const val MAX_VM_PREVIEWS = 2
 private const val MAX_STATUS_OVERVIEWS = 1
-// Leave room for independent requests across two containers and two VMs
-// even when every long-running preview and inventory status slot is occupied.
-private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS
-private const val PREVIEWS_BUSY = "Two VM previews are already open. Try again after one finishes."
+// Budget for two containers and two VMs changing state, their snapshots,
+// one overview, and four lease checks from the two display and two serial viewers.
+private const val SERVICE_WORKERS = 4 + MAX_VM_PREVIEWS + MAX_STATUS_OVERVIEWS + 4
+private const val PREVIEWS_BUSY = "Two VM captures are in progress. Wait a moment and try again."
 private const val MAX_REPLY_BYTES = 16 * 1024
 private const val MAX_STATUS_REPLY_BYTES = 32 * 1024
+private const val VM_PREVIEW_REPLY_TIMEOUT_NS = 16_000_000_000L
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
@@ -65,14 +66,18 @@ fun main(args: Array<String>) {
         println("Use compartment-start or compartment-stop [SOCKET] ID --instance INSTANCE for configured compartments.")
         println("Use compartment-pause [SOCKET] ID --instance INSTANCE to pause a running workload.")
         println("Use compartment-resume [SOCKET] ID --instance INSTANCE to resume a paused or suspended workload.")
+        println("Append --execution EXECUTION to VM pause, resume, or stop to require the selected activation.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
+        println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID [--execution EXECUTION] to preview serial output from an active enrolled VM.")
         println("Default inventory: \$XDG_CONFIG_HOME/mytop/compartments.json or \$HOME/.config/mytop/compartments.json.")
         println("Use reload-inventory [SOCKET] to apply the saved inventory without restarting the service.")
         println("Use check-inventory to check the configuration before starting the service.")
         println("Use discover BACKEND to list local workloads available for enrollment.")
-        println("Use enroll ID NAME BACKEND INSTANCE to enroll an existing Podman container or libvirt VM.")
+        println("Use enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]... to enroll an existing Podman container or libvirt VM.")
+        println("Use set-requirements ID BACKEND INSTANCE [--require GUARANTEE]... to replace the rules for an enrolled workload.")
+        println("Use set-requirements ID BACKEND INSTANCE --add GUARANTEE or --remove GUARANTEE to change one rule.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -115,9 +120,12 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(discoverWorkloads(backend, inventory)))
             }
             "enroll" -> {
-                require(args.size == 5) { "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE" }
+                require(args.size >= 5 && (args.size - 5) % 2 == 0) {
+                    "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]..."
+                }
+                val requirements = parseRequirements(args.drop(5))
                 val runtime = inventoryEditingUser()
-                val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]))
+                val compartment = Compartment(args[1], args[2], parseCompartmentRuntime(args[3], args[4]), requirements)
                 val provider = compartmentBackend(compartment.runtime)
                 val inspect = provider.execute(EngineRequest.Inspect(listOf(compartment.runtime.instanceId)))
                 val failure = when (inspect) {
@@ -129,6 +137,29 @@ fun main(args: Array<String>) {
                 require(failure == null) { "Could not verify the workload: $failure" }
                 enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
                 println(json.encodeToString(InventoryEditReply(compartment.id, compartment.runtime.instanceId)))
+            }
+            "set-requirements" -> {
+                require(args.size >= 4 && (args.size - 4) % 2 == 0) {
+                    "Usage: mytop-container-agent set-requirements ID BACKEND INSTANCE [--require GUARANTEE]..."
+                }
+                val id = args[1].also(::validateCompartmentId)
+                val expected = parseCompartmentRuntime(args[2], args[3])
+                val flag = args.getOrNull(4)
+                val update: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> =
+                    if (flag == "--add" || flag == "--remove") {
+                        require(args.size == 6) { "Specify exactly one rule with --add or --remove" }
+                        val rule = parseRequirement(args[5])
+                        val change: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> =
+                            { current -> if (flag == "--add") current + rule else current - rule }
+                        change
+                    } else {
+                        val requirements = parseRequirements(args.drop(4))
+                        val replace: (Set<CompartmentGuarantee>) -> Set<CompartmentGuarantee> = { requirements }
+                        replace
+                    }
+                val runtime = inventoryEditingUser()
+                setCompartmentRequirements(id, expected, update, runtime.uid) { encodeCompartmentInventory(it) }
+                println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "unenroll" -> {
                 require(args.size == 4) { "Usage: mytop-container-agent unenroll ID BACKEND INSTANCE" }
@@ -177,6 +208,18 @@ fun main(args: Array<String>) {
                 val entries = json.decodeFromString<List<Compartment>>(exchange(runtime, socket, "compartments", IO_TIMEOUT_NS))
                 println(json.encodeToString(entries))
             }
+            "compartment-execution-current" -> {
+                require(args.size == 4) { "Specify one compartment ID, VM UUID, and execution ID" }
+                validateCompartmentId(args[1])
+                CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args[2])
+                require(isContainerId(args[3])) { "Use the full execution ID from the previous report" }
+                val runtime = currentUserRuntime()
+                when (exchange(runtime, runtime.path.resolve(SERVICE_SOCKET), args.joinToString(" "), 4_000_000_000L)) {
+                    "current" -> Unit
+                    "unavailable" -> exitProcess(2)
+                    else -> throw UnconfirmedAgentReply("The container agent did not confirm the VM execution")
+                }
+            }
             "compartment-capabilities" -> {
                 val hasExecution = args.size >= 5 && args[args.lastIndex - 1] == "--execution"
                 val positionalCount = if (hasExecution) args.size - 2 else args.size
@@ -217,9 +260,9 @@ fun main(args: Array<String>) {
                 val socket = if (positionalCount == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
                 val display = args[0] == "compartment-display"
                 val command = listOfNotNull(args[0], id, instanceId, executionId).joinToString(" ")
-                val budget = if (hasExecution) 16_000_000_000L else 12_000_000_000L
+                // Every preview observes the VM before and after reading from libvirt.
                 val limit = if (display) MAX_DISPLAY_REPLY_BYTES else MAX_REPLY_BYTES
-                val record = exchange(runtime, socket, command, budget, limit)
+                val record = exchange(runtime, socket, command, VM_PREVIEW_REPLY_TIMEOUT_NS, limit)
                 if (display) {
                     val reply = try {
                         json.decodeFromString(DisplayPreviewReply.serializer(), record)
@@ -230,6 +273,9 @@ fun main(args: Array<String>) {
                         (reply.compartmentId != id || reply.instanceId != instanceId || reply.mimeType !in supportedDisplayFormats)
                     ) {
                         throw UnconfirmedAgentReply("The agent returned a different VM or unsupported display image")
+                    }
+                    if (reply is DisplayPreviewReply.Captured && executionId != null && reply.executionId != executionId) {
+                        throw UnconfirmedAgentReply("The agent did not confirm the selected VM execution for the display preview")
                     }
                     println(record)
                     if (reply is DisplayPreviewReply.Unavailable) exitProcess(2)
@@ -242,24 +288,34 @@ fun main(args: Array<String>) {
                     if (reply is SerialConsoleReply.Captured && (reply.compartmentId != id || reply.instanceId != instanceId)) {
                         throw UnconfirmedAgentReply("The agent returned output for a different compartment or VM")
                     }
+                    if (reply is SerialConsoleReply.Captured && executionId != null && reply.executionId != executionId) {
+                        throw UnconfirmedAgentReply("The agent did not confirm the selected VM execution for the serial preview")
+                    }
                     println(json.encodeToString(SerialConsoleReply.serializer(), reply))
                     if (reply is SerialConsoleReply.Unavailable) exitProcess(2)
                 }
             }
             "compartment-start", "compartment-inspect", "compartment-stop", "compartment-pause", "compartment-resume" -> {
-                val hasInstance = args.size >= 4 && args[args.lastIndex - 1] == "--instance"
-                val instanceId = if (hasInstance) args.last().also(::validateRuntimeId) else null
+                val hasExecution = args.size >= 6 && args[args.lastIndex - 1] == "--execution"
+                val instanceEnd = if (hasExecution) args.size - 2 else args.size
+                val hasInstance = instanceEnd >= 4 && args[instanceEnd - 2] == "--instance"
+                val instanceId = if (hasInstance) args[instanceEnd - 1].also(::validateRuntimeId) else null
                 val operation = args[0].removePrefix("compartment-")
+                val execution = if (hasExecution) args.last().also {
+                    require(operation in setOf("pause", "resume", "stop") && hasInstance && isContainerId(it)) {
+                        "Use --execution EXECUTION with --instance for VM pause, resume, or stop"
+                    }
+                } else null
                 require(operation == "inspect" || instanceId != null) {
                     "$operation requires --instance INSTANCE from the selected compartment"
                 }
-                val positionalCount = if (hasInstance) args.size - 2 else args.size
+                val positionalCount = if (hasInstance) instanceEnd - 2 else instanceEnd
                 require(positionalCount in 2..3) { "Specify one compartment ID, optionally preceded by the socket path" }
                 val id = args[positionalCount - 1].also(::validateCompartmentId)
                 val runtime = currentUserRuntime()
                 val socket = if (positionalCount == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val command = listOfNotNull(args[0], id, instanceId, execution).joinToString(" ")
                 val budget = if (args[0] == "compartment-inspect") 10L else 30L
-                val command = if (instanceId == null) "${args[0]} $id" else "${args[0]} $id $instanceId"
                 val record = exchange(runtime, socket, command, budget * 1_000_000_000L)
                 val reply = decodeLifecycleReply(record)
                 if (reply is ContainerLifecycleReply.Completed) {
@@ -360,6 +416,16 @@ private fun inventoryEditingUser(): UserRuntime {
 private fun parseCompartmentRuntime(backendName: String, instanceId: String): CompartmentRuntime =
     CompartmentRuntime(parseCompartmentBackend(backendName), instanceId)
 
+private fun parseRequirements(flags: List<String>): Set<CompartmentGuarantee> =
+    flags.chunked(2).map { (flag, name) ->
+        require(flag == "--require") { "Expected --require GUARANTEE after the runtime ID" }
+        parseRequirement(name)
+    }.toSet()
+
+private fun parseRequirement(name: String): CompartmentGuarantee =
+    CompartmentGuarantee.entries.firstOrNull { it.name == name }
+        ?: throw IllegalArgumentException("Unknown isolation guarantee: $name")
+
 private fun parseCompartmentBackend(name: String): CompartmentBackend =
     CompartmentBackend.entries.firstOrNull { it.name == name }
         ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
@@ -381,12 +447,13 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
         ::encodeCompartmentInventory,
         ::compartmentBackend,
     )
-    val temporaryDirectory = if (requestedSocket == null) {
-        Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
-    } else {
-        null
-    }
+    var temporaryDirectory: Path? = null
     try {
+        temporaryDirectory = if (requestedSocket == null) {
+            Files.createTempDirectory(runtime.path, "mt-", PosixFilePermissions.asFileAttribute(privatePermissions))
+        } else {
+            null
+        }
         val socket = endpointInRuntime(runtime, requestedSocket ?: checkNotNull(temporaryDirectory).resolve("agent.sock"))
         ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { listener ->
             // Binding is exclusive. Never unlink a path on startup, even after a crash.
@@ -395,24 +462,31 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
             val previewSlots = Semaphore(MAX_VM_PREVIEWS)
             val statusOverviewSlot = Semaphore(MAX_STATUS_OVERVIEWS)
-            val executionObserver = LibvirtExecutionObserver()
             val cleaned = AtomicBoolean()
             val cleanup = Thread({
                 if (cleaned.compareAndSet(false, true)) {
-                    workers.shutdownNow()
                     try {
                         listener.close()
-                        try {
-                            workers.awaitTermination(2, TimeUnit.SECONDS)
-                        } catch (_: InterruptedException) {
-                            // Still retire the socket so a later start can bind it.
-                            Thread.currentThread().interrupt()
-                        }
-                        executionObserver.close()
-                        if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
-                        temporaryDirectory?.let { Files.deleteIfExists(it) }
                     } catch (error: IOException) {
-                        System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
+                        System.err.println("mytop-container-agent: could not close the listener: ${error.message}")
+                    }
+                    workers.shutdownNow()
+                    try {
+                        workers.awaitTermination(2, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        // Still retire the socket so a later start can bind it.
+                        Thread.currentThread().interrupt()
+                    }
+                    try {
+                        backend?.close()
+                        inventory.close()
+                    } finally {
+                        try {
+                            if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
+                            temporaryDirectory?.let { Files.deleteIfExists(it) }
+                        } catch (error: IOException) {
+                            System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
+                        }
                     }
                 }
             }, "mytop-container-agent-cleanup")
@@ -432,7 +506,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot, executionObserver)
+                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -450,8 +524,12 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             }
         }
     } finally {
-        // A failed startup can leave an empty temporary directory.
-        temporaryDirectory?.let { runCatching { Files.deleteIfExists(it) } }
+        try {
+            // Startup can fail before the listener registers a shutdown hook.
+            inventory.close()
+        } finally {
+            temporaryDirectory?.let { runCatching { Files.deleteIfExists(it) } }
+        }
     }
 }
 
@@ -580,7 +658,6 @@ private fun servePeer(
     inventory: RunningInventory,
     previewSlots: Semaphore,
     statusOverviewSlot: Semaphore,
-    executionObserver: LibvirtExecutionObserver,
 ) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
@@ -596,19 +673,19 @@ private fun servePeer(
             writeRecord(peer, selector, json.encodeToString(InventoryReloadReply.serializer(), reply))
             return
         }
-        inventory.withSnapshot { snapshot ->
+        val record = inventory.withSnapshot { snapshot ->
             val bindings = snapshot.bindings
             if (command.startsWith("compartment-display ") || command.startsWith("compartment-console ")) {
                 // Keep workers available for lifecycle and inventory requests while previews run.
                 val allowed = previewSlots.tryAcquire()
-                try {
+                return@withSnapshot try {
                     val arguments = command.substringAfter(' ')
-                    val record = if (command.startsWith("compartment-display ")) {
+                    if (command.startsWith("compartment-display ")) {
                         json.encodeToString(
                             DisplayPreviewReply.serializer(),
                             if (allowed) {
                                 forSelectedVm(arguments, bindings, { DisplayPreviewReply.Unavailable(it) }) { compartment, vm, expectedExecution ->
-                                    vm.previewDisplay(compartment.id, executionObserver, expectedExecution)
+                                    vm.previewDisplay(compartment.id, expectedExecution)
                                 }
                             } else {
                                 DisplayPreviewReply.Unavailable(PREVIEWS_BUSY)
@@ -619,21 +696,18 @@ private fun servePeer(
                             SerialConsoleReply.serializer(),
                             if (allowed) {
                                 forSelectedVm(arguments, bindings, { SerialConsoleReply.Unavailable(it) }) { compartment, vm, expectedExecution ->
-                                    vm.previewSerial(compartment.id, executionObserver, expectedExecution)
+                                    vm.previewSerial(compartment.id, expectedExecution)
                                 }
                             } else {
                                 SerialConsoleReply.Unavailable(PREVIEWS_BUSY)
                             },
                         )
                     }
-                    key.interestOps(SelectionKey.OP_WRITE)
-                    writeRecord(peer, selector, record)
                 } finally {
                     if (allowed) previewSlots.release()
                 }
-                return@withSnapshot
             }
-            val record = when (command) {
+            when (command) {
                 "info" -> json.encodeToString(EngineInfoReply.serializer(), dispatch(EngineRequest.Info))
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
                 "compartments" -> snapshot.record
@@ -647,9 +721,16 @@ private fun servePeer(
                     }
                 }
                 else -> when {
+                    command.startsWith("compartment-execution-current ") -> {
+                        val current = forSelectedVm(command.substringAfter(' '), bindings, { false }) { compartment, vm, expected ->
+                            expected != null && vm.observeExecution()?.id == expected &&
+                                inventory.stillBound(compartment.id, compartment.runtime, vm)
+                        }
+                        if (current) "current" else "unavailable"
+                    }
                     command.startsWith("compartment-capabilities ") -> json.encodeToString(
                         CompartmentCapabilitiesReply.serializer(),
-                        compartmentCapabilities(command.substringAfter(' '), bindings, executionObserver),
+                        compartmentCapabilities(command.substringAfter(' '), bindings),
                     )
                     else -> json.encodeToString(
                         ContainerLifecycleReply.serializer(),
@@ -657,9 +738,9 @@ private fun servePeer(
                     )
                 }
             }
-            key.interestOps(SelectionKey.OP_WRITE)
-            writeRecord(peer, selector, record)
         }
+        key.interestOps(SelectionKey.OP_WRITE)
+        writeRecord(peer, selector, record)
     }
 }
 
@@ -691,7 +772,6 @@ private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilitie
 private fun compartmentCapabilities(
     arguments: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
-    executionObserver: LibvirtExecutionObserver,
 ): CompartmentCapabilitiesReply {
     val fields = arguments.split(' ', limit = 3)
     val id = fields[0]
@@ -700,27 +780,30 @@ private fun compartmentCapabilities(
     if (fields.getOrNull(1) != runtime.instanceId) {
         return CompartmentCapabilitiesReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
-    val vm = backend is LibvirtQemuSession
-    val before = if (vm) executionObserver.observe(runtime.instanceId) else null
-    val inspection = backend.inspectRuntime()
-    val observation = inspection.observation
-    val executionId = if (vm) {
-        before?.takeIf { it.domainId == observation?.providerDomainId && executionObserver.observe(runtime.instanceId) == it }?.id
-    } else {
-        observation?.executionId
-    }
+    val vm = backend as? LibvirtQemuSession
     val expectedExecution = fields.getOrNull(2)
-    if (expectedExecution != null && (!isContainerId(expectedExecution) || executionId != expectedExecution)) {
+    if (expectedExecution != null && (vm == null || !isContainerId(expectedExecution))) {
+        return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
+    }
+    val inspection = vm?.inspectExecution(expectedExecution) ?: backend.inspectRuntime()
+    val observation = inspection.observation
+    val executionId = observation?.executionId
+    if (expectedExecution != null && executionId != expectedExecution) {
         return CompartmentCapabilitiesReply.Unavailable(EXECUTION_CHANGED)
     }
     val baseline = capabilitiesFor(runtime)
+    val effectiveObservation = observation.takeIf { vm == null || executionId != null }
     val capabilities = baseline.copy(
-        effectiveGuarantees = observation?.effectiveGuarantees.orEmpty(),
-        residualAuthority = baseline.residualAuthority + observation?.residualAuthority.orEmpty(),
+        effectiveGuarantees = effectiveObservation?.effectiveGuarantees.orEmpty(),
+        residualAuthority = baseline.residualAuthority + effectiveObservation?.residualAuthority.orEmpty(),
     )
     val reply = inspection.reply
     val unavailableReason = when (reply) {
-        is ContainerLifecycleReply.Completed -> if (reply.state == null) "The backend returned no runtime state" else null
+        is ContainerLifecycleReply.Completed -> when {
+            reply.state == null -> "The backend returned no runtime state"
+            vm != null && observation?.providerDomainId != null && executionId == null -> EXECUTION_CHANGED
+            else -> null
+        }
         is ContainerLifecycleReply.Invalid -> reply.reason
         is ContainerLifecycleReply.Unavailable -> reply.reason
         is ContainerLifecycleReply.Failed -> reply.reason
@@ -742,20 +825,27 @@ private fun compartmentLifecycle(
     command: String,
     bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
 ): ContainerLifecycleReply {
-    val arguments = command.substringAfter(' ', "")
-    val id = arguments.substringBefore(' ')
+    val arguments = command.substringAfter(' ', "").split(' ', limit = 3)
+    val id = arguments[0]
     val (compartment, backend) = bindings[id] ?: return ContainerLifecycleReply.Invalid("Unknown compartment ID")
-    if (' ' in arguments && arguments.substringAfter(' ') != compartment.runtime.instanceId) {
+    if (arguments.size > 1 && arguments[1] != compartment.runtime.instanceId) {
         return ContainerLifecycleReply.Invalid("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
     }
     val verb = command.substringBefore(' ').removePrefix("compartment-")
-    if (verb != "inspect" && ' ' !in arguments) {
+    val execution = arguments.getOrNull(2)
+    val vm = backend as? LibvirtQemuSession
+    if (execution != null && (vm == null || verb !in setOf("pause", "resume", "stop") || !isContainerId(execution))) {
+        return ContainerLifecycleReply.Invalid("Execution binding is available only for VM pause, resume, and stop")
+    }
+    if (verb != "inspect" && arguments.size < 2) {
         return ContainerLifecycleReply.Invalid("$verb requires the expected runtime ID")
+    }
+    if (execution != null && vm != null && verb != "resume") {
+        return vm.mutateObserved(verb, emptySet(), execution)
     }
     if (verb == "pause") return backend.pause()
     val request = lifecycleRequest(verb, compartment.runtime.instanceId)
     if (verb == "resume" || request is EngineRequest.Start) {
-        val vm = backend as? LibvirtQemuSession
         val checks = if (vm == null) emptySet() else compartment.requiredGuarantees.intersect(
             setOf(CompartmentGuarantee.SEPARATE_KERNEL, CompartmentGuarantee.MEDIATED_FILES),
         )
@@ -763,7 +853,13 @@ private fun compartmentLifecycle(
         if (unmet.isNotEmpty()) {
             return ContainerLifecycleReply.Unavailable("Unmet guarantees: ${unmet.map { it.name }.sorted().joinToString()}")
         }
-        if (verb == "resume") return backend.resume(checks)
+        if (verb == "resume") {
+            return if (execution != null && vm != null) {
+                vm.mutateObserved(verb, checks, execution)
+            } else {
+                backend.resume(checks)
+            }
+        }
         if (request is EngineRequest.Start && vm != null && checks.isNotEmpty()) return vm.startWithChecks(request, checks)
     }
     return request?.let(backend::execute)
@@ -790,6 +886,7 @@ private fun writeRecord(peer: SocketChannel, selector: Selector, record: String)
     val bytes = ByteBuffer.wrap((record + "\n").toByteArray(Charsets.UTF_8))
     val deadline = System.nanoTime() + IO_TIMEOUT_NS
     while (bytes.hasRemaining()) {
+        if (System.nanoTime() - deadline >= 0) return false
         if (peer.write(bytes) == 0 && !waitReady(selector, deadline)) return false
     }
     return true
@@ -800,6 +897,7 @@ private fun readRecord(peer: SocketChannel, selector: Selector, maxBytes: Int, t
     val deadline = System.nanoTime() + timeout
     var checked = 0
     while (bytes.hasRemaining()) {
+        if (System.nanoTime() - deadline >= 0) return null
         when (peer.read(bytes)) {
             -1 -> return null
             0 -> if (!waitReady(selector, deadline)) return null

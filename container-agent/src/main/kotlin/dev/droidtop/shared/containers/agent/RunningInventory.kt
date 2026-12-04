@@ -30,21 +30,30 @@ internal class RunningInventory(
     private val load: (requireDefaultFile: Boolean) -> List<Compartment>,
     private val encode: (List<Compartment>) -> String,
     private val createProvider: (CompartmentRuntime) -> ManagedContainerBackend,
-) {
+) : AutoCloseable {
     private val reloadLock = ReentrantLock()
     private val providers = mutableMapOf<CompartmentRuntime, ManagedContainerBackend>()
     private val borrowed = mutableMapOf<InventorySnapshot, Int>()
+    private var closed = false
     private var current = newSnapshot(load(false))
 
     fun reload(): InventoryReloadReply {
         if (!reloadLock.tryLock()) return InventoryReloadReply.Rejected("An inventory reload is already in progress. Try again.")
+        val retired = mutableListOf<ManagedContainerBackend>()
         try {
             val requireDefaultFile = synchronized(this) { current.entries.isNotEmpty() }
             // File I/O is deliberately outside the snapshot lock. Existing requests keep serving.
             val entries = load(requireDefaultFile)
             synchronized(this) {
+                if (closed) return InventoryReloadReply.Rejected("The service is shutting down.")
+                retired += detachUnusedProviders()
+                val enrolled = current.entries.mapTo(mutableSetOf()) { it.runtime }
+                val stillRetiring = entries.firstOrNull { it.runtime !in enrolled && it.runtime in providers }
+                if (stillRetiring != null) {
+                    return InventoryReloadReply.Rejected("A previous operation for ${stillRetiring.id} is still stopping. Try reloading again after it ends.")
+                }
                 current = newSnapshot(entries)
-                dropUnusedProviders()
+                retired += detachUnusedProviders()
             }
             return InventoryReloadReply.Reloaded(entries)
         } catch (_: SerializationException) {
@@ -56,7 +65,11 @@ internal class RunningInventory(
         } catch (_: SecurityException) {
             return InventoryReloadReply.Rejected("The service cannot access the compartment inventory")
         } finally {
-            reloadLock.unlock()
+            try {
+                retired.forEach { it.close() }
+            } finally {
+                reloadLock.unlock()
+            }
         }
     }
 
@@ -67,12 +80,18 @@ internal class RunningInventory(
         try {
             return operation(snapshot)
         } finally {
-            synchronized(this) {
+            val retired = synchronized(this) {
                 val remaining = borrowed.getValue(snapshot) - 1
                 if (remaining == 0) borrowed.remove(snapshot) else borrowed[snapshot] = remaining
-                dropUnusedProviders()
+                detachUnusedProviders()
             }
+            retired.forEach { it.close() }
         }
+    }
+
+    fun stillBound(id: String, runtime: CompartmentRuntime, provider: ManagedContainerBackend): Boolean = synchronized(this) {
+        val binding = current.bindings[id] ?: return@synchronized false
+        !closed && binding.first.runtime == runtime && binding.second === provider
     }
 
     private fun newSnapshot(entries: List<Compartment>): InventorySnapshot {
@@ -83,12 +102,30 @@ internal class RunningInventory(
         return InventorySnapshot(entries, record, bindings)
     }
 
-    private fun dropUnusedProviders() {
-        if (providers.size == current.bindings.size) return
+    // Remove providers under the snapshot lock and close them after releasing it.
+    private fun detachUnusedProviders(): List<ManagedContainerBackend> {
+        if (providers.size <= current.bindings.size) return emptyList()
         val retained = current.entries.mapTo(mutableSetOf()) { it.runtime }
         for (snapshot in borrowed.keys) {
             snapshot.entries.mapTo(retained) { it.runtime }
         }
-        providers.entries.removeIf { (runtime, provider) -> runtime !in retained && !provider.hasRunningHelper() }
+        val retired = mutableListOf<ManagedContainerBackend>()
+        val iterator = providers.iterator()
+        while (iterator.hasNext()) {
+            val (runtime, provider) = iterator.next()
+            if (runtime !in retained && !provider.hasRunningHelper()) {
+                iterator.remove()
+                retired.add(provider)
+            }
+        }
+        return retired
+    }
+
+    override fun close() {
+        val closing = synchronized(this) {
+            closed = true
+            providers.values.toList().also { providers.clear() }
+        }
+        closing.forEach { it.close() }
     }
 }

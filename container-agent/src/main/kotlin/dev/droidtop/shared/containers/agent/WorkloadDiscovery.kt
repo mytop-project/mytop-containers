@@ -31,16 +31,26 @@ internal data class DiscoveredWorkload(
 internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Compartment>): WorkloadDiscovery {
     val process = when (backend) {
         CompartmentBackend.ROOTLESS_PODMAN -> localPodmanCommand(
-            listOf("ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format", "{{range .}}{{.ID}} {{.Names}}\n{{end}}"),
+            listOf("ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format", "{{.ID}} {{.Names}}"),
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
     val enrolled = inventory.associateBy(Compartment::runtime)
-    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.map { line ->
+    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
         val id = line.substringBefore(' ')
-        val runtime = CompartmentRuntime(backend, id)
+        val runtime = try {
+            CompartmentRuntime(backend, id)
+        } catch (_: IllegalArgumentException) {
+            // A malformed provider row cannot be enrolled. Keep the valid rows.
+            return@mapNotNull null
+        }
         val label = line.substringAfter(' ', "").map { character ->
-            if (character.isISOControl() || Character.getType(character) == Character.FORMAT.toInt()) ' ' else character
+            when {
+                character.isISOControl() -> ' '
+                Character.getType(character) == Character.FORMAT.toInt() -> ' '
+                character == '\u2028' || character == '\u2029' -> ' '
+                else -> character
+            }
         }.joinToString("").take(128).trimEnd { Character.isHighSurrogate(it) }.trim().ifBlank { id }
         DiscoveredWorkload(id, label, enrolled[runtime]?.id)
     }.distinctBy(DiscoveredWorkload::instanceId).take(MAX_WORKLOADS + 1).toList()
@@ -91,11 +101,21 @@ private val LIBVIRT_DISCOVERY = """
     sys.stdout.reconfigure(encoding="utf-8")
     connection = libvirt.openReadOnly("qemu:///session")
     try:
-        if connection.getType() != "QEMU":
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
-        for domain in connection.listAllDomains(0)[:${MAX_WORKLOADS + 1}]:
-            name = domain.name().replace("\n", " ").replace("\r", " ")[:128]
-            print(domain.UUIDString(), name)
+        found = 0
+        for domain in connection.listAllDomains(0):
+            try:
+                name = domain.name().replace("\n", " ").replace("\r", " ")[:128]
+                instance_id = domain.UUIDString()
+            except libvirt.libvirtError as error:
+                if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                    continue
+                raise
+            print(instance_id, name)
+            found += 1
+            if found > $MAX_WORKLOADS:
+                break
     finally:
         connection.close()
 """.trimIndent()

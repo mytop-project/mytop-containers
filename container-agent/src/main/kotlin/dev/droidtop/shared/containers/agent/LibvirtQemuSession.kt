@@ -23,7 +23,43 @@ internal val libvirtDomainStates = """
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
 internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
+    private val executionObserver = LibvirtExecutionObserver(allowedId)
+
+    fun observeExecution(): VmExecution? = executionObserver.observe()
+
+    override fun inspectRuntime(): BackendInspection = inspectExecution(null)
+
+    fun inspectExecution(expectedExecution: String?): BackendInspection =
+        withRuntimeOperation({ BackendInspection(ContainerLifecycleReply.Failed(it), null) }) {
+            val before = observeExecution()
+            if (expectedExecution != null && before?.id != expectedExecution) {
+                return@withRuntimeOperation BackendInspection(ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED), null)
+            }
+            val inspection = super.inspectRuntime()
+            val observation = inspection.observation ?: return@withRuntimeOperation inspection
+            if (observation.providerDomainId == null) {
+                if (observation.state == "shutoff") executionObserver.invalidateActivation()
+                return@withRuntimeOperation inspection
+            }
+            val execution = before?.takeIf {
+                it.domainId == observation.providerDomainId && observeExecution() == it
+            }
+            inspection.copy(observation = observation.copy(executionId = execution?.id))
+        }
+
+    override fun close() {
+        super.close()
+        executionObserver.close()
+    }
+
     override fun command(request: EngineRequest.Lifecycle): ProcessBuilder = providerCommand(request.operation, emptySet())
+
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
+        if (request !is EngineRequest.Stop) return super.execute(request)
+        return withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+            executeOperation(request).also(::invalidateAfterStop)
+        }
+    }
 
     fun startWithChecks(request: EngineRequest.Start, requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeOperation(request, providerCommand(request.operation, requirements))
@@ -40,46 +76,78 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     override fun resume(requirements: Set<CompartmentGuarantee>): ContainerLifecycleReply =
         executeRuntimeOperation("resume", providerCommand("resume", requirements), ::activationFailure)
 
+    fun mutateObserved(
+        operation: String,
+        requirements: Set<CompartmentGuarantee>,
+        executionId: String,
+    ): ContainerLifecycleReply = withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
+        val observed = observeExecution()
+        if (observed == null || observed.id != executionId) {
+            return@withRuntimeOperation ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
+        }
+        executeRuntimeOperation(operation, providerCommand(operation, requirements, observed.domainId), { code ->
+            when {
+                code == EXECUTION_CHANGED_EXIT -> ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
+                operation == "resume" -> activationFailure(code)
+                else -> ContainerLifecycleReply.Failed("Libvirt could not $operation the selected VM. Refresh its status.", code)
+            }
+        }).also { reply ->
+            if (operation == "stop") invalidateAfterStop(reply)
+        }
+    }
+
+    private fun invalidateAfterStop(reply: ContainerLifecycleReply) {
+        if (reply is ContainerLifecycleReply.Completed) executionObserver.invalidateActivation()
+    }
+
     fun previewDisplay(
         compartmentId: String,
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
     ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { domainId ->
-                captureLibvirtDisplay(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+            withObservedExecution(expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { execution ->
+                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                    is DisplayPreviewReply.Captured -> reply.copy(executionId = execution.id)
+                    is DisplayPreviewReply.Unavailable -> reply
+                }
             }
         }
 
     fun previewSerial(
         compartmentId: String,
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
     ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
-            withObservedExecution(observer, expectedExecution, { SerialConsoleReply.Unavailable(it) }) { domainId ->
-                sampleLibvirtSerialConsole(compartmentId, allowedId, domainId, ::startRuntimeProcess)
+            withObservedExecution(expectedExecution, { SerialConsoleReply.Unavailable(it) }) { execution ->
+                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                    is SerialConsoleReply.Captured -> reply.copy(executionId = execution.id)
+                    is SerialConsoleReply.Unavailable -> reply
+                }
             }
         }
 
     private fun <T> withObservedExecution(
-        observer: LibvirtExecutionObserver,
         expectedExecution: String?,
         unavailable: (String) -> T,
-        preview: (Int?) -> T,
+        preview: (VmExecution) -> T,
     ): T {
-        if (expectedExecution == null) return preview(null)
-        val before = observer.observe(allowedId)
-        if (before == null || before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
-        val result = preview(before.domainId)
-        return if (observer.observe(allowedId) == before) result else unavailable(EXECUTION_CHANGED)
+        val before = observeExecution()
+        if (before == null) return unavailable("Could not verify the active VM execution. Refresh its status.")
+        if (expectedExecution != null && before.id != expectedExecution) return unavailable(EXECUTION_CHANGED)
+        val result = preview(before)
+        return if (observeExecution() == before) result else unavailable(EXECUTION_CHANGED)
     }
 
-    private fun providerCommand(operation: String, requirements: Set<CompartmentGuarantee>): ProcessBuilder =
+    private fun providerCommand(
+        operation: String,
+        requirements: Set<CompartmentGuarantee>,
+        expectedDomainId: Int? = null,
+    ): ProcessBuilder =
         ProcessBuilder(
             "/usr/bin/python3", "-I", "-c", LIFECYCLE, operation, allowedId,
             (CompartmentGuarantee.SEPARATE_KERNEL in requirements).toString(),
             (CompartmentGuarantee.MEDIATED_FILES in requirements).toString(),
+            expectedDomainId?.toString() ?: "-",
         )
 
     override fun decodeObservation(output: String): RuntimeObservation? {
@@ -91,11 +159,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             "unconfirmed" -> emptySet()
             else -> return null
         }
-        val residualAuthority = when (fields[3]) {
-            "host-filesystem" -> setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH)
-            "unconfirmed" -> emptySet()
-            else -> return null
-        }
+        val residualAuthority = if (fields[3] == "unconfirmed") emptySet() else fields[3].split(',').map { exposure ->
+            when (exposure) {
+                "host-filesystem" -> CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH
+                "external-filesystem" -> CompartmentResidualAuthority.EXTERNAL_FILESYSTEM_SERVICE
+                else -> return null
+            }
+        }.toSet()
         return when (fields[1]) {
             "active" -> RuntimeObservation(
                 state,
@@ -110,7 +180,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     }
 
     override fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
-        if (request is EngineRequest.Start) activationFailure(code) else super.failedOperation(request, code)
+        when {
+            request is EngineRequest.Start -> activationFailure(code)
+            request is EngineRequest.Stop && code == NOT_STOPPABLE_EXIT -> ContainerLifecycleReply.Unavailable(
+                "The enrolled VM is no longer active or its execution changed. Refresh its status.",
+            )
+            else -> super.failedOperation(request, code)
+        }
 
     private fun activationFailure(code: Int): ContainerLifecycleReply = when (code) {
         KERNEL_REQUIREMENT_EXIT -> ContainerLifecycleReply.Unavailable(
@@ -121,6 +197,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         )
         FILE_MEDIATION_UNVERIFIED_EXIT -> ContainerLifecycleReply.Unavailable(
             "Unmet guarantee: MEDIATED_FILES. Mytop has no verified file mediation for the enrolled VM.",
+        )
+        EXTERNAL_FILESYSTEM_EXIT -> ContainerLifecycleReply.Unavailable(
+            "Unmet guarantee: MEDIATED_FILES. The enrolled VM uses an external filesystem service outside verified Mytop file mediation.",
         )
         NOT_RESUMABLE_EXIT -> ContainerLifecycleReply.Unavailable(
             "The enrolled VM is no longer paused or suspended. Refresh its status.",
@@ -137,8 +216,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val KERNEL_REQUIREMENT_EXIT = 77
         const val HOST_FILESYSTEM_EXIT = 78
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
+        const val EXTERNAL_FILESYSTEM_EXIT = 80
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
+        const val NOT_STOPPABLE_EXIT = 83
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
@@ -161,30 +242,62 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             def full_system_guest(root):
                 return root is not None and root.get("type") in ("qemu", "kvm") and root.findtext("os/type") == "hvm"
 
-            def has_host_filesystem(root):
+            def filesystem_exposures(root):
+                exposures = set()
                 if root is None:
-                    return False
+                    return exposures
                 for filesystem in root.findall("./devices/filesystem"):
+                    if filesystem.get("type", "mount") != "mount":
+                        continue
                     source = filesystem.find("source")
-                    if filesystem.get("type", "mount") == "mount" and source is not None and source.get("dir"):
-                        return True
-                return False
+                    if source is None:
+                        continue
+                    if source.get("dir"):
+                        exposures.add("host-filesystem")
+                    if source.get("socket"):
+                        exposures.add("external-filesystem")
+                return exposures
 
             def same_active_domain(connection, domain_uuid, domain, unavailable):
-                current = connection.lookupByUUIDString(domain_uuid)
-                if connection.getType() != "QEMU" or not current.isActive() or current.ID() != domain.ID():
+                previous_id = domain.ID()
+                if expected_domain_id != "-":
+                    unavailable = $EXECUTION_CHANGED_EXIT
+                    if previous_id != int(expected_domain_id):
+                        sys.exit(unavailable)
+                if previous_id <= 0:
+                    sys.exit(unavailable)
+                try:
+                    current = connection.lookupByUUIDString(domain_uuid)
+                except libvirt.libvirtError as error:
+                    if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                        sys.exit(unavailable)
+                    raise
+                if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != previous_id:
                     sys.exit(unavailable)
                 return current
 
-            operation, domain_uuid, require_kernel, require_files = sys.argv[1:]
+            operation, domain_uuid, require_kernel, require_files, expected_domain_id = sys.argv[1:]
             connection = libvirt.openReadOnly("qemu:///session") if operation == "inspect" else libvirt.open("qemu:///session")
             try:
+                if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+                    raise RuntimeError("The connection is not the expected QEMU user session")
                 domain = connection.lookupByUUIDString(domain_uuid)
+                if domain.UUIDString() != domain_uuid:
+                    raise RuntimeError("The provider did not confirm the enrolled VM UUID")
                 if operation in ("start", "resume"):
                     if require_kernel == "true" or require_files == "true":
+                        if operation == "resume" and expected_domain_id != "-":
+                            domain = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         root = domain_configuration(connection, domain, inactive=operation == "start")
+                        if operation == "resume" and expected_domain_id != "-":
+                            domain = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         if require_files == "true":
-                            sys.exit($HOST_FILESYSTEM_EXIT if has_host_filesystem(root) else $FILE_MEDIATION_UNVERIFIED_EXIT)
+                            exposures = filesystem_exposures(root)
+                            if "host-filesystem" in exposures:
+                                sys.exit($HOST_FILESYSTEM_EXIT)
+                            if "external-filesystem" in exposures:
+                                sys.exit($EXTERNAL_FILESYSTEM_EXIT)
+                            sys.exit($FILE_MEDIATION_UNVERIFIED_EXIT)
                         if not full_system_guest(root):
                             sys.exit($KERNEL_REQUIREMENT_EXIT)
                     if operation == "start":
@@ -192,19 +305,22 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     else:
                         current = same_active_domain(connection, domain_uuid, domain, $NOT_RESUMABLE_EXIT)
                         state = current.state()[0]
+                        if state not in (libvirt.VIR_DOMAIN_PAUSED, libvirt.VIR_DOMAIN_PMSUSPENDED):
+                            sys.exit($NOT_RESUMABLE_EXIT)
+                        current = same_active_domain(connection, domain_uuid, current, $NOT_RESUMABLE_EXIT)
                         if state == libvirt.VIR_DOMAIN_PAUSED:
                             current.resume()
-                        elif state == libvirt.VIR_DOMAIN_PMSUSPENDED:
-                            current.pMWakeup(0)
                         else:
-                            sys.exit($NOT_RESUMABLE_EXIT)
+                            current.pMWakeup(0)
                 elif operation == "pause":
                     current = same_active_domain(connection, domain_uuid, domain, $NOT_PAUSABLE_EXIT)
                     if current.state()[0] != libvirt.VIR_DOMAIN_RUNNING:
                         sys.exit($NOT_PAUSABLE_EXIT)
+                    current = same_active_domain(connection, domain_uuid, current, $NOT_PAUSABLE_EXIT)
                     current.suspend()
                 elif operation == "stop":
-                    domain.shutdown()
+                    current = same_active_domain(connection, domain_uuid, domain, $NOT_STOPPABLE_EXIT)
+                    current.shutdown()
                 elif operation == "inspect":
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
@@ -212,18 +328,31 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     root = domain_configuration(connection, domain, inactive=not active)
                     mode = "unconfirmed"
                     current = connection.lookupByUUIDString(domain_uuid)
-                    if root is not None and active == current.isActive() and (not active or active_id == current.ID()):
-                        mode = "active" if active else "inactive"
+                    same_execution = (current.UUIDString() == domain_uuid
+                        and active == current.isActive()
+                        and (not active or active_id == current.ID()))
+                    if not same_execution:
+                        state = "unknown"
+                    elif active:
+                        # Execution identity and readable isolation metadata are independent.
+                        mode = "active"
+                    elif root is not None:
+                        mode = "inactive"
                     kernel = "full-system" if full_system_guest(root) else "unconfirmed"
-                    filesystem = "host-filesystem" if has_host_filesystem(root) else "unconfirmed"
+                    filesystem = ",".join(sorted(filesystem_exposures(root))) or "unconfirmed"
                     observed_id = active_id if mode == "active" else "-"
                     print(state, mode, kernel, filesystem, observed_id)
                 else:
                     raise ValueError("Unsupported lifecycle operation")
+            except libvirt.libvirtError as error:
+                if expected_domain_id != "-" and error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                    sys.exit($EXECUTION_CHANGED_EXIT)
+                raise
             finally:
                 connection.close()
         """.trimIndent()
     }
 }
 
+internal const val EXECUTION_CHANGED_EXIT = 84
 internal const val EXECUTION_CHANGED = "The selected execution has changed or cannot be verified. Refresh the compartment state."

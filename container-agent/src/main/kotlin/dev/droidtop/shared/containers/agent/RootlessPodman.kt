@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
+import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
@@ -19,13 +20,18 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val operation = request.operation
         val args = when (request) {
             is EngineRequest.Inspect -> listOf(
-                operation, "--format", "{{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}}",
+                operation, "--format",
+                "{{.ID}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
+                    "{{range .Mounts}}{{if eq .Type \"bind\"}}x{{break}}{{end}}{{end}}-",
             )
             is EngineRequest.Stop -> listOf(operation, "--time", "10")
             is EngineRequest.Start -> listOf(operation)
         }
         return localPodmanCommand(args + listOf("--", allowedId))
     }
+
+    override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply =
+        executeOperation(request, confirmsOutput = { request is EngineRequest.Inspect || it == allowedId })
 
     override fun pause(): ContainerLifecycleReply =
         changePauseState("pause", "pause", "running")
@@ -47,10 +53,13 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size != 3 || !containerStateName.matches(fields[0])) return null
-        val state = fields[0]
-        val pid = fields[1].toLongOrNull()
-        val startedAt = fields[2].toLongOrNull()
+        if (fields.size != 5 || fields[0] != allowedId ||
+            !containerStateName.matches(fields[1]) || fields[4] !in setOf("-", "x-")
+        ) return null
+        val state = fields[1]
+        val pid = fields[2].toLongOrNull()
+        val startedAt = fields[3].toLongOrNull()
+        val active = state == "running" || state == "paused" || (pid != null && pid > 0)
         val executionId = if ((state == "running" || state == "paused") &&
             pid != null && pid > 0 && startedAt != null && startedAt > 0
         ) {
@@ -58,7 +67,13 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         } else {
             null
         }
-        return RuntimeObservation(state, executionId = executionId)
+        val bindMount = if (fields[4] == "x-") setOf(CompartmentResidualAuthority.HOST_FILESYSTEM_PASSTHROUGH) else emptySet()
+        return RuntimeObservation(
+            state,
+            residualAuthority = if (active) bindMount else emptySet(),
+            plannedResidualAuthority = if (active) emptySet() else bindMount,
+            executionId = executionId,
+        )
     }
 
     override fun failureReason(request: EngineRequest.Lifecycle): String = when (request) {

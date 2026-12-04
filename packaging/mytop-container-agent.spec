@@ -19,9 +19,13 @@ containers and optional libvirt QEMU session virtual machines.
 %package vm
 Summary:        Optional libvirt QEMU support for the Mytop container agent
 Requires:       %{name} = %{version}-%{release}
+Requires:       python3
 Requires:       python3-libvirt
 Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
+Recommends:     gtk3
+Recommends:     gtk-vnc2
+Recommends:     python3-gobject
 
 %description vm
 Pulls in the local libvirt QEMU providers and virsh for managing virtual
@@ -39,11 +43,35 @@ install -d %{buildroot}%{_userunitdir}
 sed 's|^ExecStart=[^ ]*|ExecStart=%{_bindir}/%{name}|' \
     share/systemd/user/%{name}.service > %{buildroot}%{_userunitdir}/%{name}.service
 
+install -m 755 share/mytop-container-agent/check-running-compartments.py \
+    %{buildroot}%{_bindir}/mytop-check-running-compartments
+
+install -d %{buildroot}%{_libexecdir}/%{name}/viewer
+install -m 755 share/mytop-container-agent/view-compartment.py \
+    %{buildroot}%{_libexecdir}/%{name}/viewer/view-compartment.py
+install -m 644 share/mytop-container-agent/view-compartment-graphics.py \
+    %{buildroot}%{_libexecdir}/%{name}/viewer/view-compartment-graphics.py
+ln -s ../libexec/%{name}/viewer/view-compartment.py %{buildroot}%{_bindir}/mytop-view-compartment
+
+%check
+test -x %{buildroot}%{_bindir}/%{name}
+test -x %{buildroot}%{_bindir}/mytop-check-running-compartments
+test -x %{buildroot}%{_bindir}/mytop-view-compartment
+grep -Fx 'ExecStart=%{_bindir}/%{name} --listen %%t/mytop-container-agent/agent.sock' \
+    %{buildroot}%{_userunitdir}/%{name}.service
+grep -Fx 'RuntimeDirectory=mytop-container-agent' %{buildroot}%{_userunitdir}/%{name}.service
+grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
+
 %files
 %license LICENSE
 %{_bindir}/%{name}
-%{_libexecdir}/%{name}/
+%dir %{_libexecdir}/%{name}
+%{_libexecdir}/%{name}/bin/
+%{_libexecdir}/%{name}/lib/
 %{_userunitdir}/%{name}.service
 
 %files vm
 %license LICENSE
+%{_bindir}/mytop-check-running-compartments
+%{_bindir}/mytop-view-compartment
+%{_libexecdir}/%{name}/viewer/

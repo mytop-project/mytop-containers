@@ -51,7 +51,7 @@ internal fun compartmentStatuses(inventory: List<Compartment>, observe: Boolean)
 private fun observeProviderStates(backend: CompartmentBackend, instances: Set<String>): Map<CompartmentRuntime, String> {
     val command = when (backend) {
         CompartmentBackend.ROOTLESS_PODMAN -> localPodmanCommand(
-            listOf("ps", "--all", "--no-trunc", "--format", "{{range .}}{{.ID}} {{.State}}\n{{end}}") +
+            listOf("ps", "--all", "--no-trunc", "--format", "{{.ID}} {{.State}}") +
                 instances.map { "--filter=id=$it" },
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder(
@@ -67,11 +67,20 @@ private fun observeProviderStates(backend: CompartmentBackend, instances: Set<St
         System.err.println("mytop-container-agent: ${error.message}")
         return emptyMap()
     }
-    return output.lineSequence().mapNotNull { line ->
+    val states = mutableMapOf<CompartmentRuntime, String>()
+    val conflicting = mutableSetOf<CompartmentRuntime>()
+    for (line in output.lineSequence()) {
         val id = line.substringBefore(' ')
-        val state = line.substringAfter(' ', "").trim().takeIf(containerStateName::matches)
-        if (id in instances && state != null) CompartmentRuntime(backend, id) to state else null
-    }.toMap()
+        if (id !in instances) continue
+        val state = line.substringAfter(' ', "").trim().takeIf(containerStateName::matches) ?: continue
+        val runtime = CompartmentRuntime(backend, id)
+        val previous = states.putIfAbsent(runtime, state)
+        if (previous != null && previous != state) {
+            conflicting.add(runtime)
+        }
+    }
+    states.keys.removeAll(conflicting)
+    return states
 }
 
 private val LIBVIRT_STATES = libvirtDomainStates + """
@@ -80,11 +89,17 @@ private val LIBVIRT_STATES = libvirtDomainStates + """
     expected = set(sys.argv[1:])
     connection = libvirt.openReadOnly("qemu:///session")
     try:
-        if connection.getType() != "QEMU":
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
         stats = connection.getAllDomainStats(libvirt.VIR_DOMAIN_STATS_STATE, libvirt.VIR_CONNECT_GET_ALL_DOMAINS_STATS_NOWAIT)
         for domain, values in stats:
-            uuid = domain.UUIDString()
+            try:
+                uuid = domain.UUIDString()
+            except libvirt.libvirtError as error:
+                if error.get_error_code() != libvirt.VIR_ERR_NO_DOMAIN:
+                    raise
+                # A transient VM can disappear while walking the stats response.
+                continue
             if uuid in expected and "state.state" in values:
                 print(uuid, DOMAIN_STATES.get(values["state.state"], "unknown"))
     finally:

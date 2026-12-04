@@ -25,6 +25,7 @@ internal sealed interface DisplayPreviewReply {
         val instanceId: String,
         val mimeType: String,
         val imageBase64: String,
+        val executionId: String? = null,
     ) : DisplayPreviewReply
 
     @Serializable
@@ -36,11 +37,11 @@ internal sealed interface DisplayPreviewReply {
 internal fun captureLibvirtDisplay(
     compartmentId: String,
     instanceId: String,
-    expectedDomainId: Int?,
+    expectedDomainId: Int,
     startProcess: (ProcessBuilder) -> Process,
 ): DisplayPreviewReply {
     val process = try {
-        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId, expectedDomainId?.toString() ?: "-"))
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId, expectedDomainId.toString()))
     } catch (_: IOException) {
         return DisplayPreviewReply.Unavailable("Could not start the local libvirt display provider")
     }
@@ -58,6 +59,7 @@ internal fun captureLibvirtDisplay(
         if (code == IMAGE_TOO_LARGE_EXIT || bytes.size > MAX_IMAGE_BYTES + MAX_HEADER_BYTES) {
             return DisplayPreviewReply.Unavailable("The VM display exceeded the 8 MiB preview limit")
         }
+        if (code == EXECUTION_CHANGED_EXIT) return DisplayPreviewReply.Unavailable(EXECUTION_CHANGED)
         if (code != 0) {
             return DisplayPreviewReply.Unavailable("Could not capture the active VM display. See the service log.")
         }
@@ -140,12 +142,14 @@ private val SCREENSHOT = """
     domain_uuid, expected_domain_id = sys.argv[1:]
     connection = libvirt.open("qemu:///session")
     try:
+        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
+            raise RuntimeError("The connection is not the expected QEMU user session")
         domain = connection.lookupByUUIDString(domain_uuid)
-        if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session" or not domain.isActive():
-            raise RuntimeError("The enrolled QEMU VM is not active")
+        if domain.UUIDString() != domain_uuid or not domain.isActive():
+            sys.exit($EXECUTION_CHANGED_EXIT)
         active_id = domain.ID()
-        if expected_domain_id != "-" and active_id != int(expected_domain_id):
-            raise RuntimeError("The enrolled VM execution has changed")
+        if active_id <= 0 or active_id != int(expected_domain_id):
+            sys.exit($EXECUTION_CHANGED_EXIT)
         stream = connection.newStream(0)
         complete = False
         try:
@@ -165,11 +169,15 @@ private val SCREENSHOT = """
             stream.finish()
             complete = True
             current = connection.lookupByUUIDString(domain_uuid)
-            if not current.isActive() or current.ID() != active_id:
-                raise RuntimeError("The enrolled VM changed during display capture")
+            if current.UUIDString() != domain_uuid or not current.isActive() or current.ID() != active_id:
+                sys.exit($EXECUTION_CHANGED_EXIT)
         finally:
             if not complete:
                 stream.abort()
+    except libvirt.libvirtError as error:
+        if error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+            sys.exit($EXECUTION_CHANGED_EXIT)
+        raise
     finally:
         connection.close()
 """.trimIndent()
