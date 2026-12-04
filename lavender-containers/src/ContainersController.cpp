@@ -218,10 +218,6 @@ void ContainersController::perform(const QString &id, const QString &action)
                 refresh();
                 return;
             }
-            setResult(QStringLiteral("%1: %2 did not take effect (it is %3)").arg(name, verb, state), true);
-                refresh();
-                return;
-            }
             setResult(QStringLiteral("%1: %2 done%3").arg(name, verb, state.isEmpty() ? QString() : QStringLiteral(" (now %1)").arg(state)), false);
         } else {
             // The daemon records failed and unavailable results as events; an invalid request it does not.
