@@ -18,6 +18,49 @@ private:
         return condition();
     }
 
+    static const QString Uuid() { return QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"); }
+
+    struct VmRig {
+        QTemporaryDir dir;
+        QTemporaryDir state;
+        QString log;
+        QString failFlag;
+        QString script;
+    };
+
+    // Stands in for the agent's vm-define and enroll verbs. Records every call; enrollment fails while the flag file exists.
+    static void prepareVmRig(VmRig &rig)
+    {
+        rig.log = rig.dir.path() + QStringLiteral("/log.txt");
+        rig.failFlag = rig.dir.path() + QStringLiteral("/fail");
+        qputenv("LAVENDER_TEST_LOG", rig.log.toUtf8());
+        qputenv("LAVENDER_TEST_ENROLL_FAIL", rig.failFlag.toUtf8());
+        qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
+        rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
+        QFile file(rig.script);
+        file.open(QIODevice::WriteOnly);
+        file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
+                              "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
+                              "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
+                              "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static int callsTo(const VmRig &rig, const QString &verb)
+    {
+        QFile file(rig.log);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return 0;
+        }
+        int count = 0;
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            count += line.startsWith(verb.toUtf8() + ' ');
+        }
+        return count;
+    }
+
+
 private Q_SLOTS:
     void showsTheDaemonsWorkloadsAndOnlyItsActions()
     {
@@ -330,48 +373,6 @@ private Q_SLOTS:
         controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
         QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
         QVERIFY2(controller.lastResult().contains(QStringLiteral("did not take effect (it is running)")), qPrintable(controller.lastResult()));
-    }
-
-    static const QString Uuid() { return QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"); }
-
-    struct VmRig {
-        QTemporaryDir dir;
-        QTemporaryDir state;
-        QString log;
-        QString failFlag;
-        QString script;
-    };
-
-    // Stands in for the agent's vm-define and enroll verbs. Records every call; enrollment fails while the flag file exists.
-    static void prepareVmRig(VmRig &rig)
-    {
-        rig.log = rig.dir.path() + QStringLiteral("/log.txt");
-        rig.failFlag = rig.dir.path() + QStringLiteral("/fail");
-        qputenv("LAVENDER_TEST_LOG", rig.log.toUtf8());
-        qputenv("LAVENDER_TEST_ENROLL_FAIL", rig.failFlag.toUtf8());
-        qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
-        rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
-        QFile file(rig.script);
-        file.open(QIODevice::WriteOnly);
-        file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
-                              "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
-                              "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
-                              "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
-        file.close();
-        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    }
-
-    static int callsTo(const VmRig &rig, const QString &verb)
-    {
-        QFile file(rig.log);
-        if (!file.open(QIODevice::ReadOnly)) {
-            return 0;
-        }
-        int count = 0;
-        for (const QByteArray &line : file.readAll().split('\n')) {
-            count += line.startsWith(verb.toUtf8() + ' ');
-        }
-        return count;
     }
 
     void aVmIsDefinedEnrolledAndListedAsThreeSeparateOutcomes()
