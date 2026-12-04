@@ -26,12 +26,18 @@ public:
     QString failingId;
     /// Lifecycle requests for this workload report success but change nothing.
     QString stuckId;
+    /// What reload-inventory lists as enrolled: {id, runtime:{instanceId}} objects.
+    QJsonArray enrolled;
+    /// When set, reload-inventory answers with a rejection carrying this reason.
+    QString reloadRejects;
+    QJsonObject workload(const QString &id, const QString &name, const QString &kind, const QString &instance, const QString &state, bool exportable = false) const;
+    void enroll(const QString &id, const QString &instanceId);
+    void addWorkload(const QJsonObject &workload);
 
     void setState(const QString &id, const QString &state);
 
 private:
     void handle(QLocalSocket *socket, const QString &line);
-    QJsonObject workload(const QString &id, const QString &name, const QString &kind, const QString &instance, const QString &state, bool exportable = false) const;
     QJsonArray actionsFor(const QString &state) const;
     void addEvent(const QString &id, const QString &name, const QString &kind, const QString &from, const QString &to, const QString &message);
 

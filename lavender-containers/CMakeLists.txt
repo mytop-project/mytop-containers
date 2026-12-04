@@ -7,6 +7,8 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Gui Qml Quick QuickControls2 Test)
 include(GNUInstallDirs)
+enable_testing()
+set(LAVENDER_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic")
 
 # The client library: protocol client, models, controller, and the QML views as resources.
 add_library(lavendercontainers SHARED
@@ -27,6 +29,8 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/WorkloadList.qml
         qml/IsolationView.qml
         qml/CreateContainerForm.qml
+        qml/CreateVmForm.qml
+        qml/CreationStatus.qml
 )
 
 # The QML module plugin that `import Lavender.Containers` loads in the applet and the settings module.
@@ -50,12 +54,21 @@ if(LAVENDER_BUILD_KCM)
     add_library(kcm_lavender_containers MODULE kcm/src/LavenderContainersKcm.cpp)
     set_target_properties(kcm_lavender_containers PROPERTIES PREFIX "")
     target_link_libraries(kcm_lavender_containers PRIVATE Qt6::Qml KF6::CoreAddons KF6::KCMUtilsQuick)
+    # KQuickConfigModule loads the page from the plugin's own resources at /kcm/<id>/main.qml, not from a data package.
+    qt_add_resources(kcm_lavender_containers kcm_lavender_containers_qml
+        PREFIX "/kcm/kcm_lavender_containers"
+        BASE kcm/contents/ui
+        FILES kcm/contents/ui/main.qml
+    )
+    add_executable(tst_kcm_resource tests/tst_kcm_resource.cpp)
+    target_link_libraries(tst_kcm_resource PRIVATE Qt6::Test)
+    target_compile_definitions(tst_kcm_resource PRIVATE KCM_PLUGIN_PATH="$<TARGET_FILE:kcm_lavender_containers>")
+    add_test(NAME tst_kcm_resource COMMAND tst_kcm_resource)
+    set_tests_properties(tst_kcm_resource PROPERTIES ENVIRONMENT "${LAVENDER_TEST_ENV}" TIMEOUT 60)
     install(TARGETS kcm_lavender_containers LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/qt6/plugins/plasma/kcms/systemsettings)
 endif()
 
 # Headless tests against a fake daemon. No Podman, libvirt, KDE libraries or Lavender session.
-enable_testing()
-set(LAVENDER_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic")
 foreach(name tst_controller tst_views)
     add_executable(${name} tests/${name}.cpp tests/FakeDaemon.cpp tests/FakeDaemon.h)
     target_link_libraries(${name} PRIVATE lavendercontainers Qt6::Test)

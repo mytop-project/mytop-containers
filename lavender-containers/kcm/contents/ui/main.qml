@@ -24,6 +24,17 @@ KCM.SimpleKCM {
             visible: containers.isolation.type !== undefined
             panel: containers.isolation
         }
+        CreationStatus {
+            Layout.fillWidth: true
+            controller: containers
+        }
+        CreateVmForm {
+            Layout.fillWidth: true
+            controller: containers
+            busy: containers.creating
+            // Validates, defines, enrolls and refreshes the daemon's list, reporting each step.
+            onSubmitted: spec => containers.createVm(spec.name, JSON.stringify(spec))
+        }
         CreateContainerForm {
             Layout.fillWidth: true
             controller: containers

@@ -83,6 +83,16 @@ void FakeDaemon::addEvent(const QString &id, const QString &name, const QString 
     });
 }
 
+void FakeDaemon::enroll(const QString &id, const QString &instanceId)
+{
+    enrolled.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("runtime"), QJsonObject{{QStringLiteral("instanceId"), instanceId}}}});
+}
+
+void FakeDaemon::addWorkload(const QJsonObject &workload)
+{
+    m_workloads.append(workload);
+}
+
 void FakeDaemon::setState(const QString &id, const QString &state)
 {
     for (int i = 0; i < m_workloads.size(); ++i) {
@@ -176,7 +186,9 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             {QStringLiteral("note"), QStringLiteral("Only guarantees the daemon observed are marked proven. A guarantee that is not proven is not claimed, even if it may hold.")},
         };
     } else if (words.at(1) == QLatin1String("reload-inventory")) {
-        reply = {{QStringLiteral("type"), QStringLiteral("reloaded")}, {QStringLiteral("compartments"), QJsonArray()}};
+        reply = reloadRejects.isEmpty()
+            ? QJsonObject{{QStringLiteral("type"), QStringLiteral("reloaded")}, {QStringLiteral("compartments"), enrolled}}
+            : QJsonObject{{QStringLiteral("type"), QStringLiteral("rejected")}, {QStringLiteral("reason"), reloadRejects}};
     } else if (words.at(1) == QLatin1String("compartment-capabilities") && words.size() == 4) {
         reply = {
             {QStringLiteral("type"), QStringLiteral("report")},
