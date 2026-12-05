@@ -17,7 +17,7 @@ void LavenderContainers::registerTypes()
     qmlRegisterType<ContainersController>(uri, 1, 0, "ContainersController");
     qmlRegisterUncreatableType<WorkloadModel>(uri, 1, 0, "WorkloadModel", QStringLiteral("Owned by ContainersController"));
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/Lavender/Containers/LavenderPalette.qml")), uri, 1, 0, "LavenderPalette");
-    const char *views[] = {"ContainersView", "WorkloadList", "IsolationView", "CreateContainerForm", "CreateVmForm", "CreationStatus"};
+    const char *views[] = {"ContainersView", "WorkloadList", "IsolationView", "CreateContainerForm", "CreateVmForm", "CreationStatus", "LavenderCheckBox", "PlainComboBox"};
     for (const char *view : views) {
         qmlRegisterType(QUrl(QStringLiteral("qrc:/Lavender/Containers/%1.qml").arg(QLatin1String(view))), uri, 1, 0, view);
     }
