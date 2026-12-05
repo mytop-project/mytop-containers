@@ -641,7 +641,7 @@ void ContainersController::createVm(const QString &name, const QString &specJson
         if (neededGiB > 0) {
             const double free = freeDiskGiB(firstNewDisk);
             if (free >= 0 && free < neededGiB + 1) {
-                refuse(QStringLiteral("not enough free disk space: it needs %1 GiB plus a little room and %2 GiB is free where the disk would go.").arg(neededGiB).arg(free, 0, 'f', 1));
+                refuse(QStringLiteral("there is not enough free disk space: the new disk needs %1 GiB and 1 GiB of room, and only %2 GiB is free where it would go.").arg(neededGiB).arg(free, 0, 'f', 1));
                 return;
             }
         }
@@ -942,27 +942,19 @@ QString ContainersController::plainClause(const QString &raw)
     if (trimmed.isEmpty()) {
         return QString();
     }
-    // The full text is for the log, never for the screen.
+    // OniiDroid's FailureText rule: the full text goes to the log; the screen gets a plain clause. Words written for a person
+    // (one short sentence with no class names, paths or IDs) are shown as they are; anything else becomes the generic clause.
     qWarning().noquote() << "lavender-containers:" << trimmed;
-    QString clause;
-    for (const QString &line : trimmed.split(QLatin1Char('\n'))) {
-        static const QRegularExpression threadPrefix(QStringLiteral("^Exception in thread \"[^\"]*\"\\s*"));
-        QString text = line.trimmed();
-        text.remove(threadPrefix);
-        // Skip stack frames and exception class noise; keep the first human sentence.
-        if (text.isEmpty() || text.startsWith(QStringLiteral("at ")) || text.startsWith(QStringLiteral("Caused by"))
-            || text.startsWith(QStringLiteral("Traceback"))) {
-            continue;
-        }
-        clause = text;
-        break;
+    static const QString generic = QStringLiteral("something went wrong (the details are in the log)");
+    const QStringList lines = trimmed.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    if (lines.size() != 1) {
+        return generic;
     }
-    if (clause.isEmpty()) {
-        return QStringLiteral("The container agent could not do that. The details are in the log.");
+    QString clause = lines.first().trimmed();
+    static const QRegularExpression technical(QStringLiteral("(Exception|Error:|Traceback|\\bat [A-Za-z0-9_.$]+\\(|\\.kt:|\\.py|/[A-Za-z0-9_.-]+/|[0-9a-f]{12,}|0x[0-9a-f]+)"));
+    if (clause.size() > 160 || technical.match(clause).hasMatch()) {
+        return generic;
     }
-    static const QRegularExpression exceptionPrefix(QStringLiteral("^([A-Za-z0-9_.]+\\.)?[A-Za-z0-9_]*(Exception|Error):\\s*"));
-    clause.remove(exceptionPrefix);
-    clause = clause.left(200);
     if (!clause.endsWith(QLatin1Char('.')) && !clause.endsWith(QLatin1Char('!')) && !clause.endsWith(QLatin1Char('?'))) {
         clause += QLatin1Char('.');
     }
