@@ -33,29 +33,29 @@ Rectangle {
                                               : (archCode !== "x86_64" || hostUsable("OVMF_UEFI"))
     readonly property string notHere: " (not available on this computer)"
     readonly property var firmwareChoices: [
-        { text: "BIOS", enabled: true },
-        { text: "UEFI" + (uefiOffered ? "" : notHere), enabled: uefiOffered },
-        { text: "UEFI with Secure Boot" + (uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") ? "" : notHere), enabled: uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") }
+        { base: "BIOS", text: "BIOS", enabled: true },
+        { base: "UEFI", text: "UEFI" + (uefiOffered ? "" : notHere), enabled: uefiOffered },
+        { base: "UEFI with Secure Boot", text: "UEFI with Secure Boot" + (uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") ? "" : notHere), enabled: uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") }
     ]
     readonly property var displayChoices: [
-        { text: "SPICE display" + (has("graphics", "spice") && hostUsable("SPICE") ? "" : notHere), enabled: has("graphics", "spice") && hostUsable("SPICE") },
-        { text: "VNC display" + (has("graphics", "vnc") && hostUsable("VNC") ? "" : notHere), enabled: has("graphics", "vnc") && hostUsable("VNC") },
-        { text: "No display", enabled: true }
+        { base: "SPICE display", text: "SPICE display" + (has("graphics", "spice") && hostUsable("SPICE") ? "" : notHere), enabled: has("graphics", "spice") && hostUsable("SPICE") },
+        { base: "VNC display", text: "VNC display" + (has("graphics", "vnc") && hostUsable("VNC") ? "" : notHere), enabled: has("graphics", "vnc") && hostUsable("VNC") },
+        { base: "No display", text: "No display", enabled: true }
     ]
     readonly property var videoChoices: [
-        { text: "Video: virtio" + (has("video", "virtio") ? "" : notHere), enabled: has("video", "virtio") },
-        { text: "Video: QXL" + (x86 && has("video", "qxl") ? "" : notHere), enabled: x86 && has("video", "qxl") },
-        { text: "Video: VGA" + ((x86 || archCode === "ppc64le") && has("video", "vga") ? "" : notHere), enabled: (x86 || archCode === "ppc64le") && has("video", "vga") }
+        { base: "Video: virtio", text: "Video: virtio" + (has("video", "virtio") ? "" : notHere), enabled: has("video", "virtio") },
+        { base: "Video: QXL", text: "Video: QXL" + (x86 && has("video", "qxl") ? "" : notHere), enabled: x86 && has("video", "qxl") },
+        { base: "Video: VGA", text: "Video: VGA" + ((x86 || archCode === "ppc64le") && has("video", "vga") ? "" : notHere), enabled: (x86 || archCode === "ppc64le") && has("video", "vga") }
     ]
     readonly property var archChoices: ["x86-64", "ARM 64", "RISC-V 64", "PowerPC 64 LE", "IBM Z"].map((text, i) => {
         const code = ["x86_64", "aarch64", "riscv64", "ppc64le", "s390x"][i]
         const info = capsLoaded && caps.arches ? caps.arches[code] : undefined
-        return { text: info ? text + (info.execution === "NATIVE_KVM" ? " (native)" : info.execution === "EMULATED_TCG" ? " (emulated)" : "") : text + " (not installed)",
+        return { base: text, text: info ? text + (info.execution === "NATIVE_KVM" ? " (native)" : info.execution === "EMULATED_TCG" ? " (emulated)" : "") : text + " (not installed)",
                  enabled: !!info && info.execution !== "UNAVAILABLE" }
     })
     readonly property var accelChoices: [
-        { text: "Hardware acceleration (KVM)", enabled: hostUsable("KVM_DEVICE") && !!archInfo && archInfo.kvm === true },
-        { text: "Emulation (slow, any architecture)", enabled: !!archInfo && archInfo.tcg === true && !windows }
+        { base: "Hardware acceleration (KVM)", text: "Hardware acceleration (KVM)", enabled: hostUsable("KVM_DEVICE") && !!archInfo && archInfo.kvm === true },
+        { base: "Emulation (slow, any architecture)", text: "Emulation (slow, any architecture)", enabled: !!archInfo && archInfo.tcg === true && !windows }
     ]
 
     // Everything the host cannot do for this choice, in plain words. Empty means the daemon's own check has a fair chance to pass.
@@ -174,19 +174,27 @@ Rectangle {
     color: LavenderPalette.surface
     Component.onCompleted: if (controller) controller.loadCapabilities()
 
+    // The model is set once, from the fixed names, so a change in what the host offers never resets the person's selection:
+    // only the shown text and whether an entry can be picked follow `choices`.
     component Choice: PlainComboBox {
+        id: combo
         property var choices: []
+        property int initialIndex: 0
         scroller: form.scroller
         width: parent.width
-        model: choices
-        textRole: "text"
+        model: []
+        displayText: currentIndex >= 0 && currentIndex < choices.length ? choices[currentIndex].text : ""
+        Component.onCompleted: {
+            model = choices.map(entry => entry.base)
+            currentIndex = initialIndex
+        }
         delegate: Component {
             ItemDelegate {
                 required property var modelData
                 required property int index
                 width: parent ? parent.width : 0
-                text: modelData.text
-                enabled: modelData.enabled === undefined || modelData.enabled
+                text: combo.choices[index] ? combo.choices[index].text : modelData
+                enabled: !combo.choices[index] || combo.choices[index].enabled !== false
                 highlighted: ListView.isCurrentItem
             }
         }
@@ -246,7 +254,7 @@ Rectangle {
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }
-        Choice { id: firmwareBox; objectName: "firmwareBox"; currentIndex: 1; choices: form.firmwareChoices }
+        Choice { id: firmwareBox; objectName: "firmwareBox"; initialIndex: 1; choices: form.firmwareChoices }
         Choice { id: displayBox; objectName: "displayBox"; choices: form.displayChoices }
         Choice { id: videoBox; objectName: "videoBox"; choices: form.videoChoices }
         Label {

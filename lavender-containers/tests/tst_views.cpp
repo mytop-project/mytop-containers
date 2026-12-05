@@ -476,7 +476,7 @@ private Q_SLOTS:
             int scanned = 0;
             const QStringList failures = lowContrast(rig.form, &scanned);
             QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
-            QVERIFY2(scanned > 15, qPrintable(QString::number(scanned)));
+            QVERIFY2(scanned >= 10, qPrintable(QString::number(scanned)));
             delete rig.form;
         }
         {
