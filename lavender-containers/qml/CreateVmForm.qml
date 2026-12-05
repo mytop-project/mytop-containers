@@ -1,40 +1,157 @@
 import QtQuick
 import QtQuick.Controls
 
-// A separate computer. Each choice maps to a VmSpec field; the daemon checks the host before anything is created.
+// A separate computer. Every choice maps to a VmSpec field. Choices the host probe says are unavailable are disabled or refused
+// here, before anything is submitted, with the probe's own words as evidence.
 Rectangle {
     id: form
 
     property var controller
     property string submitText: "Create"
     property bool busy: false
+
+    readonly property var caps: controller ? controller.capabilities : ({})
+    readonly property bool capsLoaded: caps.loaded === true
     readonly property bool windows: guestBox.currentIndex === 1
+    readonly property string archCode: ["x86_64", "aarch64", "riscv64", "ppc64le", "s390x"][archBox.currentIndex]
+    readonly property var archInfo: capsLoaded && caps.arches ? caps.arches[archCode] : undefined
+    readonly property bool emulated: accelBox.currentIndex === 1
+    readonly property int firmwareIndex: firmwareBox.currentIndex
+    readonly property var bridges: capsLoaded && caps.bridges ? caps.bridges : []
+
+    function hostCap(name) {
+        const entry = capsLoaded && caps.host ? caps.host[name] : undefined
+        return entry ? entry : { status: "UNKNOWN", detail: "not probed" }
+    }
+    function hostUsable(name) { return hostCap(name).status === "AVAILABLE" }
+    function bridgeAllowed(name) { return bridges.indexOf(name) >= 0 || (bridges.indexOf("all") >= 0 && bridges.indexOf("!" + name) < 0) }
+
+    readonly property var archChoices: ["x86-64", "ARM 64", "RISC-V 64", "PowerPC 64 LE", "IBM Z"].map((text, i) => {
+        const code = ["x86_64", "aarch64", "riscv64", "ppc64le", "s390x"][i]
+        const info = capsLoaded && caps.arches ? caps.arches[code] : undefined
+        return { text: info ? text + (info.execution === "NATIVE_KVM" ? " (native)" : info.execution === "EMULATED_TCG" ? " (emulated)" : "") : text + " (not installed)",
+                 enabled: !!info && info.execution !== "UNAVAILABLE" }
+    })
+    readonly property var accelChoices: [
+        { text: "Hardware acceleration (KVM)", enabled: hostUsable("KVM_DEVICE") && !!archInfo && archInfo.kvm === true },
+        { text: "Emulation (slow, any architecture)", enabled: !!archInfo && archInfo.tcg === true && !windows }
+    ]
+
+    // Everything the host cannot do for this choice, in plain words. Empty means the daemon's own check has a fair chance to pass.
+    readonly property var problems: {
+        const list = []
+        const memory = parseInt(memoryField.text) || 0
+        const cpus = parseInt(cpusField.text) || 0
+        const disk = parseInt(diskField.text) || 0
+        if (!capsLoaded) {
+            list.push("Checking what this host can run…")
+            return list
+        }
+        if (caps.libvirtError && caps.libvirtError.length > 0) list.push("libvirt is not reachable: " + caps.libvirtError)
+        if (!hostUsable("QEMU_SYSTEM")) list.push("QEMU is not installed: " + hostCap("QEMU_SYSTEM").detail)
+        if (!archInfo) list.push("This host has no emulator installed for " + archCode + ".")
+        else if (archInfo.execution === "UNAVAILABLE") list.push("libvirt cannot run " + archCode + " guests here.")
+        if (!emulated && !accelChoices[0].enabled) {
+            if (!hostUsable("KVM_DEVICE")) list.push("KVM is not available: " + hostCap("KVM_DEVICE").detail)
+            else if (archInfo) list.push(archCode + " is not native on this host, so it cannot use KVM; choose emulation.")
+        }
+        if (emulated && archInfo && archInfo.tcg !== true) list.push("Emulation is not available for " + archCode + ".")
+        if (firmwareIndex >= 1 && archCode === "x86_64" && !hostUsable("OVMF_UEFI")) list.push("UEFI firmware is not available: " + hostCap("OVMF_UEFI").detail)
+        if (firmwareIndex === 2 && !hostUsable("OVMF_SECURE_BOOT")) list.push("Secure Boot is not available: " + hostCap("OVMF_SECURE_BOOT").detail)
+        if (windows && !hostUsable("SWTPM")) list.push("A Windows 11 guest needs a software TPM: " + hostCap("SWTPM").detail)
+        if (displayBox.currentIndex === 0 && !hostUsable("SPICE")) list.push("SPICE is not available: " + hostCap("SPICE").detail)
+        if (displayBox.currentIndex === 1 && !hostUsable("VNC")) list.push("VNC is not available: " + hostCap("VNC").detail)
+        if (folders.length > 0 && !hostUsable("VIRTIOFS")) list.push("Shared folders need virtiofsd: " + hostCap("VIRTIOFS").detail)
+        if (networkBox.currentIndex === 2) {
+            if (bridgeField.text.length === 0) list.push("Name the bridge to attach to.")
+            else if (!bridgeAllowed(bridgeField.text)) list.push("QEMU's bridge helper does not allow the bridge " + bridgeField.text + (bridges.length > 0 ? " (allowed: " + bridges.join(", ") + ")." : " (it allows none)."))
+        }
+        if (windows) {
+            if (archCode !== "x86_64") list.push("Windows 11 guests are supported on x86-64 only.")
+            if (memory < 4096) list.push("Windows 11 needs at least 4096 MiB of memory.")
+            if (cpus < 2) list.push("Windows 11 needs at least 2 virtual CPUs.")
+            if (disk < 64) list.push("Windows 11 needs a disk of at least 64 GiB.")
+            if (firmwareIndex === 0) list.push("Windows 11 needs UEFI firmware.")
+            if (emulated) list.push("Windows 11 needs hardware acceleration (KVM).")
+        }
+        if (nameField.text.length > 0 && controller && controller.nameTaken(nameField.text)) list.push("A workload named " + nameField.text + " is already in your list. This page never redefines an existing VM.")
+        const free = controller && disk > 0 ? controller.freeDiskGiB(diskPath) : -1
+        if (free >= 0 && free < disk + 1) list.push("Not enough free disk space: " + disk + " GiB is needed and " + free.toFixed(1) + " GiB is free where the disk would go.")
+        if (mediaField.text.length > 0 && controller && !controller.fileExists(mediaField.text)) list.push("The installer image does not exist: " + mediaField.text)
+        if (driversField.text.length > 0 && controller && !controller.fileExists(driversField.text)) list.push("The driver image does not exist: " + driversField.text)
+        if (advancedCheck.checked && pinningField.text.length > 0 && pinningField.text.split(",").length !== cpus) list.push("Pin every virtual CPU or none: " + cpus + " CPUs need " + cpus + " host CPU numbers.")
+        return list
+    }
+
+    readonly property var folders: foldersArea.text.split("\n").map(line => line.trim()).filter(line => line.length > 0)
+    readonly property string diskPath: controller ? controller.defaultDiskPath(nameField.text) : ""
     readonly property var spec: {
         const disks = [{
-            path: form.controller ? form.controller.defaultDiskPath(nameField.text) : "",
+            path: diskPath,
             format: "QCOW2",
-            bus: form.windows ? "SATA" : "VIRTIO",
+            bus: windows ? "SATA" : "VIRTIO",
             createSizeGiB: parseInt(diskField.text) || 0
         }]
         if (mediaField.text.length > 0) disks.push({ path: mediaField.text, cdrom: true, readOnly: true, bus: "SATA" })
-        return {
+        if (windows && driversField.text.length > 0) disks.push({ path: driversField.text, cdrom: true, readOnly: true, bus: "SATA" })
+        const value = {
             name: nameField.text,
-            guest: form.windows ? "WINDOWS_11" : "LINUX",
-            arch: ["X86_64", "AARCH64", "RISCV64", "PPC64LE", "S390X"][archBox.currentIndex],
+            guest: windows ? "WINDOWS_11" : "LINUX",
+            arch: archCode,
             cpus: parseInt(cpusField.text) || 0,
             memoryMiB: parseInt(memoryField.text) || 0,
-            acceleration: accelBox.currentIndex === 0 ? "KVM" : "TCG",
-            firmware: "UEFI",
-            tpm: form.windows,
+            acceleration: emulated ? "TCG" : "KVM",
+            firmware: ["BIOS", "UEFI", "UEFI_SECURE_BOOT"][firmwareIndex],
+            tpm: windows,
+            // Windows has no in-box virtio GPU driver, so it gets QXL; the daemon refuses the combination otherwise.
+            video: windows ? "QXL" : "VIRTIO",
+            display: ["SPICE", "VNC", "NONE"][displayBox.currentIndex],
+            network: ["USER", "NONE", "BRIDGE"][networkBox.currentIndex],
             disks: disks
         }
+        if (networkBox.currentIndex === 2) value.bridge = bridgeField.text
+        if (machineBox.currentIndex > 0) value.machine = machineBox.currentText
+        if (folders.length > 0) value.shares = folders.map((path, i) => ({ hostDir: path, tag: "host" + (i + 1), readOnly: !writableCheck.checked }))
+        if (audioCheck.checked && controller && controller.runtimeDir().length > 0) value.pipewireRuntimeDir = controller.runtimeDir()
+        if (advancedCheck.checked) {
+            if (pinningField.text.length > 0) value.cpuPinning = pinningField.text.split(",").map(n => parseInt(n.trim()))
+            if (hugepagesCheck.checked) value.hugepages = true
+            if (iothreadsCheck.checked) value.iothreads = true
+        }
+        return value
     }
-    readonly property bool valid: nameField.text.length > 0 && spec.cpus > 0 && spec.memoryMiB > 0 && spec.disks[0].createSizeGiB > 0
+    readonly property bool valid: nameField.text.length > 0 && spec.cpus > 0 && spec.memoryMiB > 0 && spec.disks[0].createSizeGiB > 0 && problems.length === 0
     signal submitted(var spec)
+
+    function applyWindowsDefaults() {
+        if ((parseInt(diskField.text) || 0) < 64) diskField.text = "64"
+        if ((parseInt(memoryField.text) || 0) < 4096) memoryField.text = "4096"
+        if ((parseInt(cpusField.text) || 0) < 2) cpusField.text = "2"
+        archBox.currentIndex = 0
+        accelBox.currentIndex = 0
+    }
 
     implicitWidth: 360
     implicitHeight: column.implicitHeight + 2 * LavenderPalette.spacing
     color: LavenderPalette.surface
+    Component.onCompleted: if (controller) controller.loadCapabilities()
+
+    component Choice: ComboBox {
+        property var choices: []
+        width: parent.width
+        model: choices
+        textRole: "text"
+        delegate: Component {
+            ItemDelegate {
+                required property var modelData
+                required property int index
+                width: parent ? parent.width : 0
+                text: modelData.text
+                enabled: modelData.enabled === undefined || modelData.enabled
+                highlighted: ListView.isCurrentItem
+            }
+        }
+    }
 
     Column {
         id: column
@@ -43,19 +160,83 @@ Rectangle {
         spacing: LavenderPalette.spacing
 
         TextField { id: nameField; objectName: "vmNameField"; width: parent.width; placeholderText: "Name" }
-        ComboBox { id: guestBox; objectName: "guestBox"; width: parent.width; model: ["Linux", "Windows 11 (UEFI and a software TPM)"] }
-        ComboBox { id: archBox; objectName: "archBox"; width: parent.width; model: ["x86-64", "ARM 64", "RISC-V 64", "PowerPC 64 LE", "IBM Z"] }
-        ComboBox { id: accelBox; objectName: "accelBox"; width: parent.width; model: ["Hardware acceleration (KVM)", "Emulation (slow; any architecture)"] }
+        ComboBox {
+            id: guestBox; objectName: "guestBox"; width: parent.width
+            model: ["Linux", "Windows 11 (UEFI and a software TPM)"]
+            onCurrentIndexChanged: if (currentIndex === 1) { form.applyWindowsDefaults(); firmwareBox.currentIndex = 1 }
+        }
+        Choice { id: archBox; objectName: "archBox"; choices: form.archChoices }
+        Choice { id: accelBox; objectName: "accelBox"; choices: form.accelChoices }
+        Label {
+            objectName: "evidenceLabel"
+            width: parent.width
+            wrapMode: Text.Wrap
+            font.pixelSize: LavenderPalette.fontSizeSmall
+            color: LavenderPalette.textMuted
+            text: !form.capsLoaded ? "Checking what this host can run…"
+                  : "KVM: " + form.hostCap("KVM_DEVICE").detail + ". " + (form.archInfo ? form.archCode + " here: " + form.archInfo.execution.toLowerCase().split("_").join(" ") + "." : form.archCode + ": no emulator.")
+        }
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }
-        TextField { id: mediaField; objectName: "vmMediaField"; width: parent.width; placeholderText: "Installer image (ISO), optional" }
+        ComboBox { id: firmwareBox; objectName: "firmwareBox"; width: parent.width; currentIndex: 1; model: ["BIOS", "UEFI", "UEFI with Secure Boot"] }
+        ComboBox { id: displayBox; objectName: "displayBox"; width: parent.width; model: ["SPICE display", "VNC display", "No display"] }
+        ComboBox { id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
+        TextField { id: bridgeField; objectName: "bridgeField"; width: parent.width; visible: networkBox.currentIndex === 2; placeholderText: "Bridge name, such as virbr0" }
+        Row {
+            width: parent.width
+            spacing: LavenderPalette.spacing
+            TextField { id: mediaField; objectName: "vmMediaField"; width: parent.width - browseButton.width - parent.spacing; placeholderText: "Installer image (ISO), optional" }
+            Button { id: browseButton; objectName: "browseMediaButton"; text: "Browse"; onClicked: form.browse(mediaField) }
+        }
+        Row {
+            width: parent.width
+            spacing: LavenderPalette.spacing
+            visible: form.windows
+            TextField { id: driversField; objectName: "vmDriversField"; width: parent.width - browseDriversButton.width - parent.spacing; placeholderText: "virtio-win driver ISO, optional" }
+            Button { id: browseDriversButton; objectName: "browseDriversButton"; text: "Browse"; onClicked: form.browse(driversField) }
+        }
+        Label {
+            objectName: "windowsNote"
+            visible: form.windows
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.textMuted
+            text: "Windows 11 needs 4096 MiB, 2 CPUs and a 64 GiB disk at least. The disk is attached as SATA and the display as QXL so the installer needs no drivers; add the virtio-win ISO to install them afterwards."
+        }
+        TextArea { id: foldersArea; objectName: "vmFoldersArea"; width: parent.width; placeholderText: "Folders to share with the guest, one absolute path per line (needs virtiofsd)"; implicitHeight: 56 }
+        CheckBox { id: writableCheck; objectName: "vmWritableCheck"; text: "Let the guest change files in those folders"; visible: form.folders.length > 0 }
+        CheckBox { id: audioCheck; objectName: "vmAudioCheck"; text: "Play the guest's sound on this desktop" }
+        CheckBox { id: advancedCheck; objectName: "advancedCheck"; text: "Advanced" }
+        Column {
+            width: parent.width
+            spacing: LavenderPalette.spacing
+            visible: advancedCheck.checked
+            ComboBox {
+                id: machineBox; objectName: "machineBox"; width: parent.width
+                model: ["Default machine type"].concat(form.archInfo && form.archInfo.machines ? form.archInfo.machines : [])
+            }
+            TextField { id: pinningField; objectName: "pinningField"; width: parent.width; placeholderText: "Pin virtual CPUs to host CPUs, such as 2,3 (optional)" }
+            CheckBox { id: hugepagesCheck; objectName: "hugepagesCheck"; text: "Back memory with huge pages (fails to start if none are reserved)" }
+            CheckBox { id: iothreadsCheck; objectName: "iothreadsCheck"; text: "Run disk I/O in its own thread" }
+        }
         Label {
             objectName: "vmNoteLabel"
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted
             text: "The disk is created under your data folder and is never deleted by this page. The VM is defined, then enrolled, then listed; each result is shown separately."
+        }
+        Repeater {
+            model: form.problems
+            Label {
+                required property var modelData
+                objectName: "problemItem"
+                width: column.width
+                wrapMode: Text.Wrap
+                color: LavenderPalette.caution
+                text: modelData
+            }
         }
         Label {
             objectName: "vmProblemLabel"
@@ -70,6 +251,16 @@ Rectangle {
             text: form.submitText
             enabled: form.valid && !form.busy
             onClicked: form.submitted(form.spec)
+        }
+    }
+
+    // The file dialog lives in its own file and is loaded on demand, so a system without it still has the typed path.
+    Loader { id: picker; active: false }
+    function browse(field) {
+        picker.source = "qrc:/Lavender/Containers/IsoPicker.qml"
+        picker.active = true
+        if (picker.item) {
+            picker.item.chosen.connect(path => { field.text = path; picker.active = false })
         }
     }
 }

@@ -3,6 +3,8 @@
 #include <QAbstractListModel>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QHash>
+#include <QPair>
 #include <QVector>
 
 class WorkloadModel : public QAbstractListModel
@@ -26,6 +28,8 @@ public:
         CanDisplayRole,
         CanConsoleRole,
         ExportableRole,
+        FeedbackRole,
+        CanForceStopRole,
     };
 
     explicit WorkloadModel(QObject *parent = nullptr);
@@ -39,6 +43,8 @@ public:
     int runningCount() const;
     /// Empty when the workload is unknown.
     QJsonObject workload(const QString &id) const;
+    /// Feedback belongs to one instance of one workload. It is shown only while that instance is the current one.
+    void setFeedback(const QString &id, const QString &instanceId, const QString &text);
     bool allows(const QString &id, const QString &action) const;
 
 Q_SIGNALS:
@@ -46,4 +52,5 @@ Q_SIGNALS:
 
 private:
     QVector<QJsonObject> m_items;
+    QHash<QString, QPair<QString, QString>> m_feedback;
 };

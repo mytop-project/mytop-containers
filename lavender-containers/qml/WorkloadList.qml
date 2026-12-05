@@ -30,6 +30,11 @@ ListView {
         required property bool canResume
         required property bool canDisplay
         required property bool canConsole
+        required property bool canForceStop
+        property string confirming: ""
+        required property string feedback
+        required property string kind
+        required property string instanceId
 
         width: list.width
         implicitHeight: content.implicitHeight + 2 * LavenderPalette.spacing
@@ -69,6 +74,23 @@ ListView {
                 color: LavenderPalette.textMuted
                 font.pixelSize: LavenderPalette.fontSizeSmall
             }
+            Label {
+                objectName: "idLabel"
+                width: parent.width
+                wrapMode: Text.WrapAnywhere
+                text: row.kind === "LIBVIRT_QEMU_SESSION" ? "VM ID " + row.instanceId : "Container " + row.instanceId.substring(0, 12)
+                color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
+            Label {
+                objectName: "feedbackLabel"
+                visible: row.feedback.length > 0
+                text: row.feedback + (row.feedback === "Shutdown not confirmed" ? ". The guest may be ignoring the request; Force stop powers it off." : "")
+                color: row.feedback === "Stopped" ? LavenderPalette.ok
+                     : row.feedback === "Unavailable" || row.feedback === "Shutdown not confirmed" ? LavenderPalette.caution
+                     : LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
             Flow {
                 width: parent.width
                 spacing: LavenderPalette.spacing / 2
@@ -79,6 +101,34 @@ ListView {
                 Button { objectName: "displayButton"; text: "Display"; visible: row.canDisplay; onClicked: list.viewerRequested(row.workloadId, "display") }
                 Button { objectName: "consoleButton"; text: "Console"; visible: row.canConsole; onClicked: list.viewerRequested(row.workloadId, "console") }
                 Button { objectName: "isolationButton"; text: "Isolation"; onClicked: list.isolationRequested(row.workloadId) }
+                Button { objectName: "forceStopButton"; text: "Force stop"; visible: row.canForceStop && row.confirming === ""; onClicked: row.confirming = "force" }
+                Button { objectName: "removeButton"; text: "Remove from list"; visible: row.confirming === ""; onClicked: row.confirming = "remove" }
+            }
+            Label {
+                objectName: "confirmLabel"
+                visible: row.confirming !== ""
+                width: parent.width
+                wrapMode: Text.Wrap
+                color: LavenderPalette.caution
+                text: row.confirming === "force"
+                      ? "Force stop cuts the power to " + row.name + " without asking the guest to shut down. Unsaved work in the guest is lost and its disk may need a repair on the next start."
+                      : "Remove " + row.name + " from this list? It is not deleted: " + (row.kind === "LIBVIRT_QEMU_SESSION" ? "the VM and its disks stay where they are" : "the container stays in Podman") + ". Deleting is not offered here yet."
+            }
+            Flow {
+                visible: row.confirming !== ""
+                width: parent.width
+                spacing: LavenderPalette.spacing / 2
+                Button {
+                    objectName: "confirmButton"
+                    text: row.confirming === "force" ? "Force stop" : "Remove from list"
+                    onClicked: {
+                        const what = row.confirming
+                        row.confirming = ""
+                        if (what === "force") list.controller.forceStop(row.workloadId)
+                        else list.controller.unenroll(row.workloadId)
+                    }
+                }
+                Button { objectName: "cancelButton"; text: "Cancel"; onClicked: row.confirming = "" }
             }
         }
     }

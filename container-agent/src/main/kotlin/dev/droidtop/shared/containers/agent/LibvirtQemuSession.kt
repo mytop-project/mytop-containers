@@ -92,7 +92,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                 else -> ContainerLifecycleReply.Failed("Libvirt could not $operation the selected VM. Refresh its status.", code)
             }
         }).also { reply ->
-            if (operation == "stop") invalidateAfterStop(reply)
+            if (operation == "stop" || operation == "force-stop") invalidateAfterStop(reply)
         }
     }
 
@@ -318,9 +318,13 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                         sys.exit($NOT_PAUSABLE_EXIT)
                     current = same_active_domain(connection, domain_uuid, current, $NOT_PAUSABLE_EXIT)
                     current.suspend()
-                elif operation == "stop":
+                elif operation in ("stop", "force-stop"):
                     current = same_active_domain(connection, domain_uuid, domain, $NOT_STOPPABLE_EXIT)
-                    current.shutdown()
+                    if operation == "stop":
+                        current.shutdown()
+                    else:
+                        # Power off without the guest's help, for a guest that ignores the shutdown request.
+                        current.destroy()
                 elif operation == "inspect":
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
