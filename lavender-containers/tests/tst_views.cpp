@@ -110,6 +110,8 @@ private:
 
     // Every Text (a Label, or a CheckBox's label) under `root`, against the opaque Rectangle it sits on. Text inside controls that
     // draw their own opaque background (fields, combos, buttons, list entries) is judged by the style, not here.
+    static QList<QQuickItem *> all(QQuickItem *root, const QString &objectName) { return allItems(root, objectName); }
+
     static QStringList lowContrast(QQuickItem *root, int *scanned)
     {
         QStringList failures;
@@ -813,6 +815,64 @@ private Q_SLOTS:
     {
         QVERIFY(QMetaObject::invokeMethod(allItems(rig.view, QStringLiteral("moreButton")).at(row), "clicked"));
         QTest::qWait(50);
+    }
+
+    // The delegate of the row whose name label reads `name`.
+    static QQuickItem *rowNamed(QQuickItem *view, const QString &name)
+    {
+        for (QQuickItem *label : allItems(view, QStringLiteral("nameLabel"))) {
+            if (label->property("text").toString() != name) continue;
+            for (QQuickItem *up = label->parentItem(); up; up = up->parentItem()) {
+                if (up->inherits("QQuickRectangle") && up->property("confirming").isValid()) return up;
+            }
+        }
+        return nullptr;
+    }
+
+    void aRefreshKeepsTheScrollPositionTheRowsAndTheirOpenQuestions()
+    {
+        RowView rig;
+        for (int i = 1; i <= 6; ++i) {
+            rig.daemon.addWorkload(rig.daemon.workload(QStringLiteral("x%1").arg(i), QStringLiteral("X%1").arg(i), QStringLiteral("ROOTLESS_PODMAN"), QString(64, QLatin1Char('0' + i)), QStringLiteral("exited")));
+        }
+        rig.controller.setSocketPath(rig.daemon.socketPath());
+        rig.controller.refresh();
+        QVERIFY(waitFor([&] { return rig.controller.model()->count() == 9; }));
+        rig.view = qobject_cast<QQuickItem *>(create(rig.engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&rig.controller)}}));
+        QVERIFY(rig.view);
+        host(rig.window, rig.view);
+        rig.view->setSize(QSizeF(420, 320)); // a short window: the list must scroll
+        QTest::qWait(150);
+        QQuickItem *list = allItems(rig.view, QStringLiteral("workloadList")).first();
+        QVERIFY(list->property("contentHeight").toDouble() > list->property("height").toDouble());
+        QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 6), Q_ARG(int, 0)));
+        QTest::qWait(100);
+        const double scrolled = list->property("contentY").toDouble();
+        QVERIFY2(scrolled > 100, qPrintable(QString::number(scrolled)));
+        QQuickItem *row = rowNamed(rig.view, QStringLiteral("X6"));
+        QVERIFY(row);
+        // Open More, then a question on that row.
+        QVERIFY(QMetaObject::invokeMethod(all(row, QStringLiteral("moreButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(row->property("more").toBool());
+        QVERIFY(QMetaObject::invokeMethod(all(row, QStringLiteral("removeButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QCOMPARE(row->property("confirming").toString(), QStringLiteral("remove"));
+        // The daemon changes things (a state, a new workload) and the view refreshes, as the poll does every few seconds.
+        rig.daemon.setState(QStringLiteral("web"), QStringLiteral("paused"));
+        rig.daemon.setState(QStringLiteral("x6"), QStringLiteral("running"));
+        rig.daemon.addWorkload(rig.daemon.workload(QStringLiteral("x7"), QStringLiteral("X7"), QStringLiteral("ROOTLESS_PODMAN"), QString(64, QLatin1Char('7')), QStringLiteral("exited")));
+        rig.controller.refresh();
+        QVERIFY(waitFor([&] { return rig.controller.model()->count() == 10; }));
+        QTest::qWait(200);
+        QCOMPARE(list->property("contentY").toDouble(), scrolled);
+        QQuickItem *after = rowNamed(rig.view, QStringLiteral("X6"));
+        QCOMPARE(after, row); // the same row object, not a rebuilt one
+        QCOMPARE(after->property("confirming").toString(), QStringLiteral("remove"));
+        QVERIFY(after->property("more").toBool());
+        QVERIFY(all(after, QStringLiteral("confirmLabel")).first()->isVisible());
+        QCOMPARE(after->property("workloadState").toString(), QStringLiteral("running")); // and it did take the new state
+        delete rig.view;
     }
 
     void forceStopAsksOneQuestionCancelFirstThenReportsTheRealOutcome()

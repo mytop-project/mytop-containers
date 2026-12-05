@@ -995,6 +995,41 @@ private Q_SLOTS:
         QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
     }
 
+    void aRefreshUpdatesRowsInPlaceAndNeverResetsTheModel()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        WorkloadModel *model = controller.model();
+        QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserted(model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy changed(model, &QAbstractItemModel::dataChanged);
+        // Nothing changed: no signal at all, so a view has nothing to redraw.
+        controller.refresh();
+        QTest::qWait(250);
+        QCOMPARE(resets.count() + inserted.count() + removed.count() + changed.count(), 0);
+        // One state changed: that row, and no reset.
+        daemon.setState(QStringLiteral("dev"), QStringLiteral("running"));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return changed.count() == 1; }));
+        QCOMPARE(changed.first().at(0).toModelIndex().row(), 1);
+        QCOMPARE(resets.count(), 0);
+        // A workload appears at the end, another leaves the middle: inserted and removed, in order, never a reset.
+        daemon.addWorkload(daemon.workload(QStringLiteral("extra"), QStringLiteral("Extra"), QStringLiteral("ROOTLESS_PODMAN"), QString(64, QLatin1Char('c')), QStringLiteral("exited")));
+        daemon.removeWorkload(QStringLiteral("dev"));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return model->count() == 3 && model->workload(QStringLiteral("extra")).contains(QStringLiteral("id")); }));
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(resets.count(), 0);
+        QStringList order;
+        for (int row = 0; row < model->count(); ++row) order << model->data(model->index(row, 0), WorkloadModel::WorkloadIdRole).toString();
+        QCOMPARE(order, (QStringList{QStringLiteral("web"), QStringLiteral("win"), QStringLiteral("extra")}));
+    }
+
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()
     {
         QTemporaryDir runtime;
