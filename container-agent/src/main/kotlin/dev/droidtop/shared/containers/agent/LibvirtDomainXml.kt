@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.CapabilityStatus
+import dev.droidtop.shared.containers.engine.GuestArchCapability
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.GuestArch
@@ -277,9 +278,16 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
     }
 }
 
-/** What stops [spec] from running here: each missing capability with the probe's own explanation. Empty means ready. */
-internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport): List<String> =
-    requiredHostCapabilities(spec).sorted().mapNotNull { capability ->
+/**
+ * What stops [spec] from running here: each missing capability with the probe's own explanation. Empty means ready.
+ *
+ * UEFI has two witnesses: the firmware descriptor files and libvirt's domain capabilities. When libvirt answered for
+ * this architecture ([guest] is known), it is the one that will define the domain, so it decides and
+ * [unmetGuestRequirements] reports it. Otherwise the descriptors decide here. The two never both refuse, and a
+ * disagreement is reported once, in words.
+ */
+internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport, guest: GuestArchCapability? = null): List<String> =
+    requiredHostCapabilities(spec).sorted().filterNot { it == HostCapability.OVMF_UEFI && guest?.domainCapabilitiesKnown == true }.mapNotNull { capability ->
         val evidence = report.evidence.firstOrNull { it.capability == capability }
         // LIBVIRT_SESSION is socket-activated, so an unconfirmed session socket is not a blocker on its own.
         val acceptable = evidence?.status == CapabilityStatus.AVAILABLE ||

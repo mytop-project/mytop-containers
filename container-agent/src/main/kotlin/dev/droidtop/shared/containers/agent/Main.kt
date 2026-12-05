@@ -1148,7 +1148,7 @@ private fun desktopCommand(
             val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "mytop-container-agent", "specs") }
                 ?: return desktopError("No user runtime directory")
             val text = readStagedSpec(dir, args[1]) ?: return desktopError("No staged spec named ${args[1]}")
-            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text) { probeHostCapabilities() })
+            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text, libvirt = { if (args[0] == "vm") probeLibvirtSession() else null }) { probeHostCapabilities() })
         }
         DesktopOperation.SYSTEM_VM, DesktopOperation.ROOTFUL_CONTAINER -> desktopError("Not supported by this daemon")
     }

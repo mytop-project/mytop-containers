@@ -152,9 +152,10 @@ internal class VmProvisioner(
 ) {
     fun define(spec: VmSpec, host: HostCapabilityReport, libvirt: LibvirtCapabilityReply): VmDefineReply {
         val reasons = mutableListOf<String>()
-        reasons += unmetHostRequirements(spec, host)
+        val known = (libvirt as? LibvirtCapabilityReply.Report)?.report?.guest(spec.arch.libvirtName)
+        reasons += unmetHostRequirements(spec, host, known)
         when (libvirt) {
-            is LibvirtCapabilityReply.Report -> reasons += unmetGuestRequirements(spec, libvirt.report)
+            is LibvirtCapabilityReply.Report -> reasons += unmetGuestRequirements(spec, libvirt.report, host)
             is LibvirtCapabilityReply.Unavailable -> reasons += "libvirt: ${libvirt.reason}"
         }
         reasons += diskProblems(spec)

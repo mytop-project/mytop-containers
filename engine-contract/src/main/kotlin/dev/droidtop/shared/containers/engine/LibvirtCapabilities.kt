@@ -38,6 +38,13 @@ data class GuestArchCapability(
     val hostdevSubsystems: List<String> = emptyList(),
     val tpmModels: List<String> = emptyList(),
     val filesystemDrivers: List<String> = emptyList(),
+    /**
+     * True when libvirt answered the domain-capabilities query for this architecture. False means the device facts
+     * above were never learned, which is different from libvirt reporting that it has none.
+     */
+    val domainCapabilitiesKnown: Boolean = false,
+    /** Why [domainCapabilitiesKnown] is false, in libvirt's or the parser's own words. */
+    val domainCapabilitiesProblem: String? = null,
 ) {
     val execution: GuestExecution
         get() = when {
