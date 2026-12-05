@@ -1,6 +1,9 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.GuestArch
+import dev.droidtop.shared.containers.engine.HostCapability
+import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReport
 import dev.droidtop.shared.containers.engine.VmAcceleration
 import dev.droidtop.shared.containers.engine.VmFirmware
@@ -43,6 +46,7 @@ internal class CustomQemuToolchain(
 internal fun unmetGuestRequirements(
     spec: VmSpec,
     report: LibvirtCapabilityReport,
+    host: HostCapabilityReport? = null,
 ): List<String> {
     val guest = report.guest(spec.arch.libvirtName)
         ?: return listOf("${spec.arch.libvirtName}: libvirt reports no emulator for this architecture")
@@ -57,8 +61,12 @@ internal fun unmetGuestRequirements(
     if (machine != null && guest.machines.isNotEmpty() && machine !in guest.machines) {
         problems += "${spec.arch.libvirtName}: machine '$machine' is not among the machines libvirt lists"
     }
-    if (spec.firmware != VmFirmware.BIOS && !guest.firmwareAutoselect && guest.firmwareLoaders.isEmpty()) {
-        problems += "${spec.arch.libvirtName}: libvirt reports no UEFI firmware for it"
+    // Only an answer libvirt actually gave counts. A missing answer says nothing about firmware, so the host's
+    // descriptor evidence decides instead (see unmetHostRequirements).
+    if (spec.firmware != VmFirmware.BIOS && guest.domainCapabilitiesKnown && !guest.firmwareAutoselect && guest.firmwareLoaders.isEmpty()) {
+        val descriptors = host?.evidence?.firstOrNull { it.capability == HostCapability.OVMF_UEFI }?.takeIf { it.status == CapabilityStatus.AVAILABLE }
+        problems += "${spec.arch.libvirtName}: libvirt reports no UEFI firmware for it" +
+            if (descriptors != null) " (the host lists firmware descriptors, which libvirt did not use)" else ""
     }
     return problems
 }

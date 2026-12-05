@@ -25,12 +25,17 @@ private const val LIBVIRT_QUERY_SECONDS = 20L
 @Serializable
 internal data class DomainCapabilitiesInput(val arch: String, val machine: String, val virttype: String, val xml: String)
 
+/** A `getDomainCapabilities` call that failed, kept so a missing answer is explained rather than silent. */
+@Serializable
+internal data class DomainCapabilitiesFailure(val arch: String, val virttype: String, val error: String)
+
 /** What the libvirt script prints: the host capabilities XML and domain capabilities per arch and accelerator. */
 @Serializable
 internal data class LibvirtProbeOutput(
     val libvirtVersion: Long? = null,
     val capabilities: String,
     val domainCapabilities: List<DomainCapabilitiesInput> = emptyList(),
+    val domainFailures: List<DomainCapabilitiesFailure> = emptyList(),
 )
 
 private val probeJson = Json { ignoreUnknownKeys = true }
@@ -65,10 +70,22 @@ internal fun parseLibvirtCapabilities(output: LibvirtProbeOutput, connection: Li
         val kvm = "kvm" in types
         val tcg = "qemu" in types
         val defaultMachine = machines.firstOrNull { it == "q35" } ?: machines.firstOrNull()
-        // Prefer the KVM answer for device facts: it is what a native guest would get.
-        val dom = output.domainCapabilities.filter { it.arch == name }.let { list ->
-            list.firstOrNull { it.virttype == "kvm" } ?: list.firstOrNull { it.virttype == "qemu" }
-        }?.let { runCatching { parseXml(it.xml) }.getOrNull() }
+        // Prefer the KVM answer for device facts: it is what a native guest would get. An answer that cannot be
+        // read falls through to the next one, and the reason is kept if none can.
+        val candidates = output.domainCapabilities.filter { it.arch == name }.sortedBy { if (it.virttype == "kvm") 0 else 1 }
+        var readProblem: String? = null
+        val dom = candidates.firstNotNullOfOrNull { candidate ->
+            try {
+                parseXml(candidate.xml).takeIf { it.documentElement?.tagName == "domainCapabilities" }
+                    ?: run { readProblem = "libvirt returned something other than domain capabilities"; null }
+            } catch (error: Exception) {
+                readProblem = "libvirt returned domain capabilities that could not be read: ${error.message?.lineSequence()?.firstOrNull().orEmpty()}"
+                null
+            }
+        }
+        val problem = if (dom != null) null else readProblem
+            ?: output.domainFailures.firstOrNull { it.arch == name }?.let { "libvirt refused the ${it.virttype} query: ${it.error}" }
+            ?: "libvirt returned no domain capabilities for $name"
         val devices = "/domainCapabilities/devices"
         guests[name] = GuestArchCapability(
             arch = name,
@@ -85,6 +102,8 @@ internal fun parseLibvirtCapabilities(output: LibvirtProbeOutput, connection: Li
             hostdevSubsystems = dom?.strings("$devices/hostdev[@supported='yes']/enum[@name='subsysType']/value").orEmpty(),
             tpmModels = dom?.strings("$devices/tpm[@supported='yes']/enum[@name='model']/value").orEmpty(),
             filesystemDrivers = dom?.strings("$devices/filesystem[@supported='yes']/enum[@name='driverType']/value").orEmpty(),
+            domainCapabilitiesKnown = dom != null,
+            domainCapabilitiesProblem = problem,
         )
     }
     return LibvirtCapabilityReport(connection, hostArch, output.libvirtVersion, guests.values.sortedBy { it.arch })
@@ -152,6 +171,7 @@ private val LIBVIRT_CAPABILITIES = """
         capabilities = connection.getCapabilities()
         root = xml.fromstring(capabilities)
         answers = []
+        failures = []
         for guest in root.findall("guest"):
             if guest.findtext("os_type") != "hvm":
                 continue
@@ -170,20 +190,25 @@ private val LIBVIRT_CAPABILITIES = """
                 virttype = domain.get("type")
                 if len(answers) >= $MAX_DOMAIN_QUERIES or virttype not in ("kvm", "qemu"):
                     continue
-                try:
-                    answers.append({
-                        "arch": name,
-                        "machine": machine,
-                        "virttype": virttype,
-                        "xml": connection.getDomainCapabilities(emulator, name, machine, virttype, 0),
-                    })
-                except libvirt.libvirtError:
-                    # One unsupported machine must not hide the other architectures.
-                    pass
+                result = None
+                last = None
+                # The alias (q35) is tried first, then libvirt's own default machine for the architecture.
+                for candidate in (machine, None):
+                    try:
+                        result = connection.getDomainCapabilities(emulator, name, candidate, virttype, 0)
+                        break
+                    except libvirt.libvirtError as error:
+                        last = str(error)
+                if result is not None:
+                    answers.append({"arch": name, "machine": machine, "virttype": virttype, "xml": result})
+                else:
+                    # One unsupported machine must not hide the other architectures, but it must be explained.
+                    failures.append({"arch": name, "virttype": virttype, "error": (last or "unknown error")[:300]})
         print(json.dumps({
             "libvirtVersion": connection.getLibVersion(),
             "capabilities": capabilities,
             "domainCapabilities": answers,
+            "domainFailures": failures,
         }))
     finally:
         connection.close()

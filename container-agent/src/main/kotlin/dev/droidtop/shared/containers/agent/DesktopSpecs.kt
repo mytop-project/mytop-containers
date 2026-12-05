@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.IntegratedSpec
 import dev.droidtop.shared.containers.engine.VmSpec
@@ -23,11 +24,21 @@ internal fun readStagedSpec(dir: Path, name: String): String? {
 }
 
 /** Checks a spec with the same constructors and host requirements creation uses. Creates nothing. */
-internal fun validateSpec(kind: String, text: String, host: () -> HostCapabilityReport): DesktopValidateReply = try {
+internal fun validateSpec(
+    kind: String,
+    text: String,
+    libvirt: () -> LibvirtCapabilityReply? = { null },
+    host: () -> HostCapabilityReport,
+): DesktopValidateReply = try {
     when (kind) {
         "vm" -> {
             val spec = desktopJson.decodeFromString(VmSpec.serializer(), text)
-            val unmet = unmetHostRequirements(spec, host())
+            val hostReport = host()
+            // The same two-witness decision vm-define makes, so the form and Create cannot disagree about UEFI.
+            val reply = libvirt()
+            val guest = (reply as? LibvirtCapabilityReply.Report)?.report?.guest(spec.arch.libvirtName)
+            val unmet = unmetHostRequirements(spec, hostReport, guest) +
+                ((reply as? LibvirtCapabilityReply.Report)?.let { unmetGuestRequirements(spec, it.report, hostReport) }.orEmpty())
             DesktopValidateReply(unmet.isEmpty(), unmet)
         }
         "container" -> {
