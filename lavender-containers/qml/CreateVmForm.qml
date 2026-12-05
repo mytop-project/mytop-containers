@@ -76,7 +76,7 @@ Rectangle {
         }
         if (nameField.text.length > 0 && controller && controller.nameTaken(nameField.text)) list.push("A workload named " + nameField.text + " is already in your list. This page never redefines an existing VM.")
         const free = controller && disk > 0 ? controller.freeDiskGiB(diskPath) : -1
-        if (free >= 0 && free < disk + 1) list.push("Not enough free disk space: " + disk + " GiB is needed and " + free.toFixed(1) + " GiB is free where the disk would go.")
+        if (free >= 0 && free < disk + 1) list.push("There is not enough free disk space: the new disk needs " + disk + " GiB and 1 GiB of room, and only " + free.toFixed(1) + " GiB is free where it would go.")
         if (mediaField.text.length > 0 && controller && !controller.fileExists(mediaField.text)) list.push("The installer image does not exist: " + mediaField.text)
         if (driversField.text.length > 0 && controller && !controller.fileExists(driversField.text)) list.push("The driver image does not exist: " + driversField.text)
         if (advancedCheck.checked && pinningField.text.length > 0 && pinningField.text.split(",").length !== cpus) list.push("Pin every virtual CPU or none: " + cpus + " CPUs need " + cpus + " host CPU numbers.")
@@ -182,7 +182,13 @@ Rectangle {
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.caution
-            text: "This guest runs by emulation, not on the processor's own instructions, so it will be much slower than the host. It works; it will not feel fast."
+            // SPEC 3b: say so up front, with the reason, rather than booting slowly in silence.
+            text: !form.capsLoaded ? "" :
+                  (!hostUsable("KVM_DEVICE")
+                   ? "Hardware acceleration is not available here (" + hostCap("KVM_DEVICE").detail + "), so this guest runs in software emulation and will be much slower."
+                   : (form.archInfo && form.archInfo.kvm !== true && form.archCode !== (caps.hostArch || "")
+                      ? "This guest is a different architecture from this computer (" + (caps.hostArch || "unknown") + "), so it always runs in software emulation and will be much slower."
+                      : "Emulation was chosen, so this guest runs in software and will be much slower than with hardware acceleration.")) + " It works; it will not feel fast."
         }
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }

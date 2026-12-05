@@ -853,16 +853,20 @@ private Q_SLOTS:
         QCOMPARE(controller.model()->count(), 3);
     }
 
-    void failureTextIsOnePlainClauseAndNeverAStackTrace()
+    void failureTextIsOnePlainClauseAndNeverBackendText()
     {
+        const QString generic = QStringLiteral("something went wrong (the details are in the log)");
         QCOMPARE(ContainersController::plainClause(QString()), QString());
+        // Words written for a person are shown as they are.
         QCOMPARE(ContainersController::plainClause(QStringLiteral("Could not verify the workload: boom")), QStringLiteral("Could not verify the workload: boom."));
-        const QString trace = QStringLiteral("Exception in thread \"main\" java.lang.IllegalStateException: Podman could not list the containers\n\tat dev.droidtop.Main.run(Main.kt:42)\n\tat dev.droidtop.MainKt.main(Main.kt:9)");
-        const QString clause = ContainersController::plainClause(trace);
-        QCOMPARE(clause, QStringLiteral("Podman could not list the containers."));
-        QVERIFY(!clause.contains(QStringLiteral("dev.droidtop")));
-        QVERIFY(ContainersController::plainClause(QStringLiteral("\tat a.b.C(D.kt:1)\n\tat e.f.G(H.kt:2)")).contains(QStringLiteral("details are in the log")));
-        QVERIFY(ContainersController::plainClause(QString(500, QLatin1Char('x'))).size() <= 201);
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("Stop the container first. It is running.")), QStringLiteral("Stop the container first. It is running."));
+        // A trace, a class name, a path, a long ID or a code location is backend text and never reaches the screen.
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("Exception in thread \"main\" java.lang.IllegalStateException: Podman could not list\n\tat dev.droidtop.Main.run(Main.kt:42)")), generic);
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("java.lang.IllegalStateException: no")), generic);
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("cannot open /run/user/1000/podman/podman.sock")), generic);
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("no such container ") + QString(64, QLatin1Char('a'))), generic);
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("Traceback (most recent call last):\n  File x.py")), generic);
+        QCOMPARE(ContainersController::plainClause(QString(500, QLatin1Char('x'))), generic);
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

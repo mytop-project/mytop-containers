@@ -532,11 +532,22 @@ private Q_SLOTS:
         field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
         QTest::qWait(50);
         QVERIFY(field(rig, QStringLiteral("performanceWarning"))->isVisible());
-        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->property("text").toString().contains(QStringLiteral("much slower than the host")));
+        QVERIFY2(field(rig, QStringLiteral("performanceWarning"))->property("text").toString().contains(QStringLiteral("different architecture from this computer (x86_64)")), qPrintable(field(rig, QStringLiteral("performanceWarning"))->property("text").toString()));
         field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 0);
         field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
         QTest::qWait(50);
         QVERIFY(field(rig, QStringLiteral("performanceWarning"))->isVisible());
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->property("text").toString().contains(QStringLiteral("Emulation was chosen")));
+        delete rig.form;
+    }
+
+    void withoutKvmTheWarningNamesTheProbesReason()
+    {
+        FormRig rig;
+        rig.daemon.kvmAvailable = false;
+        QVERIFY(openForm(rig));
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->isVisible());
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->property("text").toString().contains(QStringLiteral("Hardware acceleration is not available here (/dev/kvm does not exist)")));
         delete rig.form;
     }
 
@@ -632,6 +643,41 @@ private Q_SLOTS:
         }
         QCOMPARE(proven, 1);
         delete vm;
+    }
+
+    void whatItCanReachIsBuiltOnlyFromWhatTheDaemonReported()
+    {
+        auto reach = [&](const QString &kind, const QStringList &authorities) {
+            QVariantList residual;
+            for (const QString &name : authorities) residual << QVariantMap{{QStringLiteral("authority"), name}, {QStringLiteral("planned"), false}, {QStringLiteral("text"), name}};
+            QVariantMap panel{{QStringLiteral("type"), QStringLiteral("panel")}, {QStringLiteral("kind"), kind}, {QStringLiteral("claims"), QVariantList()},
+                              {QStringLiteral("residual"), residual}, {QStringLiteral("note"), QStringLiteral("n")}};
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nIsolationView {}", {{QStringLiteral("panel"), panel}}));
+            QStringList lines;
+            if (view) {
+                host(window, view);
+                QTest::qWait(50);
+                for (QQuickItem *item : allItems(view, QStringLiteral("reachLine"))) lines << item->property("text").toString();
+                delete view;
+            }
+            return lines;
+        };
+        // A plain container: its sharing is not read, so nothing is claimed.
+        const QStringList plain = reach(QStringLiteral("ROOTLESS_PODMAN"), {QStringLiteral("SHARED_HOST_KERNEL")});
+        QCOMPARE(plain.size(), 5);
+        for (const QString &line : plain) QVERIFY2(line.endsWith(QStringLiteral("Not reported by the daemon")), qPrintable(line));
+        // An integrated container whose configuration was read: what it shares is listed and what it does not is stated.
+        const QStringList shared = reach(QStringLiteral("INTEGRATED_CONTAINER"), {QStringLiteral("SHARED_HOME_DIRECTORY"), QStringLiteral("SHARED_DISPLAY_SOCKET"), QStringLiteral("HOST_GPU_DRI")});
+        QCOMPARE(shared.at(0), QStringLiteral("Files: Your home folder"));
+        QCOMPARE(shared.at(1), QStringLiteral("Screen: Shows its windows on the desktop"));
+        QCOMPARE(shared.at(2), QStringLiteral("Sound: No sound"));
+        QCOMPARE(shared.at(3), QStringLiteral("Devices: The graphics card"));
+        QCOMPARE(shared.at(4), QStringLiteral("Network: Its own network, kept apart from this computer's"));
+        // If its configuration could not be read, nothing may be ruled out.
+        const QStringList unverified = reach(QStringLiteral("INTEGRATED_CONTAINER"), {QStringLiteral("HOST_INTEGRATION_UNVERIFIED")});
+        for (const QString &line : unverified) QVERIFY2(line.endsWith(QStringLiteral("Not reported by the daemon")), qPrintable(line));
     }
 
     void anUnavailablePanelSaysWhyAndShowsNoClaims()
