@@ -176,7 +176,7 @@ class MultiArchDomainXmlTest {
     private fun report(arch: String, kvm: Boolean, tcg: Boolean, machines: List<String> = listOf("virt"), loaders: List<String> = listOf("/f/AAVMF.fd")) =
         LibvirtCapabilityReport(
             LibvirtConnection.SESSION, "x86_64", null,
-            listOf(GuestArchCapability(arch, "/usr/bin/qemu-system-$arch", machines, machines.firstOrNull(), kvm, tcg, firmwareLoaders = loaders)),
+            listOf(GuestArchCapability(arch, "/usr/bin/qemu-system-$arch", machines, machines.firstOrNull(), kvm, tcg, firmwareLoaders = loaders, domainCapabilitiesKnown = true)),
         )
 
     @Test
