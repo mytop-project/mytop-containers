@@ -141,13 +141,15 @@ Rectangle {
         width: parent.width
         model: choices
         textRole: "text"
-        delegate: ItemDelegate {
-            required property var modelData
-            required property int index
-            width: parent ? parent.width : 0
-            text: modelData.text
-            enabled: modelData.enabled === undefined || modelData.enabled
-            highlighted: ListView.isCurrentItem
+        delegate: Component {
+            ItemDelegate {
+                required property var modelData
+                required property int index
+                width: parent ? parent.width : 0
+                text: modelData.text
+                enabled: modelData.enabled === undefined || modelData.enabled
+                highlighted: ListView.isCurrentItem
+            }
         }
     }
 

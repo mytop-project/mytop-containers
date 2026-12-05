@@ -460,6 +460,10 @@ private Q_SLOTS:
             for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
             return list;
         };
+        // Every row shows the provider ID: the full UUID for a VM, the start of the container ID otherwise.
+        QStringList ids;
+        for (QQuickItem *item : allItems(view, QStringLiteral("idLabel"))) ids << item->property("text").toString();
+        QCOMPARE(ids, (QStringList{QStringLiteral("Container ") + QString(12, QLatin1Char('a')), QStringLiteral("Container ") + QString(12, QLatin1Char('b')), QStringLiteral("VM ID 11111111-2222-3333-4444-555555555555")}));
         // Force stop exists only for the running VM.
         QCOMPARE(visibleOf(QStringLiteral("forceStopButton")).size(), 1);
         QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));

@@ -33,6 +33,8 @@ ListView {
         required property bool canForceStop
         property string confirming: ""
         required property string feedback
+        required property string kind
+        required property string instanceId
 
         width: list.width
         implicitHeight: content.implicitHeight + 2 * LavenderPalette.spacing
