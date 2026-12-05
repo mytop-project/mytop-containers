@@ -194,7 +194,7 @@ void ContainersController::perform(const QString &id, const QString &action)
     const QJsonObject item = m_model.workload(id);
     const QString name = item.value(QStringLiteral("name")).toString(id);
     if (!m_model.allows(id, verb)) {
-        setResult(QStringLiteral("%1: %2 is not available in the current state.").arg(name, verb), true);
+        setResult(QStringLiteral("Couldn't %1 %2: it is not available in the current state.").arg(verb, name), true);
         Q_EMIT notification(name, QStringLiteral("That action is not available in the current state."), true);
         return;
     }
@@ -211,7 +211,7 @@ void ContainersController::perform(const QString &id, const QString &action)
     m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id, name, verb, instance, isVm](const QJsonObject &reply, const QString &error) {
         const QString type = reply.value(QStringLiteral("type")).toString();
         if (!error.isEmpty()) {
-            setResult(error, true);
+            setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, error), true);
             Q_EMIT notification(name, error, true);
         } else if (type == QLatin1String("completed") && verb == QLatin1String("stop") && isVm) {
             // The provider only accepted the request. A guest can ignore it, so nothing is "stopped" until it is observed shut off.
@@ -233,15 +233,20 @@ void ContainersController::perform(const QString &id, const QString &action)
             };
             if (contradicting.value(verb).contains(state)) {
                 // The provider said yes and the state says otherwise: trust the state.
-                setResult(QStringLiteral("%1: %2 did not take effect (it is %3)").arg(name, verb, state), true);
+                setResult(QStringLiteral("Couldn't %1 %2: it did not take effect (it is %3)").arg(verb, name, state), true);
                 refresh();
                 return;
             }
-            setResult(QStringLiteral("%1: %2 done%3").arg(name, verb, state.isEmpty() ? QString() : QStringLiteral(" (now %1)").arg(state)), false);
+            // The acknowledgement: past tense, no full stop.
+            static const QHash<QString, QString> past = {
+                {QStringLiteral("start"), QStringLiteral("Started")}, {QStringLiteral("stop"), QStringLiteral("Stopped")},
+                {QStringLiteral("pause"), QStringLiteral("Paused")}, {QStringLiteral("resume"), QStringLiteral("Resumed")},
+            };
+            setResult(QStringLiteral("%1 %2").arg(past.value(verb), name), false);
         } else {
             // The daemon records failed and unavailable results as events; an invalid request it does not.
             const QString reason = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."));
-            setResult(QStringLiteral("%1: %2").arg(name, reason), true);
+            setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, reasonWithoutLead(reason)), true);
             if (type == QLatin1String("invalid")) {
                 Q_EMIT notification(name, reason, true);
             }
@@ -661,6 +666,14 @@ void ContainersController::createVm(const QString &name, const QString &specJson
 
 void ContainersController::startVmDefinition(const QString &name)
 {
+    // The daemon refuses a new disk whose folder does not exist, and the first one lives in a folder this page owns.
+    const QJsonObject spec = QJsonDocument::fromJson(m_lastSpec.toUtf8()).object();
+    for (const QJsonValue &value : spec.value(QStringLiteral("disks")).toArray()) {
+        const QJsonObject disk = value.toObject();
+        if (disk.value(QStringLiteral("createSizeGiB")).toDouble() > 0) {
+            QDir().mkpath(QFileInfo(disk.value(QStringLiteral("path")).toString()).absolutePath());
+        }
+    }
     setResult(QStringLiteral("Defining %1…").arg(name), false);
     const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
     runAgent({QStringLiteral("vm-define"), staged}, [this, name](const QJsonObject &reply, const QString &errorText, bool) {
@@ -889,7 +902,7 @@ void ContainersController::unenroll(const QString &id)
         }
         reloadAndVerify(id, instance, [this, name, kept](const QString &status, const QString &text) {
             if (status == QLatin1String("ok")) {
-                setResult(QStringLiteral("%1 was removed from the list. %2").arg(name, kept), false);
+                setResult(QStringLiteral("Removed %1 from the list. %2").arg(name, kept), false);
             } else {
                 setResult(QStringLiteral("%1 was taken out of the agent's configuration, but the daemon did not confirm it: %2").arg(name, text), true);
             }
@@ -903,7 +916,7 @@ void ContainersController::forceStop(const QString &id)
     const QJsonObject item = m_model.workload(id);
     const QString name = item.value(QStringLiteral("name")).toString(id);
     if (!m_model.allows(id, QStringLiteral("force_stop"))) {
-        setResult(QStringLiteral("%1: a forced power off is not available in the current state.").arg(name), true);
+        setResult(QStringLiteral("Couldn't force stop %1: a forced power off is not available in the current state.").arg(name), true);
         return;
     }
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
@@ -912,13 +925,13 @@ void ContainersController::forceStop(const QString &id)
     m_client.request(QStringLiteral("compartment-capabilities %1 %2").arg(id, instance), [this, id, instance, name](const QJsonObject &caps, const QString &error) {
         const QString execution = caps.value(QStringLiteral("executionId")).toString();
         if (!error.isEmpty() || execution.isEmpty()) {
-            setResult(QStringLiteral("%1: %2").arg(name, error.isEmpty() ? QStringLiteral("the daemon could not confirm which run of the VM to power off.") : error), true);
+            setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, error.isEmpty() ? QStringLiteral("the daemon could not confirm which run of the VM to power off.") : error), true);
             return;
         }
         m_client.request(QStringLiteral("compartment-force-stop %1 %2 %3").arg(id, instance, execution), [this, id, instance, name](const QJsonObject &reply, const QString &err) {
             const QString type = reply.value(QStringLiteral("type")).toString();
             if (!err.isEmpty()) {
-                setResult(err, true);
+                setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, err), true);
             } else if (type == QLatin1String("completed")) {
                 PendingShutdown pending;
                 pending.instanceId = instance;
@@ -929,11 +942,20 @@ void ContainersController::forceStop(const QString &id)
                 setResult(QStringLiteral("%1: Power off requested").arg(name), false);
                 m_model.setFeedback(id, instance, QStringLiteral("Power off requested"));
             } else {
-                setResult(QStringLiteral("%1: %2").arg(name, reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."))), true);
+                setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, reasonWithoutLead(reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request.")))), true);
             }
             refresh();
         }, 35000);
     });
+}
+
+/// "Libvirt could not start the VM: UNIX socket path too long." reads better after "Couldn't start X:" without its lead.
+QString ContainersController::reasonWithoutLead(const QString &reason)
+{
+    static const QRegularExpression lead(QStringLiteral("^Libvirt could not [a-z-]+ the (enrolled |selected )?VM: "));
+    QString text = reason;
+    text.remove(lead);
+    return text;
 }
 
 QString ContainersController::plainClause(const QString &raw)
@@ -1003,6 +1025,62 @@ void ContainersController::deleteContainer(const QString &id, const QString &typ
             setResult(QStringLiteral("%1 is deleted but is still in the list: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
         } else {
             setResult(QStringLiteral("%1 was not deleted: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        }
+        refresh();
+    });
+}
+
+void ContainersController::deleteVm(const QString &id, bool deleteDisks, const QString &typedName)
+{
+    const QJsonObject item = m_model.workload(id);
+    if (item.isEmpty()) {
+        setResult(QStringLiteral("That workload is no longer in the list."), true);
+        return;
+    }
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    if (item.value(QStringLiteral("kind")).toString() != QLatin1String("LIBVIRT_QEMU_SESSION")) {
+        setResult(QStringLiteral("Couldn't delete %1: it is not a virtual machine.").arg(name), true);
+        return;
+    }
+    // Keeping the disks is the default; deleting them is a separate act that needs the name typed.
+    if (deleteDisks && typedName != name) {
+        setResult(QStringLiteral("Couldn't delete %1 and its disks: type its name exactly to confirm.").arg(name), true);
+        return;
+    }
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    setResult(QStringLiteral("Deleting %1\u2026").arg(name), false);
+    QStringList arguments{QStringLiteral("vm-delete"), id, instance};
+    if (deleteDisks) {
+        arguments << QStringLiteral("--delete-disks");
+    }
+    runAgent(arguments, [this, id, instance, name](const QJsonObject &reply, const QString &errorText, bool) {
+        if (reply.contains(QStringLiteral("keptDisks"))) {
+            const int deleted = reply.value(QStringLiteral("deletedDisks")).toArray().size();
+            const int kept = reply.value(QStringLiteral("keptDisks")).toArray().size();
+            reloadAndVerify(id, instance, [this, name, deleted, kept](const QString &status, const QString &text) {
+                if (status == QLatin1String("ok")) {
+                    QString line = QStringLiteral("Deleted %1").arg(name);
+                    line += deleted > 0 ? QStringLiteral(" and %1 disk file%2").arg(deleted).arg(deleted == 1 ? QString() : QStringLiteral("s")) : QString();
+                    line += kept > 0 ? QStringLiteral(". %1 disk file%2 kept").arg(kept).arg(kept == 1 ? QString() : QStringLiteral("s")) : QString();
+                    setResult(line, false);
+                } else {
+                    setResult(QStringLiteral("%1 is deleted but the daemon still lists it: %2").arg(name, text), true);
+                }
+                refresh();
+            }, false);
+            return;
+        }
+        QStringList reasons;
+        for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+            reasons << value.toString();
+        }
+        if (reasons.isEmpty()) {
+            reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("the container agent did not say why.") : errorText);
+        }
+        if (reply.value(QStringLiteral("removed")).toBool()) {
+            setResult(QStringLiteral("%1 is deleted but is still in the list: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        } else {
+            setResult(QStringLiteral("Couldn't delete %1: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
         }
         refresh();
     });

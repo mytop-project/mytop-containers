@@ -69,7 +69,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             if (code == NOT_PAUSABLE_EXIT) {
                 ContainerLifecycleReply.Unavailable("The enrolled VM is no longer running. Refresh its status.")
             } else {
-                ContainerLifecycleReply.Failed("Libvirt could not pause the enrolled VM. Check the service log and refresh its state.", code)
+                ContainerLifecycleReply.Failed(
+                    failureWithReason("Libvirt could not pause the VM", lastProviderText, "Libvirt could not pause the enrolled VM. Check the service log and refresh its state."),
+                    code,
+                )
             }
         })
 
@@ -89,7 +92,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             when {
                 code == EXECUTION_CHANGED_EXIT -> ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
                 operation == "resume" -> activationFailure(code)
-                else -> ContainerLifecycleReply.Failed("Libvirt could not $operation the selected VM. Refresh its status.", code)
+                else -> ContainerLifecycleReply.Failed(
+                    failureWithReason("Libvirt could not $operation the VM", lastProviderText, "Libvirt could not $operation the selected VM. Refresh its status."),
+                    code,
+                )
             }
         }).also { reply ->
             if (operation == "stop" || operation == "force-stop") invalidateAfterStop(reply)
@@ -205,12 +211,18 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             "The enrolled VM is no longer paused or suspended. Refresh its status.",
         )
         else -> ContainerLifecycleReply.Failed(
-            "Libvirt could not activate the enrolled VM. Check the service log and refresh its state.", code,
+            failureWithReason(
+                "Libvirt could not start the VM", lastProviderText,
+                "Libvirt could not activate the enrolled VM. Check the service log and refresh its state.",
+            ),
+            code,
         )
     }
 
-    override fun failureReason(request: EngineRequest.Lifecycle): String =
-        "The libvirt QEMU session operation failed. Check that python3-libvirt is installed, the service user can open qemu:///session, and the domain UUID exists"
+    override fun failureReason(request: EngineRequest.Lifecycle): String = failureWithReason(
+        "Libvirt could not ${request.operation} the VM", lastProviderText,
+        "The libvirt QEMU session operation failed. Check that python3-libvirt is installed, the service user can open qemu:///session, and the domain UUID exists",
+    )
 
     private companion object {
         const val KERNEL_REQUIREMENT_EXIT = 77
@@ -220,6 +232,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val NOT_RESUMABLE_EXIT = 81
         const val NOT_PAUSABLE_EXIT = 82
         const val NOT_STOPPABLE_EXIT = 83
+        const val LIBVIRT_ERROR_EXIT = 85
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
@@ -351,6 +364,10 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
             except libvirt.libvirtError as error:
                 if expected_domain_id != "-" and error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
                     sys.exit($EXECUTION_CHANGED_EXIT)
+                if operation != "inspect":
+                    # Libvirt's own message, for the person; the exit code says only that it failed.
+                    print("libvirt-error: " + error.get_error_message().replace("\n", " ")[:200])
+                    sys.exit($LIBVIRT_ERROR_EXIT)
                 raise
             finally:
                 connection.close()

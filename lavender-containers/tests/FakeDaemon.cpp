@@ -190,6 +190,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{
             {QStringLiteral("connection"), QStringLiteral("SESSION")}, {QStringLiteral("hostArch"), QStringLiteral("x86_64")}, {QStringLiteral("libvirtVersion"), 11000000},
             {QStringLiteral("guests"), QJsonArray{guest(QStringLiteral("x86_64"), kvmAvailable, true, {QStringLiteral("q35"), QStringLiteral("pc")}), guest(QStringLiteral("aarch64"), false, true, {QStringLiteral("virt")})}}}}};
+    } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5 && !forceStopFails.isEmpty()) {
+        reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), forceStopFails}};
     } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5) {
         setState(words.at(2), QStringLiteral("shutoff"));
         reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), QStringLiteral("force-stop")}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}};

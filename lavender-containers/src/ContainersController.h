@@ -88,6 +88,10 @@ public:
     Q_INVOKABLE void deleteContainer(const QString &id, const QString &typedName);
     /// The failure-text rule: one plain clause for the screen, the full text goes to the log.
     static QString plainClause(const QString &raw);
+    static QString reasonWithoutLead(const QString &reason);
+    /// Deletes a stopped VM from libvirt and the list. Its disks are kept unless `deleteDisks`, which needs the name typed and
+    /// only ever removes disk files in the folder this page creates them in.
+    Q_INVOKABLE void deleteVm(const QString &id, bool deleteDisks, const QString &typedName);
     Q_INVOKABLE void forceStop(const QString &id);
     Q_INVOKABLE bool fileExists(const QString &path) const;
     /// Free space in GiB where `path` would be written (its nearest existing folder); -1 when unknown.

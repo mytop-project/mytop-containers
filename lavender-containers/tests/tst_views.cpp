@@ -93,6 +93,15 @@ private:
         QQuickItem *form = nullptr;
     };
 
+    // A row's pieces, for the tests of the row's questions.
+    struct RowView {
+        FakeDaemon daemon;
+        ContainersController controller;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QQuickItem *view = nullptr;
+    };
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -216,7 +225,7 @@ private Q_SLOTS:
         QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("startButton"), QStringLiteral("Running")));
         QTest::qWait(100);
         const QString result = allItems(view, QStringLiteral("resultLabel")).first()->property("text").toString();
-        QVERIFY2(result.contains(QStringLiteral("done")), qPrintable(result));
+        QCOMPARE(result, QStringLiteral("Started Web"));
         delete view;
     }
 
@@ -602,87 +611,158 @@ private Q_SLOTS:
         delete rig.form;
     }
 
-    void forceStopAndRemovalAskForConfirmationAndSayWhatTheyDo()
+    static bool openRows(RowView &rig)
     {
-        FakeDaemon daemon;
-        daemon.vmStopBehavior = QStringLiteral("ignore");
-        ContainersController controller;
-        controller.setSocketPath(daemon.socketPath());
-        controller.refresh();
-        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
-        QVERIFY(view);
-        host(window, view);
+        rig.controller.setSocketPath(rig.daemon.socketPath());
+        rig.controller.refresh();
+        if (!waitFor([&] { return rig.controller.model()->count() == 3; })) {
+            return false;
+        }
+        rig.view = qobject_cast<QQuickItem *>(create(rig.engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&rig.controller)}}));
+        if (!rig.view) {
+            return false;
+        }
+        host(rig.window, rig.view);
         QTest::qWait(100);
-        auto visibleOf = [&](const QString &name) {
-            QList<QQuickItem *> list;
-            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
-            return list;
-        };
-        // Every row shows the provider ID: the full UUID for a VM, the start of the container ID otherwise.
-        QStringList ids;
-        for (QQuickItem *item : allItems(view, QStringLiteral("idLabel"))) ids << item->property("text").toString();
-        QCOMPARE(ids, (QStringList{QStringLiteral("Container ") + QString(12, QLatin1Char('a')), QStringLiteral("Container ") + QString(12, QLatin1Char('b')), QStringLiteral("VM ID 11111111-2222-3333-4444-555555555555")}));
-        // Force stop exists only for the running VM.
-        QCOMPARE(visibleOf(QStringLiteral("forceStopButton")).size(), 1);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 1);
-        QVERIFY(visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
-        const int before = daemon.requests.size();
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 0);
-        QCOMPARE(daemon.requests.size(), before); // cancelling asked the daemon for nothing
-        // Remove says the VM and its disks stay.
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("removeButton")).last(), "clicked"));
-        QTest::qWait(50);
-        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
-        QVERIFY2(text.contains(QStringLiteral("It is not deleted")) && text.contains(QStringLiteral("the VM and its disks stay where they are")), qPrintable(text));
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
-        // Confirmed force stop powers the VM off for the execution the daemon reported.
-        QTest::qWait(50);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("confirmButton")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")); }));
-        delete view;
+        return true;
     }
 
-    void deletingAContainerNeedsItsNameTypedAndNeverOffersVmDeletion()
+    static QList<QQuickItem *> visibleIn(QQuickItem *view, const QString &name)
     {
-        FakeDaemon daemon;
-        ContainersController controller;
-        controller.setSocketPath(daemon.socketPath());
-        controller.refresh();
-        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
-        QVERIFY(view);
-        host(window, view);
+        QList<QQuickItem *> list;
+        for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
+        return list;
+    }
+
+    // Opens More on the nth row (web, dev, win).
+    static void openMore(RowView &rig, int row)
+    {
+        QVERIFY(QMetaObject::invokeMethod(allItems(rig.view, QStringLiteral("moreButton")).at(row), "clicked"));
+        QTest::qWait(50);
+    }
+
+    void forceStopAsksOneQuestionCancelFirstThenReportsTheRealOutcome()
+    {
+        RowView rig;
+        rig.daemon.vmStopBehavior = QStringLiteral("ignore");
+        QVERIFY(openRows(rig));
+        // Rare actions are behind More: the row shows only the state changes, the viewers and More.
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 0);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("removeButton")).size(), 0);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("moreButton")).size(), 3);
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 1); // only the running VM
+        const int before = rig.daemon.requests.size();
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        // One question: what changes, the recommendation, Cancel on the left, the risky button on the right.
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("confirmLabel")).size(), 1);
+        QVERIFY(visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).first()->property("text").toString(), QStringLiteral("We recommend Cancel."));
+        QQuickItem *cancel = visibleIn(rig.view, QStringLiteral("cancelButton")).first();
+        QQuickItem *danger = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QVERIFY(cancel->mapToScene(QPointF(0, 0)).x() < danger->mapToScene(QPointF(0, 0)).x());
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 0); // the row's buttons make way for the question
+        QCOMPARE(rig.daemon.requests.size(), before);
+        // Cancel asks the daemon for nothing.
+        QVERIFY(QMetaObject::invokeMethod(cancel, "clicked"));
+        QTest::qWait(50);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("confirmLabel")).size(), 0);
+        QCOMPARE(rig.daemon.requests.size(), before);
+        // Confirmed: the daemon is asked for the execution it reported, and the line says what happened.
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("confirmButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return rig.controller.lastResult() == QStringLiteral("Windows: Stopped"); }));
+        QVERIFY(rig.daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")));
+        QCOMPARE(rig.controller.model()->data(rig.controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("shutoff"));
+        delete rig.view;
+    }
+
+    void aRefusedForceStopShowsItsReasonOnTheLineAndLeavesTheVmRunning()
+    {
+        RowView rig;
+        rig.daemon.forceStopFails = QStringLiteral("Libvirt could not force-stop the VM: domain is not running.");
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("confirmButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return rig.controller.lastResultIsError(); }));
         QTest::qWait(100);
-        auto visibleOf = [&](const QString &name) {
-            QList<QQuickItem *> list;
-            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
-            return list;
-        };
-        QCOMPARE(visibleOf(QStringLiteral("deleteButton")).size(), 2); // the two containers, not the VM
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("deleteButton")).first(), "clicked"));
+        QQuickItem *line = allItems(rig.view, QStringLiteral("resultLabel")).first();
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), QStringLiteral("Couldn't force stop Windows: domain is not running."));
+        QCOMPARE(rig.controller.model()->data(rig.controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("running"));
+        delete rig.view;
+    }
+
+    void removingAWorkloadSaysItIsNotDeletedAndAVmOffersItsOwnDelete()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteVmButton")).size(), 1);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteButton")).size(), 0);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("removeButton")).first(), "clicked"));
         QTest::qWait(50);
-        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
-        QVERIFY2(text.contains(QStringLiteral("Folders you shared with it are not touched")) && text.contains(QStringLiteral("Type its name to confirm")), qPrintable(text));
-        QQuickItem *confirm = visibleOf(QStringLiteral("confirmButton")).first();
+        const QString text = visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("It is not deleted")) && text.contains(QStringLiteral("the VM and its disks stay where they are")), qPrintable(text));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).size(), 0); // nothing is lost, so no warning
+        delete rig.view;
+    }
+
+    void deletingAVmKeepsItsDisksByDefaultAndNeedsTheNameToDeleteThem()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteVmButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Its disks are kept unless you choose to delete them below")));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).size(), 1);
+        QQuickItem *confirm = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QCOMPARE(confirm->property("text").toString(), QStringLiteral("Delete VM, keep its disks"));
+        QVERIFY(confirm->property("enabled").toBool());
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteNameField")).size(), 0);
+        // Choosing to delete the disks too asks for the name, and the button says what it will do.
+        visibleIn(rig.view, QStringLiteral("deleteDisksCheck")).first()->setProperty("checked", true);
+        QTest::qWait(50);
+        QCOMPARE(confirm->property("text").toString(), QStringLiteral("Delete VM and its disks"));
         QVERIFY(!confirm->property("enabled").toBool());
-        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("web"));
-        QTest::qWait(50);
-        QVERIFY(!confirm->property("enabled").toBool()); // case matters
-        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Web"));
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Windows"));
         QTest::qWait(50);
         QVERIFY(confirm->property("enabled").toBool());
-        delete view;
+        // Cancel clears the choice, so the next time starts from keeping the disks again.
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("cancelButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteVmButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(!visibleIn(rig.view, QStringLiteral("deleteDisksCheck")).first()->property("checked").toBool());
+        delete rig.view;
+    }
+
+    void deletingAContainerNeedsItsNameTypedAndAVmNeverOffersContainerDeletion()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 0);
+        openMore(rig, 1);
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteButton")).size(), 2); // the two containers, not the VM
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteButton")).first(), "clicked"));
+        QTest::qWait(50);
+        const QString text = visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("Folders you shared with it are not touched")) && text.contains(QStringLiteral("Type its name to confirm")), qPrintable(text));
+        QQuickItem *confirm = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QVERIFY(!confirm->property("enabled").toBool());
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("web"));
+        QTest::qWait(50);
+        QVERIFY(!confirm->property("enabled").toBool()); // case matters
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Web"));
+        QTest::qWait(50);
+        QVERIFY(confirm->property("enabled").toBool());
+        delete rig.view;
     }
 
     void emulationShowsAPlainSlownessWarningAndNativeDoesNot()
