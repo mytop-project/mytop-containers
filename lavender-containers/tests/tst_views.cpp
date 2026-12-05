@@ -847,8 +847,7 @@ private Q_SLOTS:
         QVERIFY(list->property("contentHeight").toDouble() > list->property("height").toDouble());
         QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 6), Q_ARG(int, 0)));
         QTest::qWait(100);
-        const double scrolled = list->property("contentY").toDouble();
-        QVERIFY2(scrolled > 100, qPrintable(QString::number(scrolled)));
+        QVERIFY2(list->property("contentY").toDouble() > 100, qPrintable(QString::number(list->property("contentY").toDouble())));
         QQuickItem *row = rowNamed(rig.view, QStringLiteral("X6"));
         QVERIFY(row);
         // Open More, then a question on that row.
@@ -858,6 +857,8 @@ private Q_SLOTS:
         QVERIFY(QMetaObject::invokeMethod(all(row, QStringLiteral("removeButton")).first(), "clicked"));
         QTest::qWait(50);
         QCOMPARE(row->property("confirming").toString(), QStringLiteral("remove"));
+        QTest::qWait(150); // opening the question scrolls the row into view; that settles first
+        const double scrolled = list->property("contentY").toDouble();
         // The daemon changes things (a state, a new workload) and the view refreshes, as the poll does every few seconds.
         rig.daemon.setState(QStringLiteral("web"), QStringLiteral("paused"));
         rig.daemon.setState(QStringLiteral("x6"), QStringLiteral("running"));
