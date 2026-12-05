@@ -132,12 +132,13 @@ Rectangle {
     }
 
     implicitWidth: 360
-    implicitHeight: column.implicitHeight + 2 * LavenderPalette.spacing
+    implicitHeight: column.implicitHeight + footer.implicitHeight + 3 * LavenderPalette.spacing
     color: LavenderPalette.surface
     Component.onCompleted: if (controller) controller.loadCapabilities()
 
-    component Choice: ComboBox {
+    component Choice: PlainComboBox {
         property var choices: []
+        scroller: form.scroller
         width: parent.width
         model: choices
         textRole: "text"
@@ -153,14 +154,28 @@ Rectangle {
         }
     }
 
+    // The fields scroll (with a visible bar); the problems and the Create button stay in view below them.
+    readonly property Flickable scroller: scroll.contentItem
+    ScrollView {
+        id: scroll
+        objectName: "vmScroll"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: footer.top
+        anchors.margins: LavenderPalette.spacing
+        clip: true
+        contentWidth: availableWidth
+        ScrollBar.vertical.policy: ScrollBar.AlwaysOn
+
     Column {
         id: column
-        anchors.fill: parent
-        anchors.margins: LavenderPalette.spacing
+        width: scroll.availableWidth
         spacing: LavenderPalette.spacing
 
         TextField { id: nameField; objectName: "vmNameField"; width: parent.width; placeholderText: "Name" }
-        ComboBox {
+        PlainComboBox {
+            scroller: form.scroller
             id: guestBox; objectName: "guestBox"; width: parent.width
             model: ["Linux", "Windows 11 (UEFI and a software TPM)"]
             onCurrentIndexChanged: if (currentIndex === 1) { form.applyWindowsDefaults(); firmwareBox.currentIndex = 1 }
@@ -193,9 +208,9 @@ Rectangle {
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }
-        ComboBox { id: firmwareBox; objectName: "firmwareBox"; width: parent.width; currentIndex: 1; model: ["BIOS", "UEFI", "UEFI with Secure Boot"] }
-        ComboBox { id: displayBox; objectName: "displayBox"; width: parent.width; model: ["SPICE display", "VNC display", "No display"] }
-        ComboBox { id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
+        PlainComboBox { scroller: form.scroller; id: firmwareBox; objectName: "firmwareBox"; width: parent.width; currentIndex: 1; model: ["BIOS", "UEFI", "UEFI with Secure Boot"] }
+        PlainComboBox { scroller: form.scroller; id: displayBox; objectName: "displayBox"; width: parent.width; model: ["SPICE display", "VNC display", "No display"] }
+        PlainComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
         TextField { id: bridgeField; objectName: "bridgeField"; width: parent.width; visible: networkBox.currentIndex === 2; placeholderText: "Bridge name, such as virbr0" }
         Row {
             width: parent.width
@@ -226,7 +241,8 @@ Rectangle {
             width: parent.width
             spacing: LavenderPalette.spacing
             visible: advancedCheck.checked
-            ComboBox {
+            PlainComboBox {
+                scroller: form.scroller
                 id: machineBox; objectName: "machineBox"; width: parent.width
                 model: ["Default machine type"].concat(form.archInfo && form.archInfo.machines ? form.archInfo.machines : [])
             }
@@ -241,12 +257,22 @@ Rectangle {
             color: LavenderPalette.textMuted
             text: "The disk is created under your data folder and is never deleted by this page. The VM is defined, then enrolled, then listed; each result is shown separately."
         }
+    }
+    }
+
+    Column {
+        id: footer
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: LavenderPalette.spacing
+        spacing: LavenderPalette.spacing
         Repeater {
             model: form.problems
             Label {
                 required property var modelData
                 objectName: "problemItem"
-                width: column.width
+                width: footer.width
                 wrapMode: Text.Wrap
                 color: LavenderPalette.caution
                 text: modelData
