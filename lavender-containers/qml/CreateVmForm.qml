@@ -26,15 +26,36 @@ Rectangle {
     function hostUsable(name) { return hostCap(name).status === "AVAILABLE" }
     function bridgeAllowed(name) { return bridges.indexOf(name) >= 0 || (bridges.indexOf("all") >= 0 && bridges.indexOf("!" + name) < 0) }
 
+    // libvirt's own answer for the chosen architecture (domain capabilities), when it gave one. When it did not, the host probes decide.
+    readonly property bool known: !!archInfo && archInfo.domainCapabilitiesKnown === true
+    function has(list, value) { return !known || (archInfo[list] || []).indexOf(value) >= 0 }
+    readonly property bool uefiOffered: known ? (archInfo.firmwareAutoselect === true || (archInfo.firmwareLoaders || []).length > 0)
+                                              : (archCode !== "x86_64" || hostUsable("OVMF_UEFI"))
+    readonly property string notHere: " (not available on this computer)"
+    readonly property var firmwareChoices: [
+        { base: "BIOS", text: "BIOS", enabled: true },
+        { base: "UEFI", text: "UEFI" + (uefiOffered ? "" : notHere), enabled: uefiOffered },
+        { base: "UEFI with Secure Boot", text: "UEFI with Secure Boot" + (uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") ? "" : notHere), enabled: uefiOffered && x86 && hostUsable("OVMF_SECURE_BOOT") }
+    ]
+    readonly property var displayChoices: [
+        { base: "SPICE display", text: "SPICE display" + (has("graphics", "spice") && hostUsable("SPICE") ? "" : notHere), enabled: has("graphics", "spice") && hostUsable("SPICE") },
+        { base: "VNC display", text: "VNC display" + (has("graphics", "vnc") && hostUsable("VNC") ? "" : notHere), enabled: has("graphics", "vnc") && hostUsable("VNC") },
+        { base: "No display", text: "No display", enabled: true }
+    ]
+    readonly property var videoChoices: [
+        { base: "Video: virtio", text: "Video: virtio" + (has("video", "virtio") ? "" : notHere), enabled: has("video", "virtio") },
+        { base: "Video: QXL", text: "Video: QXL" + (x86 && has("video", "qxl") ? "" : notHere), enabled: x86 && has("video", "qxl") },
+        { base: "Video: VGA", text: "Video: VGA" + ((x86 || archCode === "ppc64le") && has("video", "vga") ? "" : notHere), enabled: (x86 || archCode === "ppc64le") && has("video", "vga") }
+    ]
     readonly property var archChoices: ["x86-64", "ARM 64", "RISC-V 64", "PowerPC 64 LE", "IBM Z"].map((text, i) => {
         const code = ["x86_64", "aarch64", "riscv64", "ppc64le", "s390x"][i]
         const info = capsLoaded && caps.arches ? caps.arches[code] : undefined
-        return { text: info ? text + (info.execution === "NATIVE_KVM" ? " (native)" : info.execution === "EMULATED_TCG" ? " (emulated)" : "") : text + " (not installed)",
+        return { base: text, text: info ? text + (info.execution === "NATIVE_KVM" ? " (native)" : info.execution === "EMULATED_TCG" ? " (emulated)" : "") : text + " (not installed)",
                  enabled: !!info && info.execution !== "UNAVAILABLE" }
     })
     readonly property var accelChoices: [
-        { text: "Hardware acceleration (KVM)", enabled: hostUsable("KVM_DEVICE") && !!archInfo && archInfo.kvm === true },
-        { text: "Emulation (slow, any architecture)", enabled: !!archInfo && archInfo.tcg === true && !windows }
+        { base: "Hardware acceleration (KVM)", text: "Hardware acceleration (KVM)", enabled: hostUsable("KVM_DEVICE") && !!archInfo && archInfo.kvm === true },
+        { base: "Emulation (slow, any architecture)", text: "Emulation (slow, any architecture)", enabled: !!archInfo && archInfo.tcg === true && !windows }
     ]
 
     // Everything the host cannot do for this choice, in plain words. Empty means the daemon's own check has a fair chance to pass.
@@ -56,12 +77,19 @@ Rectangle {
             else if (archInfo) list.push(archCode + " is not native on this host, so it cannot use KVM; choose emulation.")
         }
         if (emulated && archInfo && archInfo.tcg !== true) list.push("Emulation is not available for " + archCode + ".")
-        if (firmwareIndex >= 1 && archCode === "x86_64" && !hostUsable("OVMF_UEFI")) list.push("UEFI firmware is not available: " + hostCap("OVMF_UEFI").detail)
+        if (firmwareIndex >= 1 && !uefiOffered) list.push(known ? "UEFI firmware is not available on this computer for " + archCode + "." : "UEFI firmware is not available: " + hostCap("OVMF_UEFI").detail)
         if (firmwareIndex === 2 && !hostUsable("OVMF_SECURE_BOOT")) list.push("Secure Boot is not available: " + hostCap("OVMF_SECURE_BOOT").detail)
         if (windows && !hostUsable("SWTPM")) list.push("A Windows 11 guest needs a software TPM: " + hostCap("SWTPM").detail)
+        if (windows && known && (archInfo.tpmModels || []).length === 0) list.push("A TPM is not available on this computer for " + archCode + ".")
         if (displayBox.currentIndex === 0 && !hostUsable("SPICE")) list.push("SPICE is not available: " + hostCap("SPICE").detail)
+        else if (displayBox.currentIndex === 0 && !has("graphics", "spice") && archCode !== "s390x") list.push("SPICE is not available on this computer for " + archCode + ".")
         if (displayBox.currentIndex === 1 && !hostUsable("VNC")) list.push("VNC is not available: " + hostCap("VNC").detail)
+        else if (displayBox.currentIndex === 1 && !has("graphics", "vnc") && archCode !== "s390x") list.push("VNC is not available on this computer for " + archCode + ".")
+        if (!videoChoices[videoBox.currentIndex].enabled && archCode !== "s390x") list.push(["virtio", "QXL", "VGA"][videoBox.currentIndex] + " video is not available on this computer for " + archCode + ".")
+        if (windows && videoBox.currentIndex === 0) list.push("Windows has no built-in driver for virtio video; choose QXL or VGA.")
+        if ((windows || !x86 && mediaField.text.length > 0) && known && !has("diskBuses", windows ? "sata" : "usb") && archCode !== "s390x") list.push((windows ? "SATA disks are" : "USB (for the installer image) is") + " not available on this computer for " + archCode + ".")
         if (folders.length > 0 && !hostUsable("VIRTIOFS")) list.push("Shared folders need virtiofsd: " + hostCap("VIRTIOFS").detail)
+        else if (folders.length > 0 && !has("filesystemDrivers", "virtiofs")) list.push("Shared folders are not available on this computer for " + archCode + ".")
         if (networkBox.currentIndex === 2) {
             if (bridgeField.text.length === 0) list.push("Name the bridge to attach to.")
             else if (!bridgeAllowed(bridgeField.text)) list.push("QEMU's bridge helper does not allow the bridge " + bridgeField.text + (bridges.length > 0 ? " (allowed: " + bridges.join(", ") + ")." : " (it allows none)."))
@@ -112,8 +140,8 @@ Rectangle {
             acceleration: emulated ? "TCG" : "KVM",
             firmware: ["BIOS", "UEFI", "UEFI_SECURE_BOOT"][firmwareIndex],
             tpm: windows,
-            // Windows has no in-box virtio GPU driver, so it gets QXL; the daemon refuses the combination otherwise.
-            video: windows ? "QXL" : "VIRTIO",
+            // Windows has no in-box virtio GPU driver, so choosing Windows selects QXL; the daemon refuses virtio for it.
+            video: ["VIRTIO", "QXL", "VGA"][videoBox.currentIndex],
             // An s390x guest has no graphics; it is reached through the serial console.
             display: archCode === "s390x" ? "NONE" : ["SPICE", "VNC", "NONE"][displayBox.currentIndex],
             network: ["USER", "NONE", "BRIDGE"][networkBox.currentIndex],
@@ -146,19 +174,27 @@ Rectangle {
     color: LavenderPalette.surface
     Component.onCompleted: if (controller) controller.loadCapabilities()
 
+    // The model is set once, from the fixed names, so a change in what the host offers never resets the person's selection:
+    // only the shown text and whether an entry can be picked follow `choices`.
     component Choice: PlainComboBox {
+        id: combo
         property var choices: []
+        property int initialIndex: 0
         scroller: form.scroller
         width: parent.width
-        model: choices
-        textRole: "text"
+        model: []
+        displayText: currentIndex >= 0 && currentIndex < choices.length ? choices[currentIndex].text : ""
+        Component.onCompleted: {
+            model = choices.map(entry => entry.base)
+            currentIndex = initialIndex
+        }
         delegate: Component {
             ItemDelegate {
                 required property var modelData
                 required property int index
                 width: parent ? parent.width : 0
-                text: modelData.text
-                enabled: modelData.enabled === undefined || modelData.enabled
+                text: combo.choices[index] ? combo.choices[index].text : modelData
+                enabled: !combo.choices[index] || combo.choices[index].enabled !== false
                 highlighted: ListView.isCurrentItem
             }
         }
@@ -188,7 +224,7 @@ Rectangle {
             scroller: form.scroller
             id: guestBox; objectName: "guestBox"; width: parent.width
             model: ["Linux", "Windows 11 (UEFI and a software TPM)"]
-            onCurrentIndexChanged: if (currentIndex === 1) { form.applyWindowsDefaults(); firmwareBox.currentIndex = 1 }
+            onCurrentIndexChanged: if (currentIndex === 1) { form.applyWindowsDefaults(); firmwareBox.currentIndex = 1; videoBox.currentIndex = 1 } else { videoBox.currentIndex = 0 }
         }
         Choice { id: archBox; objectName: "archBox"; choices: form.archChoices }
         Choice { id: accelBox; objectName: "accelBox"; choices: form.accelChoices }
@@ -218,8 +254,9 @@ Rectangle {
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }
-        PlainComboBox { scroller: form.scroller; id: firmwareBox; objectName: "firmwareBox"; width: parent.width; currentIndex: 1; model: ["BIOS", "UEFI", "UEFI with Secure Boot"] }
-        PlainComboBox { scroller: form.scroller; id: displayBox; objectName: "displayBox"; width: parent.width; model: ["SPICE display", "VNC display", "No display"] }
+        Choice { id: firmwareBox; objectName: "firmwareBox"; initialIndex: 1; choices: form.firmwareChoices }
+        Choice { id: displayBox; objectName: "displayBox"; choices: form.displayChoices }
+        Choice { id: videoBox; objectName: "videoBox"; choices: form.videoChoices }
         Label {
             objectName: "s390xNote"
             visible: form.archCode === "s390x"
@@ -252,9 +289,9 @@ Rectangle {
             text: "Windows 11 needs 4096 MiB, 2 CPUs and a 64 GiB disk at least. The disk is attached as SATA and the display as QXL so the installer needs no drivers; add the virtio-win ISO to install them afterwards."
         }
         TextArea { id: foldersArea; objectName: "vmFoldersArea"; width: parent.width; placeholderText: "Folders to share with the guest, one absolute path per line (needs virtiofsd)"; implicitHeight: 56 }
-        CheckBox { id: writableCheck; objectName: "vmWritableCheck"; text: "Let the guest change files in those folders"; visible: form.folders.length > 0 }
-        CheckBox { id: audioCheck; objectName: "vmAudioCheck"; text: "Play the guest's sound on this desktop" }
-        CheckBox { id: advancedCheck; objectName: "advancedCheck"; text: "Advanced" }
+        LavenderCheckBox { id: writableCheck; objectName: "vmWritableCheck"; text: "Let the guest change files in those folders"; visible: form.folders.length > 0 }
+        LavenderCheckBox { id: audioCheck; objectName: "vmAudioCheck"; text: "Play the guest's sound on this desktop" }
+        LavenderCheckBox { id: advancedCheck; objectName: "advancedCheck"; text: "Advanced" }
         Column {
             width: parent.width
             spacing: LavenderPalette.spacing
@@ -265,8 +302,8 @@ Rectangle {
                 model: ["Default machine type"].concat(form.archInfo && form.archInfo.machines ? form.archInfo.machines : [])
             }
             TextField { id: pinningField; objectName: "pinningField"; width: parent.width; placeholderText: "Pin virtual CPUs to host CPUs, such as 2,3 (optional)" }
-            CheckBox { id: hugepagesCheck; objectName: "hugepagesCheck"; text: "Back memory with huge pages (fails to start if none are reserved)" }
-            CheckBox { id: iothreadsCheck; objectName: "iothreadsCheck"; text: "Run disk I/O in its own thread" }
+            LavenderCheckBox { id: hugepagesCheck; objectName: "hugepagesCheck"; text: "Back memory with huge pages (fails to start if none are reserved)" }
+            LavenderCheckBox { id: iothreadsCheck; objectName: "iothreadsCheck"; text: "Run disk I/O in its own thread" }
         }
         Label {
             objectName: "vmNoteLabel"
