@@ -30,6 +30,11 @@ public:
     QString forceStopFails;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
+    /// What libvirt's domain capabilities say, for the form's evidence: all true by default.
+    bool arm64HasSpice = true;
+    bool x86HasTpm = true;
+    bool x86HasUefi = true;
+    bool domainCapabilitiesKnown = true;
     /// What reload-inventory lists as enrolled: {id, runtime:{instanceId}} objects.
     QJsonArray enrolled;
     /// When set, reload-inventory answers with a rejection carrying this reason.

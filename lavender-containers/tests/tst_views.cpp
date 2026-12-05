@@ -14,6 +14,8 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include <cmath>
+#include <functional>
 #include <QWheelEvent>
 
 class TestViews : public QObject
@@ -92,6 +94,49 @@ private:
         QQmlEngine engine;
         QQuickItem *form = nullptr;
     };
+
+    // WCAG contrast, from the colours the items really use.
+    static double luminance(const QColor &c)
+    {
+        auto channel = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF());
+    }
+    static double contrast(const QColor &a, const QColor &b)
+    {
+        double hi = luminance(a), lo = luminance(b);
+        if (hi < lo) std::swap(hi, lo);
+        return (hi + 0.05) / (lo + 0.05);
+    }
+
+    // Every Text (a Label, or a CheckBox's label) under `root`, against the opaque Rectangle it sits on. Text inside controls that
+    // draw their own opaque background (fields, combos, buttons, list entries) is judged by the style, not here.
+    static QStringList lowContrast(QQuickItem *root, int *scanned)
+    {
+        QStringList failures;
+        static const char *own[] = {"QQuickTextField", "QQuickTextArea", "QQuickComboBox", "QQuickButton", "QQuickItemDelegate", "QQuickTabButton"};
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *item) {
+            if (item->inherits("QQuickText")) {
+                bool skip = false;
+                QQuickItem *background = nullptr;
+                for (QQuickItem *up = item->parentItem(); up; up = up->parentItem()) {
+                    for (const char *name : own) skip = skip || up->inherits(name);
+                    if (!background && up->inherits("QQuickRectangle") && up->property("color").value<QColor>().alpha() == 255) background = up;
+                }
+                if (!skip && background) {
+                    ++*scanned;
+                    const QColor text = item->property("color").value<QColor>();
+                    const QColor panel = background->property("color").value<QColor>();
+                    const double ratio = contrast(text, panel);
+                    if (ratio < 4.5) {
+                        failures << QStringLiteral("\"%1\" %2 on %3 is %4:1").arg(item->property("text").toString().left(40), text.name(), panel.name()).arg(ratio, 0, 'f', 2);
+                    }
+                }
+            }
+            for (QQuickItem *child : item->childItems()) walk(child);
+        };
+        walk(root);
+        return failures;
+    }
 
     // A row's pieces, for the tests of the row's questions.
     struct RowView {
@@ -404,6 +449,135 @@ private Q_SLOTS:
         QVERIFY(problems(rig).contains(QStringLiteral("no USB or SATA bus for an installer image")));
         QVERIFY(field(rig, QStringLiteral("s390xNote"))->isVisible());
         delete rig.form;
+    }
+
+    void everyLabelAndCheckBoxLabelIsReadableOnItsPanel()
+    {
+        // The checker itself must catch the failure that shipped: a stock CheckBox on our dark panel.
+        {
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *bad = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport QtQuick.Controls\nRectangle { color: \"#1F1C36\"; width: 200; height: 50; CheckBox { text: \"Advanced\" } }"));
+            QVERIFY(bad);
+            host(window, bad);
+            int scanned = 0;
+            QVERIFY(!lowContrast(bad, &scanned).isEmpty());
+            QVERIFY(scanned > 0);
+            delete bad;
+        }
+        // Every form and view, in the states that add labels: problems, hints, rows with a question open.
+        {
+            FormRig rig;
+            QVERIFY(openForm(rig));
+            field(rig, QStringLiteral("guestBox"))->setProperty("currentIndex", 1);
+            field(rig, QStringLiteral("advancedCheck"))->setProperty("checked", true);
+            field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 4);
+            QTest::qWait(80);
+            int scanned = 0;
+            const QStringList failures = lowContrast(rig.form, &scanned);
+            QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+            QVERIFY2(scanned > 15, qPrintable(QString::number(scanned)));
+            delete rig.form;
+        }
+        {
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateContainerForm {}"));
+            QVERIFY(form);
+            host(window, form);
+            QTest::qWait(50);
+            int scanned = 0;
+            const QStringList failures = lowContrast(form, &scanned);
+            QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+            QVERIFY2(scanned >= 6, qPrintable(QString::number(scanned)));
+            delete form;
+        }
+        {
+            RowView rig;
+            QVERIFY(openRows(rig));
+            openMore(rig, 2);
+            QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteVmButton")).first(), "clicked"));
+            QTest::qWait(50);
+            visibleIn(rig.view, QStringLiteral("deleteDisksCheck")).first()->setProperty("checked", true);
+            QTest::qWait(50);
+            int scanned = 0;
+            const QStringList failures = lowContrast(rig.view, &scanned);
+            QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+            QVERIFY2(scanned >= 12, qPrintable(QString::number(scanned)));
+            delete rig.view;
+        }
+    }
+
+    void whatLibvirtReportsDecidesWhichChoicesAreOffered()
+    {
+        // No SPICE for ARM 64 here: the choice is disabled with the plain words, and picking it is refused before submit.
+        {
+            FormRig rig;
+            rig.daemon.arm64HasSpice = false;
+            QVERIFY(openForm(rig));
+            field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("a"));
+            field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+            field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
+            field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+            QTest::qWait(50);
+            const QVariantList choices = rig.form->property("displayChoices").value<QJSValue>().toVariant().toList();
+            QVERIFY(!choices.at(0).toMap().value(QStringLiteral("enabled")).toBool());
+            QVERIFY(choices.at(0).toMap().value(QStringLiteral("text")).toString().contains(QStringLiteral("not available on this computer")));
+            QVERIFY(choices.at(1).toMap().value(QStringLiteral("enabled")).toBool());
+            QVERIFY2(problems(rig).contains(QStringLiteral("SPICE is not available on this computer for aarch64")), qPrintable(problems(rig)));
+            field(rig, QStringLiteral("displayBox"))->setProperty("currentIndex", 1);
+            QTest::qWait(50);
+            QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+            // Video: QXL and VGA exist on x86 only here, and libvirt lists only virtio for ARM.
+            field(rig, QStringLiteral("videoBox"))->setProperty("currentIndex", 1);
+            QTest::qWait(50);
+            QVERIFY(problems(rig).contains(QStringLiteral("QXL video is not available on this computer for aarch64")));
+            delete rig.form;
+        }
+        // No TPM models: a Windows guest is refused in plain words.
+        {
+            FormRig rig;
+            rig.daemon.x86HasTpm = false;
+            QVERIFY(openForm(rig));
+            field(rig, QStringLiteral("guestBox"))->setProperty("currentIndex", 1);
+            QTest::qWait(50);
+            QVERIFY2(problems(rig).contains(QStringLiteral("A TPM is not available on this computer for x86_64")), qPrintable(problems(rig)));
+            delete rig.form;
+        }
+        // No UEFI loader: UEFI and Secure Boot are disabled and refused, BIOS stays.
+        {
+            FormRig rig;
+            rig.daemon.x86HasUefi = false;
+            QVERIFY(openForm(rig));
+            QTest::qWait(50);
+            const QVariantList choices = rig.form->property("firmwareChoices").value<QJSValue>().toVariant().toList();
+            QVERIFY(choices.at(0).toMap().value(QStringLiteral("enabled")).toBool());
+            QVERIFY(!choices.at(1).toMap().value(QStringLiteral("enabled")).toBool());
+            QVERIFY(!choices.at(2).toMap().value(QStringLiteral("enabled")).toBool());
+            QVERIFY2(problems(rig).contains(QStringLiteral("UEFI firmware is not available on this computer for x86_64")), qPrintable(problems(rig)));
+            delete rig.form;
+        }
+        // Windows must not get virtio video, whatever libvirt lists.
+        {
+            FormRig rig;
+            QVERIFY(openForm(rig));
+            field(rig, QStringLiteral("guestBox"))->setProperty("currentIndex", 1);
+            field(rig, QStringLiteral("videoBox"))->setProperty("currentIndex", 0);
+            QTest::qWait(50);
+            QVERIFY(problems(rig).contains(QStringLiteral("Windows has no built-in driver for virtio video")));
+            delete rig.form;
+        }
+        // When libvirt gave no answer for the architecture, nothing is invented: the host probes decide, as before.
+        {
+            FormRig rig;
+            rig.daemon.domainCapabilitiesKnown = false;
+            QVERIFY(openForm(rig));
+            field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("k"));
+            field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+            QTest::qWait(50);
+            QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+            delete rig.form;
+        }
     }
 
     void aLinuxVmFormIsValidOnlyWhenTheHostCanRunIt()

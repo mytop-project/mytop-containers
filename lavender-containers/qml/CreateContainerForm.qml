@@ -55,16 +55,16 @@ Rectangle {
 
         TextField { id: nameField; objectName: "nameField"; width: parent.width; placeholderText: "Name" }
         TextField { id: imageField; objectName: "imageField"; width: parent.width; placeholderText: "Image, such as registry.fedoraproject.org/fedora-toolbox:latest" }
-        CheckBox { id: pullCheck; objectName: "pullCheck"; text: "Download the image if it is missing" }
+        LavenderCheckBox { id: pullCheck; objectName: "pullCheck"; text: "Download the image if it is missing" }
         PlainComboBox { scroller: form.scroller; id: homeBox; objectName: "homeBox"; width: parent.width; model: ["Do not share my home folder", "Share my home folder (read only)", "Share my home folder (read and write)"] }
         PlainComboBox { scroller: form.scroller; id: gpuBox; objectName: "gpuBox"; width: parent.width; model: ["No GPU", "GPU (render nodes)", "NVIDIA GPU (CDI)", "GPU and NVIDIA (CDI)"] }
         PlainComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Own network (default)", "Host network", "No network"] }
         TextField { id: memoryField; objectName: "memoryField"; width: parent.width; placeholderText: "Memory limit in MiB (optional)"; validator: IntValidator { bottom: 16; top: 4194304 } }
         TextField { id: cpusField; objectName: "cpusField"; width: parent.width; placeholderText: "CPU limit, such as 2 or 0.5 (optional)"; validator: DoubleValidator { bottom: 0.1; top: 1024; decimals: 2 } }
         TextArea { id: foldersArea; objectName: "foldersArea"; width: parent.width; placeholderText: "Folders to share, one absolute path per line"; implicitHeight: 64 }
-        CheckBox { id: writableCheck; objectName: "writableCheck"; text: "Let the container change files in those folders" }
-        CheckBox { id: displayCheck; objectName: "displayCheck"; text: "Show windows on my display" }
-        CheckBox { id: audioCheck; objectName: "audioCheck"; text: "Play sound" }
+        LavenderCheckBox { id: writableCheck; objectName: "writableCheck"; text: "Let the container change files in those folders" }
+        LavenderCheckBox { id: displayCheck; objectName: "displayCheck"; text: "Show windows on my display" }
+        LavenderCheckBox { id: audioCheck; objectName: "audioCheck"; text: "Play sound" }
         Label {
             objectName: "sharingLabel"
             width: parent.width

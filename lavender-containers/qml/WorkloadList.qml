@@ -143,7 +143,7 @@ ListView {
                     text: "We recommend Cancel."
                     color: LavenderPalette.danger
                 }
-                CheckBox {
+                LavenderCheckBox {
                     id: deleteDisks
                     objectName: "deleteDisksCheck"
                     visible: row.confirming === "deleteVm"

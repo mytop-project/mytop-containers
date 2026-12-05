@@ -812,8 +812,20 @@ void ContainersController::loadCapabilities()
                     for (const QJsonValue &machine : guest.value(QStringLiteral("machines")).toArray()) {
                         machines << machine.toString();
                     }
+                    auto list = [&guest](const char *key) {
+                        QStringList items;
+                        for (const QJsonValue &item : guest.value(QLatin1String(key)).toArray()) {
+                            items << item.toString();
+                        }
+                        return items;
+                    };
                     arches.insert(guest.value(QStringLiteral("arch")).toString(),
                                   QVariantMap{{QStringLiteral("kvm"), kvm}, {QStringLiteral("tcg"), tcg}, {QStringLiteral("machines"), machines},
+                                              // What libvirt itself says this architecture can do on this computer.
+                                              {QStringLiteral("domainCapabilitiesKnown"), guest.value(QStringLiteral("domainCapabilitiesKnown")).toBool()},
+                                              {QStringLiteral("firmwareLoaders"), list("firmwareLoaders")}, {QStringLiteral("firmwareAutoselect"), guest.value(QStringLiteral("firmwareAutoselect")).toBool()},
+                                              {QStringLiteral("graphics"), list("graphics")}, {QStringLiteral("video"), list("video")}, {QStringLiteral("diskBuses"), list("diskBuses")},
+                                              {QStringLiteral("tpmModels"), list("tpmModels")}, {QStringLiteral("filesystemDrivers"), list("filesystemDrivers")},
                                               {QStringLiteral("defaultMachine"), guest.value(QStringLiteral("defaultMachine")).toString()},
                                               {QStringLiteral("execution"), kvm ? QStringLiteral("NATIVE_KVM") : tcg ? QStringLiteral("EMULATED_TCG") : QStringLiteral("UNAVAILABLE")}});
                 }

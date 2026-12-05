@@ -33,6 +33,7 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/CreationStatus.qml
         qml/IsoPicker.qml
         qml/PlainComboBox.qml
+        qml/LavenderCheckBox.qml
 )
 
 # The QML module plugin that `import Lavender.Containers` loads in the applet and the settings module.

@@ -181,15 +181,32 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("VIRTIOFS"), false, QStringLiteral("virtiofsd not installed"));
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
     } else if (words.at(1) == QLatin1String("libvirt-capabilities")) {
-        auto guest = [&](const QString &arch, bool kvm, bool tcg, const QStringList &machines) {
-            QJsonArray list;
-            for (const QString &machine : machines) list.append(machine);
-            return QJsonObject{{QStringLiteral("arch"), arch}, {QStringLiteral("emulator"), QStringLiteral("/usr/bin/qemu-system-") + arch}, {QStringLiteral("machines"), list},
-                               {QStringLiteral("defaultMachine"), machines.first()}, {QStringLiteral("kvm"), kvm}, {QStringLiteral("tcg"), tcg}};
+        auto strings = [](const QStringList &items) { QJsonArray list; for (const QString &item : items) list.append(item); return list; };
+        auto guest = [&](const QString &arch, bool kvm, bool tcg, const QStringList &machines, const QStringList &loaders, const QStringList &graphics,
+                         const QStringList &video, const QStringList &buses, const QStringList &tpm) {
+            QJsonObject object{{QStringLiteral("arch"), arch}, {QStringLiteral("emulator"), QStringLiteral("/usr/bin/qemu-system-") + arch}, {QStringLiteral("machines"), strings(machines)},
+                               {QStringLiteral("defaultMachine"), machines.first()}, {QStringLiteral("kvm"), kvm}, {QStringLiteral("tcg"), tcg},
+                               {QStringLiteral("domainCapabilitiesKnown"), domainCapabilitiesKnown}};
+            if (domainCapabilitiesKnown) {
+                object.insert(QStringLiteral("firmwareLoaders"), strings(loaders));
+                object.insert(QStringLiteral("graphics"), strings(graphics));
+                object.insert(QStringLiteral("video"), strings(video));
+                object.insert(QStringLiteral("diskBuses"), strings(buses));
+                object.insert(QStringLiteral("tpmModels"), strings(tpm));
+                object.insert(QStringLiteral("filesystemDrivers"), strings({QStringLiteral("virtiofs")}));
+            }
+            return object;
         };
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{
             {QStringLiteral("connection"), QStringLiteral("SESSION")}, {QStringLiteral("hostArch"), QStringLiteral("x86_64")}, {QStringLiteral("libvirtVersion"), 11000000},
-            {QStringLiteral("guests"), QJsonArray{guest(QStringLiteral("x86_64"), kvmAvailable, true, {QStringLiteral("q35"), QStringLiteral("pc")}), guest(QStringLiteral("aarch64"), false, true, {QStringLiteral("virt")})}}}}};
+            {QStringLiteral("guests"), QJsonArray{
+                guest(QStringLiteral("x86_64"), kvmAvailable, true, {QStringLiteral("q35"), QStringLiteral("pc")},
+                      x86HasUefi ? QStringList{QStringLiteral("/usr/share/OVMF/OVMF_CODE.fd")} : QStringList(), {QStringLiteral("spice"), QStringLiteral("vnc")},
+                      {QStringLiteral("virtio"), QStringLiteral("qxl"), QStringLiteral("vga")}, {QStringLiteral("virtio"), QStringLiteral("sata"), QStringLiteral("usb")},
+                      x86HasTpm ? QStringList{QStringLiteral("tpm-crb"), QStringLiteral("tpm-tis")} : QStringList()),
+                guest(QStringLiteral("aarch64"), false, true, {QStringLiteral("virt")}, {QStringLiteral("/usr/share/AAVMF/AAVMF_CODE.fd")},
+                      arm64HasSpice ? QStringList{QStringLiteral("spice"), QStringLiteral("vnc")} : QStringList{QStringLiteral("vnc")},
+                      {QStringLiteral("virtio")}, {QStringLiteral("virtio"), QStringLiteral("usb")}, {})}}}}};
     } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5 && !forceStopFails.isEmpty()) {
         reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), forceStopFails}};
     } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5) {
