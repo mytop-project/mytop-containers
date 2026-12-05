@@ -9,6 +9,8 @@ Rectangle {
     property string submitText: "Create"
     /// The IntegratedSpec the daemon reads, as a plain object.
     property bool busy: false
+    /// The Flickable the form sits in, so the wheel over a combo scrolls it.
+    property Flickable scroller
     readonly property var folders: foldersArea.text.split("\n").map(line => line.trim()).filter(line => line.length > 0)
     readonly property var limits: {
         const limits = {}
@@ -54,9 +56,9 @@ Rectangle {
         TextField { id: nameField; objectName: "nameField"; width: parent.width; placeholderText: "Name" }
         TextField { id: imageField; objectName: "imageField"; width: parent.width; placeholderText: "Image, such as registry.fedoraproject.org/fedora-toolbox:latest" }
         CheckBox { id: pullCheck; objectName: "pullCheck"; text: "Download the image if it is missing" }
-        ComboBox { id: homeBox; objectName: "homeBox"; width: parent.width; model: ["Do not share my home folder", "Share my home folder (read only)", "Share my home folder (read and write)"] }
-        ComboBox { id: gpuBox; objectName: "gpuBox"; width: parent.width; model: ["No GPU", "GPU (render nodes)", "NVIDIA GPU (CDI)", "GPU and NVIDIA (CDI)"] }
-        ComboBox { id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Own network (default)", "Host network", "No network"] }
+        PlainComboBox { scroller: form.scroller; id: homeBox; objectName: "homeBox"; width: parent.width; model: ["Do not share my home folder", "Share my home folder (read only)", "Share my home folder (read and write)"] }
+        PlainComboBox { scroller: form.scroller; id: gpuBox; objectName: "gpuBox"; width: parent.width; model: ["No GPU", "GPU (render nodes)", "NVIDIA GPU (CDI)", "GPU and NVIDIA (CDI)"] }
+        PlainComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Own network (default)", "Host network", "No network"] }
         TextField { id: memoryField; objectName: "memoryField"; width: parent.width; placeholderText: "Memory limit in MiB (optional)"; validator: IntValidator { bottom: 16; top: 4194304 } }
         TextField { id: cpusField; objectName: "cpusField"; width: parent.width; placeholderText: "CPU limit, such as 2 or 0.5 (optional)"; validator: DoubleValidator { bottom: 0.1; top: 1024; decimals: 2 } }
         TextArea { id: foldersArea; objectName: "foldersArea"; width: parent.width; placeholderText: "Folders to share, one absolute path per line"; implicitHeight: 64 }

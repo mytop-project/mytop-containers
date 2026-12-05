@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include <QWheelEvent>
 
 class TestViews : public QObject
 {
@@ -397,6 +398,36 @@ private Q_SLOTS:
         QVERIFY(withMedia.at(1).toMap().value(QStringLiteral("cdrom")).toBool());
         QCOMPARE(withMedia.at(2).toMap().value(QStringLiteral("path")).toString(), drivers);
         QVERIFY(withMedia.at(2).toMap().value(QStringLiteral("readOnly")).toBool());
+        delete rig.form;
+    }
+
+    void theWheelOverAComboScrollsTheFormAndNeverChangesTheChoice()
+    {
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        // A short window so the fields really are taller than the viewport.
+        rig.window.resize(400, 300);
+        rig.form->setSize(QSizeF(400, 300));
+        QTest::qWait(100);
+        QQuickItem *firmware = field(rig, QStringLiteral("firmwareBox"));
+        QQuickItem *scroll = field(rig, QStringLiteral("vmScroll"));
+        QVERIFY(scroll);
+        auto *flick = qvariant_cast<QQuickItem *>(scroll->property("contentItem"));
+        QVERIFY(flick);
+        QVERIFY2(flick->property("contentHeight").toDouble() > flick->property("height").toDouble(), "the form must be taller than its window for this test");
+        // A scrollbar is always shown, so a long form is visibly scrollable.
+        QVERIFY(field(rig, QStringLiteral("vmCreateButton"))->isVisible()); // Create sits below the scrolling fields
+        // Bring the combo into view, then wheel over it.
+        flick->setProperty("contentY", qMax(0.0, firmware->mapToItem(flick->property("contentItem").value<QQuickItem *>(), QPointF(0, 0)).y() - 20));
+        QTest::qWait(50);
+        const int before = firmware->property("currentIndex").toInt();
+        const double yBefore = flick->property("contentY").toDouble();
+        const QPointF position = firmware->mapToScene(QPointF(firmware->width() / 2, firmware->height() / 2));
+        QWheelEvent event(position, rig.window.mapToGlobal(position), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&rig.window, &event);
+        QTest::qWait(50);
+        QCOMPARE(firmware->property("currentIndex").toInt(), before);
+        QVERIFY2(flick->property("contentY").toDouble() > yBefore, "the form must have scrolled instead");
         delete rig.form;
     }
 

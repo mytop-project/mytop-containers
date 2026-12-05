@@ -14,7 +14,7 @@ private Q_SLOTS:
         QVERIFY2(library.load(), qPrintable(library.errorString()));
         QFile page(QStringLiteral(":/kcm/kcm_lavender_containers/main.qml"));
         QVERIFY(page.open(QIODevice::ReadOnly));
-        QVERIFY(page.readAll().contains("KCM.SimpleKCM"));
+        QVERIFY(page.readAll().contains("KCM.AbstractKCM"));
     }
 };
 
