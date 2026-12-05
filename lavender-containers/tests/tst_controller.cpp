@@ -35,6 +35,7 @@ private:
         rig.failFlag = rig.dir.path() + QStringLiteral("/fail");
         qputenv("LAVENDER_TEST_LOG", rig.log.toUtf8());
         qputenv("LAVENDER_TEST_ENROLL_FAIL", rig.failFlag.toUtf8());
+        qputenv("LAVENDER_TEST_DELETE_REFUSE", (rig.dir.path() + QStringLiteral("/delete-refuse")).toUtf8());
         qputenv("LAVENDER_TEST_DISCOVER", (rig.dir.path() + QStringLiteral("/discover.json")).toUtf8());
         qputenv("LAVENDER_TEST_UNENROLL_FAIL", (rig.dir.path() + QStringLiteral("/unenroll-fail")).toUtf8());
         qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
@@ -44,6 +45,7 @@ private:
         file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
                               "discover) if [ -f \"$LAVENDER_TEST_DISCOVER\" ]; then cat \"$LAVENDER_TEST_DISCOVER\"; else echo '{\"backend\":\"LIBVIRT_QEMU_SESSION\",\"workloads\":[],\"truncated\":false}'; fi ;;\n"
                               "unenroll) if [ -f \"$LAVENDER_TEST_UNENROLL_FAIL\" ]; then echo 'No such enrolled workload' >&2; exit 2; fi; echo '{}' ;;\n"
+                              "container-delete) if [ -f \"$LAVENDER_TEST_DELETE_REFUSE\" ]; then echo '{\"reasons\":[\"Stop the container first. It is running.\"]}'; exit 2; fi; echo '{\"compartmentId\":\"web\",\"containerId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notes\":[]}' ;;\n"
                               "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
                               "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
                               "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
@@ -795,6 +797,72 @@ private Q_SLOTS:
         caps = controller.capabilities();
         QCOMPARE(caps.value(QStringLiteral("host")).toMap().value(QStringLiteral("KVM_DEVICE")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("UNAVAILABLE"));
         QCOMPARE(caps.value(QStringLiteral("arches")).toMap().value(QStringLiteral("x86_64")).toMap().value(QStringLiteral("execution")).toString(), QStringLiteral("EMULATED_TCG"));
+    }
+
+    void deletingAContainerNeedsItsTypedNameAndNeverAppliesToAVm()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.deleteContainer(QStringLiteral("web"), QStringLiteral("web")); // wrong case
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("type its name exactly")));
+        controller.deleteContainer(QStringLiteral("win"), QStringLiteral("Windows"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("disks are kept")));
+        QCOMPARE(callsTo(rig, QStringLiteral("container-delete")), 0);
+    }
+
+    void aConfirmedDeleteRunsTheAgentAndTheListNoLongerHasTheContainer()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.deleteContainer(QStringLiteral("web"), QStringLiteral("Web"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("was deleted")); }));
+        QVERIFY(!controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("Folders shared with it were not touched")));
+        QVERIFY(loggedLines(rig).contains(QStringLiteral("container-delete web ROOTLESS_PODMAN ") + QString(64, QLatin1Char('a'))));
+    }
+
+    void aRefusedDeleteSaysWhyAndKeepsTheContainer()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        QFile(rig.dir.path() + QStringLiteral("/delete-refuse")).open(QIODevice::WriteOnly);
+        FakeDaemon daemon;
+        daemon.enroll(QStringLiteral("web"), QString(64, QLatin1Char('a'))); // still listed after the reload
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.deleteContainer(QStringLiteral("web"), QStringLiteral("Web"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("was not deleted: Stop the container first.")));
+        QCOMPARE(controller.model()->count(), 3);
+    }
+
+    void failureTextIsOnePlainClauseAndNeverAStackTrace()
+    {
+        QCOMPARE(ContainersController::plainClause(QString()), QString());
+        QCOMPARE(ContainersController::plainClause(QStringLiteral("Could not verify the workload: boom")), QStringLiteral("Could not verify the workload: boom."));
+        const QString trace = QStringLiteral("Exception in thread \"main\" java.lang.IllegalStateException: Podman could not list the containers\n\tat dev.droidtop.Main.run(Main.kt:42)\n\tat dev.droidtop.MainKt.main(Main.kt:9)");
+        const QString clause = ContainersController::plainClause(trace);
+        QCOMPARE(clause, QStringLiteral("Podman could not list the containers."));
+        QVERIFY(!clause.contains(QStringLiteral("dev.droidtop")));
+        QVERIFY(ContainersController::plainClause(QStringLiteral("\tat a.b.C(D.kt:1)\n\tat e.f.G(H.kt:2)")).contains(QStringLiteral("details are in the log")));
+        QVERIFY(ContainersController::plainClause(QString(500, QLatin1Char('x'))).size() <= 201);
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

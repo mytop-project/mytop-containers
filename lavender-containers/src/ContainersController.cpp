@@ -503,7 +503,7 @@ void ContainersController::runAgent(const QStringList &arguments, AgentDone done
         // The tool prints the daemon's own reply as its last line of output; failures go to stderr.
         const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
         const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
-        const QString errorText = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        const QString errorText = plainClause(QString::fromUtf8(process->readAllStandardError()));
         process->deleteLater();
         done(reply, errorText, exitCode == 0 && status == QProcess::NormalExit);
     });
@@ -933,5 +933,85 @@ void ContainersController::forceStop(const QString &id)
             }
             refresh();
         }, 35000);
+    });
+}
+
+QString ContainersController::plainClause(const QString &raw)
+{
+    const QString trimmed = raw.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString();
+    }
+    // The full text is for the log, never for the screen.
+    qWarning().noquote() << "lavender-containers:" << trimmed;
+    QString clause;
+    for (const QString &line : trimmed.split(QLatin1Char('\n'))) {
+        static const QRegularExpression threadPrefix(QStringLiteral("^Exception in thread \"[^\"]*\"\\s*"));
+        QString text = line.trimmed();
+        text.remove(threadPrefix);
+        // Skip stack frames and exception class noise; keep the first human sentence.
+        if (text.isEmpty() || text.startsWith(QStringLiteral("at ")) || text.startsWith(QStringLiteral("Caused by"))
+            || text.startsWith(QStringLiteral("Traceback"))) {
+            continue;
+        }
+        clause = text;
+        break;
+    }
+    if (clause.isEmpty()) {
+        return QStringLiteral("The container agent could not do that. The details are in the log.");
+    }
+    static const QRegularExpression exceptionPrefix(QStringLiteral("^([A-Za-z0-9_.]+\\.)?[A-Za-z0-9_]*(Exception|Error):\\s*"));
+    clause.remove(exceptionPrefix);
+    clause = clause.left(200);
+    if (!clause.endsWith(QLatin1Char('.')) && !clause.endsWith(QLatin1Char('!')) && !clause.endsWith(QLatin1Char('?'))) {
+        clause += QLatin1Char('.');
+    }
+    return clause;
+}
+
+void ContainersController::deleteContainer(const QString &id, const QString &typedName)
+{
+    const QJsonObject item = m_model.workload(id);
+    if (item.isEmpty()) {
+        setResult(QStringLiteral("That workload is no longer in the list."), true);
+        return;
+    }
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    const QString kind = item.value(QStringLiteral("kind")).toString();
+    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+        setResult(QStringLiteral("%1 is a virtual machine. It can be taken out of the list, and its disks are kept; deleting them is not available here.").arg(name), true);
+        return;
+    }
+    if (typedName != name) {
+        setResult(QStringLiteral("%1 was not deleted: type its name exactly to confirm.").arg(name), true);
+        return;
+    }
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    setResult(QStringLiteral("Deleting %1\u2026").arg(name), false);
+    runAgent({QStringLiteral("container-delete"), id, kind, instance}, [this, id, instance, name](const QJsonObject &reply, const QString &errorText, bool) {
+        if (reply.contains(QStringLiteral("containerId"))) {
+            reloadAndVerify(id, instance, [this, name](const QString &status, const QString &text) {
+                if (status == QLatin1String("ok")) {
+                    setResult(QStringLiteral("%1 was deleted. Folders shared with it were not touched.").arg(name), false);
+                } else {
+                    setResult(QStringLiteral("%1 was deleted but the daemon still lists it: %2").arg(name, text), true);
+                }
+                refresh();
+            }, false);
+            return;
+        }
+        QStringList reasons;
+        for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+            reasons << value.toString();
+        }
+        if (reasons.isEmpty()) {
+            reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The container agent did not say why.") : errorText);
+        }
+        if (reply.value(QStringLiteral("removed")).toBool()) {
+            setResult(QStringLiteral("%1 is deleted but is still in the list: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        } else {
+            setResult(QStringLiteral("%1 was not deleted: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+        }
+        refresh();
     });
 }

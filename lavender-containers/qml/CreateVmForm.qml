@@ -176,6 +176,14 @@ Rectangle {
             text: !form.capsLoaded ? "Checking what this host can run…"
                   : "KVM: " + form.hostCap("KVM_DEVICE").detail + ". " + (form.archInfo ? form.archCode + " here: " + form.archInfo.execution.toLowerCase().split("_").join(" ") + "." : form.archCode + ": no emulator.")
         }
+        Label {
+            objectName: "performanceWarning"
+            visible: form.capsLoaded && (form.emulated || (!!form.archInfo && form.archInfo.kvm !== true))
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.caution
+            text: "This guest runs by emulation, not on the processor's own instructions, so it will be much slower than the host. It works; it will not feel fast."
+        }
         TextField { id: cpusField; objectName: "vmCpusField"; width: parent.width; placeholderText: "Virtual CPUs"; text: "2"; validator: IntValidator { bottom: 1; top: 256 } }
         TextField { id: memoryField; objectName: "vmMemoryField"; width: parent.width; placeholderText: "Memory in MiB"; text: "4096"; validator: IntValidator { bottom: 64; top: 4194304 } }
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }

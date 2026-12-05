@@ -490,6 +490,56 @@ private Q_SLOTS:
         delete view;
     }
 
+    void deletingAContainerNeedsItsNameTypedAndNeverOffersVmDeletion()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        auto visibleOf = [&](const QString &name) {
+            QList<QQuickItem *> list;
+            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
+            return list;
+        };
+        QCOMPARE(visibleOf(QStringLiteral("deleteButton")).size(), 2); // the two containers, not the VM
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("deleteButton")).first(), "clicked"));
+        QTest::qWait(50);
+        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("Folders you shared with it are not touched")) && text.contains(QStringLiteral("Type its name to confirm")), qPrintable(text));
+        QQuickItem *confirm = visibleOf(QStringLiteral("confirmButton")).first();
+        QVERIFY(!confirm->property("enabled").toBool());
+        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("web"));
+        QTest::qWait(50);
+        QVERIFY(!confirm->property("enabled").toBool()); // case matters
+        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Web"));
+        QTest::qWait(50);
+        QVERIFY(confirm->property("enabled").toBool());
+        delete view;
+    }
+
+    void emulationShowsAPlainSlownessWarningAndNativeDoesNot()
+    {
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        QVERIFY(!field(rig, QStringLiteral("performanceWarning"))->isVisible());
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->isVisible());
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->property("text").toString().contains(QStringLiteral("much slower than the host")));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 0);
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY(field(rig, QStringLiteral("performanceWarning"))->isVisible());
+        delete rig.form;
+    }
+
     void aFailedActionShowsTheDaemonsReasonInTheView()
     {
         FakeDaemon daemon;
