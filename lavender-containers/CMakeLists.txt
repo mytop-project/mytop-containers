@@ -78,5 +78,12 @@ foreach(name tst_controller tst_views)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${LAVENDER_TEST_ENV}" TIMEOUT 120)
 endforeach()
+# Pixel checks of the labels, once per style. A style that is not installed skips (the Fedora job installs the Plasma one).
+add_executable(tst_render tests/tst_render.cpp tests/FakeDaemon.cpp tests/FakeDaemon.h)
+target_link_libraries(tst_render PRIVATE lavendercontainers Qt6::Test)
+foreach(style Basic Fusion org.kde.desktop)
+    add_test(NAME tst_render_${style} COMMAND tst_render)
+    set_tests_properties(tst_render_${style} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${style}" TIMEOUT 120)
+endforeach()
 # The specs the forms build are compared with this file, which the daemon's own tests decode with the real VmSpec and IntegratedSpec.
 target_compile_definitions(tst_views PRIVATE SPEC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/spec-fixtures.json")
