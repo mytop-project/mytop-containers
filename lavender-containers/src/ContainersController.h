@@ -83,6 +83,11 @@ public:
     /// Takes the workload out of the daemon's list. Never deletes the VM, its disks or the container.
     Q_INVOKABLE void unenroll(const QString &id);
     /// Powers a VM off without the guest's help. The caller confirms first; this is a separate action from Stop.
+    /// Deletes a stopped container and unlists it. `typedName` must equal the container's name: a separate, named confirmation.
+    /// Never available for a VM: removing a VM keeps its disks.
+    Q_INVOKABLE void deleteContainer(const QString &id, const QString &typedName);
+    /// The failure-text rule: one plain clause for the screen, the full text goes to the log.
+    static QString plainClause(const QString &raw);
     Q_INVOKABLE void forceStop(const QString &id);
     Q_INVOKABLE bool fileExists(const QString &path) const;
     /// Free space in GiB where `path` would be written (its nearest existing folder); -1 when unknown.

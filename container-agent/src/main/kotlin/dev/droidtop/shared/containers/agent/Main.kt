@@ -101,6 +101,7 @@ fun main(args: Array<String>) {
         println("Use set-requirements ID BACKEND INSTANCE [--require GUARANTEE]... to replace the rules for an enrolled workload.")
         println("Use set-requirements ID BACKEND INSTANCE --add GUARANTEE or --remove GUARANTEE to change one rule.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
+        println("Use container-delete ID BACKEND INSTANCE to delete a stopped container and unlist it; it never forces and never removes volumes.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -190,6 +191,26 @@ fun main(args: Array<String>) {
                 val expected = parseCompartmentRuntime(args[2], args[3])
                 unenrollCompartment(id, expected, runtime.uid) { encodeCompartmentInventory(it) }
                 println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
+            }
+            "container-delete" -> {
+                require(args.size == 4) { "Usage: mytop-container-agent container-delete ID BACKEND INSTANCE" }
+                val runtime = inventoryEditingUser()
+                val id = args[1].also(::validateCompartmentId)
+                val expected = parseCompartmentRuntime(args[2], args[3])
+                require(expected.backend.isPodmanFamily) { "Only containers can be deleted here; a VM is removed from the list and its disks are kept." }
+                val reply = ContainerDeleter(
+                    run = { command -> runProvider(command, null, 120, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    unenroll = {
+                        try {
+                            unenrollCompartment(id, expected, runtime.uid) { encodeCompartmentInventory(it) }
+                            null
+                        } catch (error: RuntimeException) {
+                            error.message ?: "It could not be taken out of the list."
+                        }
+                    },
+                ).delete(id, expected.instanceId)
+                println(json.encodeToString(ContainerDeleteReply.serializer(), reply))
+                if (reply !is ContainerDeleteReply.Deleted) exitProcess(2)
             }
             "check-inventory" -> {
                 require(args.size == 1) { USAGE }

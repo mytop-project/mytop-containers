@@ -103,6 +103,7 @@ ListView {
                 Button { objectName: "isolationButton"; text: "Isolation"; onClicked: list.isolationRequested(row.workloadId) }
                 Button { objectName: "forceStopButton"; text: "Force stop"; visible: row.canForceStop && row.confirming === ""; onClicked: row.confirming = "force" }
                 Button { objectName: "removeButton"; text: "Remove from list"; visible: row.confirming === ""; onClicked: row.confirming = "remove" }
+                Button { objectName: "deleteButton"; text: "Delete container\u2026"; visible: row.kind !== "LIBVIRT_QEMU_SESSION" && row.confirming === ""; onClicked: row.confirming = "delete" }
             }
             Label {
                 objectName: "confirmLabel"
@@ -110,9 +111,18 @@ ListView {
                 width: parent.width
                 wrapMode: Text.Wrap
                 color: LavenderPalette.caution
-                text: row.confirming === "force"
+                text: row.confirming === "delete"
+                      ? "Delete " + row.name + "? This removes the container and everything stored inside it. Folders you shared with it are not touched. A running container must be stopped first. This cannot be undone. Type its name to confirm."
+                      : row.confirming === "force"
                       ? "Force stop cuts the power to " + row.name + " without asking the guest to shut down. Unsaved work in the guest is lost and its disk may need a repair on the next start."
-                      : "Remove " + row.name + " from this list? It is not deleted: " + (row.kind === "LIBVIRT_QEMU_SESSION" ? "the VM and its disks stay where they are" : "the container stays in Podman") + ". Deleting is not offered here yet."
+                      : "Remove " + row.name + " from this list? It is not deleted: " + (row.kind === "LIBVIRT_QEMU_SESSION" ? "the VM and its disks stay where they are" : "the container stays in Podman; use Delete container to remove it") + ". A VM's disks are never deleted from here."
+            }
+            TextField {
+                id: deleteName
+                objectName: "deleteNameField"
+                visible: row.confirming === "delete"
+                width: parent.width
+                placeholderText: "Type " + row.name
             }
             Flow {
                 visible: row.confirming !== ""
@@ -120,11 +130,15 @@ ListView {
                 spacing: LavenderPalette.spacing / 2
                 Button {
                     objectName: "confirmButton"
-                    text: row.confirming === "force" ? "Force stop" : "Remove from list"
+                    text: row.confirming === "force" ? "Force stop" : row.confirming === "delete" ? "Delete container" : "Remove from list"
+                    enabled: row.confirming !== "delete" || deleteName.text === row.name
                     onClicked: {
                         const what = row.confirming
+                        const typed = deleteName.text
                         row.confirming = ""
+                        deleteName.text = ""
                         if (what === "force") list.controller.forceStop(row.workloadId)
+                        else if (what === "delete") list.controller.deleteContainer(row.workloadId, typed)
                         else list.controller.unenroll(row.workloadId)
                     }
                 }
