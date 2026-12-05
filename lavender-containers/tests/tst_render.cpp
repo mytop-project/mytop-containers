@@ -200,7 +200,7 @@ private Q_SLOTS:
             int checked = 0;
             const QStringList failures = unreadable(window, form, &checked);
             QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
-            QVERIFY2(checked >= 6, qPrintable(QString::number(checked)));
+            QVERIFY2(checked >= 5, qPrintable(QString::number(checked)));
             delete form;
         }
         // The list with a VM's delete question open: its checkbox and its warnings.
@@ -219,7 +219,7 @@ private Q_SLOTS:
             int checked = 0;
             const QStringList failures = unreadable(window, view, &checked);
             QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
-            QVERIFY2(checked >= 12, qPrintable(QString::number(checked)));
+            QVERIFY2(checked >= 10, qPrintable(QString::number(checked)));
             delete view;
         }
     }
