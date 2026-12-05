@@ -112,7 +112,10 @@ internal fun parseLibvirtCapabilities(output: LibvirtProbeOutput, connection: Li
 internal fun decodeLibvirtProbeOutput(text: String): LibvirtProbeOutput =
     probeJson.decodeFromString(LibvirtProbeOutput.serializer(), text)
 
-/** Asks the user's `qemu:///session` for its capabilities. Read-only; opens no domain. */
+/**
+ * Asks the user's `qemu:///session` for its capabilities. Host capabilities come over a read-only connection; libvirt
+ * only answers domain capabilities on a normal connection to the same user session. It opens and changes no domain.
+ */
 internal fun probeLibvirtSession(run: (ProcessBuilder) -> String = ::runBoundedProvider): LibvirtCapabilityReply = try {
     val text = run(ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_CAPABILITIES))
     LibvirtCapabilityReply.Report(parseLibvirtCapabilities(decodeLibvirtProbeOutput(text), LibvirtConnection.SESSION))
@@ -157,7 +160,7 @@ internal fun runBoundedProvider(command: ProcessBuilder): String {
 
 private const val MAX_DOMAIN_QUERIES = 32
 
-private val LIBVIRT_CAPABILITIES = """
+internal val LIBVIRT_CAPABILITIES = """
     import json
     import sys
     import xml.etree.ElementTree as xml
@@ -165,6 +168,16 @@ private val LIBVIRT_CAPABILITIES = """
 
     sys.stdout.reconfigure(encoding="utf-8")
     connection = libvirt.openReadOnly("qemu:///session")
+    # libvirt 12 refuses getDomainCapabilities on a read-only connection. The same user session needs a normal
+    # connection for that one query; nothing else uses it and no domain is opened or changed.
+    queries = None
+    queries_error = None
+    try:
+        queries = libvirt.open("qemu:///session")
+        if queries.getType() != "QEMU" or queries.getURI() != "qemu:///session":
+            raise RuntimeError("The local libvirt QEMU session is unavailable")
+    except (libvirt.libvirtError, RuntimeError) as error:
+        queries_error = str(error)
     try:
         if connection.getType() != "QEMU" or connection.getURI() != "qemu:///session":
             raise RuntimeError("The local libvirt QEMU session is unavailable")
@@ -191,11 +204,11 @@ private val LIBVIRT_CAPABILITIES = """
                 if len(answers) >= $MAX_DOMAIN_QUERIES or virttype not in ("kvm", "qemu"):
                     continue
                 result = None
-                last = None
+                last = queries_error
                 # The alias (q35) is tried first, then libvirt's own default machine for the architecture.
-                for candidate in (machine, None):
+                for candidate in (machine, None) if queries is not None else ():
                     try:
-                        result = connection.getDomainCapabilities(emulator, name, candidate, virttype, 0)
+                        result = queries.getDomainCapabilities(emulator, name, candidate, virttype, 0)
                         break
                     except libvirt.libvirtError as error:
                         last = str(error)
@@ -211,5 +224,7 @@ private val LIBVIRT_CAPABILITIES = """
             "domainFailures": failures,
         }))
     finally:
+        if queries is not None:
+            queries.close()
         connection.close()
 """.trimIndent()

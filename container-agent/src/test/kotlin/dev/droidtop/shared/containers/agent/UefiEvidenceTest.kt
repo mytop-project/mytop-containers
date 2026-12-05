@@ -131,4 +131,17 @@ class UefiEvidenceTest {
         val none = validateSpec("vm", json, libvirt = { LibvirtCapabilityReply.Unavailable("no session") }) { host(CapabilityStatus.UNAVAILABLE) }
         assertFalse(none.ok)
     }
+
+    @Test
+    fun domainCapabilitiesAreAskedOnANormalSessionConnectionBecauseLibvirt12ForbidsReadOnly() {
+        val script = LIBVIRT_CAPABILITIES
+        assertTrue(script.contains("libvirt.openReadOnly(\"qemu:///session\")"))
+        assertTrue(script.contains("libvirt.open(\"qemu:///session\")"))
+        assertTrue(script.contains("queries.getDomainCapabilities("))
+        assertFalse(script.contains("connection.getDomainCapabilities("))
+        // The connection and the script stay on the user's own session, never the system daemon.
+        assertFalse(script.contains("qemu:///system"))
+        // A failed second connection is reported per architecture instead of hiding the host facts.
+        assertTrue(script.contains("queries_error"))
+    }
 }
