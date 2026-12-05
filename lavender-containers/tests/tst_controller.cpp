@@ -356,21 +356,6 @@ private Q_SLOTS:
     void aPausedWorkloadOffersOnlyResumeSoStopIsNeverRefusedSilently()
     {
         FakeDaemon daemon;
-    static QString feedbackOf(ContainersController &controller, int row)
-    {
-        return controller.model()->data(controller.model()->index(row, 0), WorkloadModel::FeedbackRole).toString();
-    }
-
-    static void settle(ContainersController &controller)
-    {
-        controller.refresh();
-        QTest::qWait(150);
-    }
-
-    void aVmStopIsOnlyRequestedUntilTheGuestIsObservedShutOff()
-    {
-        FakeDaemon daemon;
-        daemon.vmStopBehavior = QStringLiteral("ignore");
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
@@ -557,6 +542,27 @@ private Q_SLOTS:
             QVERIFY2(controller.lastResult().contains(QStringLiteral("not managed yet")), qPrintable(controller.lastResult()));
             QVERIFY(!controller.lastResult().startsWith(QStringLiteral("Created")));
         }
+    }
+
+    static QString feedbackOf(ContainersController &controller, int row)
+    {
+        return controller.model()->data(controller.model()->index(row, 0), WorkloadModel::FeedbackRole).toString();
+    }
+
+    static void settle(ContainersController &controller)
+    {
+        controller.refresh();
+        QTest::qWait(150);
+    }
+
+    void aVmStopIsOnlyRequestedUntilTheGuestIsObservedShutOff()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
         QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
         settle(controller);
