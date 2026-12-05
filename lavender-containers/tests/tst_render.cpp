@@ -2,6 +2,8 @@
 #include "FakeDaemon.h"
 #include "Register.h"
 
+#include <QDir>
+#include <QFile>
 #include <QImage>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -114,8 +116,15 @@ private:
 private Q_SLOTS:
     void initTestCase()
     {
-        if (!QQuickStyle::availableStyles().contains(QQuickStyle::name())) {
-            QSKIP(qPrintable(QStringLiteral("The style '%1' is not installed here").arg(QQuickStyle::name())));
+        // QQuickStyle::availableStyles() needs Qt 6.5; look for the style's folder on the import path instead.
+        QQmlEngine probe;
+        const QString name = QQuickStyle::name();
+        bool installed = false;
+        for (const QString &path : probe.importPathList()) {
+            installed = installed || QDir(path + QStringLiteral("/QtQuick/Controls/") + name).exists() || QFile::exists(QString(path + QLatin1Char('/') + name).replace(QLatin1Char('.'), QLatin1Char('/')) + QStringLiteral("/qmldir"));
+        }
+        if (!installed) {
+            QSKIP(qPrintable(QStringLiteral("The style '%1' is not installed here").arg(name)));
         }
         LavenderContainers::registerTypes();
         qInfo().noquote() << "Rendering under the style" << QQuickStyle::name();
