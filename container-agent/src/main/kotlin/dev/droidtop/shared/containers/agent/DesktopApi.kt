@@ -13,7 +13,7 @@ internal const val DESKTOP_STATE_UNAVAILABLE = "unavailable"
 internal val desktopJson = Json { encodeDefaults = true }
 
 @Serializable
-internal enum class DesktopAction { START, STOP, PAUSE, RESUME }
+internal enum class DesktopAction { START, STOP, PAUSE, RESUME, FORCE_STOP }
 
 /** One workload as the applet and the settings page show it. Everything here is derived from daemon state. */
 @Serializable
@@ -55,6 +55,10 @@ internal fun actionsFor(state: String?): Set<DesktopAction> = when (state) {
     else -> emptySet()
 }
 
+/** A VM can be powered off without the guest's help while it exists as a running or stuck domain. Containers have Stop. */
+internal fun forceStopOffered(kind: CompartmentBackend, state: String?): Boolean =
+    kind == CompartmentBackend.LIBVIRT_QEMU_SESSION && state in setOf("running", "paused", "shutting-down", "blocked", "suspended")
+
 internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<CompartmentStatus>): List<DesktopWorkload> {
     val byId = statuses.associateBy { it.id }
     return entries.map { compartment ->
@@ -67,7 +71,7 @@ internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<Compart
             instanceId = compartment.runtime.instanceId,
             group = compartment.group,
             state = state,
-            actions = actionsFor(state),
+            actions = actionsFor(state) + (if (forceStopOffered(compartment.runtime.backend, state)) setOf(DesktopAction.FORCE_STOP) else emptySet()),
             display = vmRunning,
             console = vmRunning,
             exportable = compartment.runtime.backend == CompartmentBackend.INTEGRATED_CONTAINER,

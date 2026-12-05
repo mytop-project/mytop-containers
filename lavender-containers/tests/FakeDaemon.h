@@ -26,6 +26,8 @@ public:
     QString failingId;
     /// Lifecycle requests for this workload report success but change nothing.
     QString stuckId;
+    /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
+    bool kvmAvailable = true;
     /// What reload-inventory lists as enrolled: {id, runtime:{instanceId}} objects.
     QJsonArray enrolled;
     /// When set, reload-inventory answers with a rejection carrying this reason.
@@ -42,7 +44,8 @@ public:
 
 private:
     void handle(QLocalSocket *socket, const QString &line);
-    QJsonArray actionsFor(const QString &state) const;
+    QJsonArray actionsFor(const QString &state, const QString &kind = QString()) const;
+    QJsonArray baseActionsFor(const QString &state) const;
     void addEvent(const QString &id, const QString &name, const QString &kind, const QString &from, const QString &to, const QString &message);
 
     QTemporaryDir m_dir;

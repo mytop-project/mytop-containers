@@ -29,6 +29,7 @@ public:
         CanConsoleRole,
         ExportableRole,
         FeedbackRole,
+        CanForceStopRole,
     };
 
     explicit WorkloadModel(QObject *parent = nullptr);

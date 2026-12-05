@@ -71,6 +71,24 @@ class DesktopApiTest {
     }
 
     @Test
+    fun onlyAVmThatExistsAsADomainOffersForceStop() {
+        val list = desktopWorkloads(
+            listOf(podman, vm, integrated),
+            listOf(status(podman, "running"), status(vm, "running"), status(integrated, "running")),
+        )
+        assertFalse(DesktopAction.FORCE_STOP in list[0].actions)
+        assertFalse(DesktopAction.FORCE_STOP in list[2].actions)
+        assertTrue(DesktopAction.FORCE_STOP in list[1].actions)
+        assertTrue(DesktopAction.STOP in list[1].actions)
+        for (state in listOf("shutting-down", "paused")) {
+            assertTrue(DesktopAction.FORCE_STOP in desktopWorkloads(listOf(vm), listOf(status(vm, state)))[0].actions)
+        }
+        for (state in listOf("shutoff", "crashed", null)) {
+            assertFalse(DesktopAction.FORCE_STOP in desktopWorkloads(listOf(vm), listOf(status(vm, state)))[0].actions)
+        }
+    }
+
+    @Test
     fun theSnapshotRoundTrips() {
         val snapshot = DesktopSnapshot(3, false, desktopWorkloads(listOf(podman), listOf(status(podman, "running"))), emptyList())
         val text = desktopJson.encodeToString(snapshot)

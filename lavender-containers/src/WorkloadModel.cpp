@@ -74,6 +74,7 @@ QHash<int, QByteArray> WorkloadModel::roleNames() const
         {CanConsoleRole, "canConsole"},
         {ExportableRole, "exportable"},
         {FeedbackRole, "feedback"},
+        {CanForceStopRole, "canForceStop"},
     };
 }
 
@@ -114,6 +115,8 @@ QVariant WorkloadModel::data(const QModelIndex &index, int role) const
         return item.value(QStringLiteral("console")).toBool();
     case ExportableRole:
         return item.value(QStringLiteral("exportable")).toBool();
+    case CanForceStopRole:
+        return hasAction(item, QStringLiteral("FORCE_STOP"));
     case FeedbackRole: {
         const auto note = m_feedback.value(item.value(QStringLiteral("id")).toString());
         return note.first == item.value(QStringLiteral("instanceId")).toString() ? note.second : QString();

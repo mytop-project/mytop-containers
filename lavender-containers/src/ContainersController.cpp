@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QStorageInfo>
 #include <QRegularExpression>
 #include <QStandardPaths>
 
@@ -397,7 +398,7 @@ void ContainersController::evaluateShutdowns()
                 text = QStringLiteral("Shutdown not confirmed");
                 isError = true;
             } else {
-                text = QStringLiteral("Shutdown requested");
+                text = pending.forced ? QStringLiteral("Power off requested") : QStringLiteral("Shutdown requested");
                 done = false;
             }
         }
@@ -509,9 +510,9 @@ void ContainersController::runAgent(const QStringList &arguments, AgentDone done
     process->start(agent, arguments);
 }
 
-void ContainersController::reloadAndVerify(const QString &id, const QString &instanceId, std::function<void(const QString &, const QString &)> done)
+void ContainersController::reloadAndVerify(const QString &id, const QString &instanceId, std::function<void(const QString &, const QString &)> done, bool expectPresent)
 {
-    m_client.request(QStringLiteral("reload-inventory"), [id, instanceId, done](const QJsonObject &reply, const QString &error) {
+    m_client.request(QStringLiteral("reload-inventory"), [id, instanceId, done, expectPresent](const QJsonObject &reply, const QString &error) {
         if (!error.isEmpty()) {
             done(QStringLiteral("error"), error);
             return;
@@ -525,9 +526,17 @@ void ContainersController::reloadAndVerify(const QString &id, const QString &ins
             const QJsonObject item = value.toObject();
             if (item.value(QStringLiteral("id")).toString() == id
                 && item.value(QStringLiteral("runtime")).toObject().value(QStringLiteral("instanceId")).toString() == instanceId) {
-                done(QStringLiteral("ok"), QString());
+                if (expectPresent) {
+                    done(QStringLiteral("ok"), QString());
+                } else {
+                    done(QStringLiteral("stillListed"), QStringLiteral("The daemon reloaded its list and the workload is still in it."));
+                }
                 return;
             }
+        }
+        if (!expectPresent) {
+            done(QStringLiteral("ok"), QString());
+            return;
         }
         // A reload that does not list the new workload changed nothing: that is not a success.
         done(QStringLiteral("missing"), QStringLiteral("The daemon reloaded its list but it does not include the new workload."));
@@ -591,6 +600,7 @@ void ContainersController::createVm(const QString &name, const QString &specJson
     }
     m_creating = true;
     Q_EMIT creatingChanged();
+    m_lastSpec = specJson;
     m_creation = QVariantMap{{QStringLiteral("kind"), QStringLiteral("vm")}, {QStringLiteral("name"), name}, {QStringLiteral("id"), compartmentIdFor(name)},
                              {QStringLiteral("uuid"), QString()}, {QStringLiteral("define"), QStringLiteral("pending")}, {QStringLiteral("enroll"), QStringLiteral("pending")},
                              {QStringLiteral("inventory"), QStringLiteral("pending")}, {QStringLiteral("retryable"), false}, {QStringLiteral("disks"), QStringList()}};
@@ -605,32 +615,77 @@ void ContainersController::createVm(const QString &name, const QString &specJson
             setResult(QStringLiteral("%1 was not defined: %2").arg(name, problems.join(QLatin1Char(' '))), true);
             return;
         }
-        setResult(QStringLiteral("Defining %1…").arg(name), false);
-        const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
-        runAgent({QStringLiteral("vm-define"), staged}, [this, name](const QJsonObject &reply, const QString &errorText, bool) {
-            const QString uuid = reply.value(QStringLiteral("uuid")).toString();
-            if (uuid.isEmpty()) {
-                QStringList reasons;
-                for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
-                    reasons << value.toString();
+        // Pre-flight, before anything is created.
+        auto refuse = [this, name](const QString &why) {
+            updateCreation({{QStringLiteral("define"), QStringLiteral("refused")}});
+            m_creating = false;
+            Q_EMIT creatingChanged();
+            setResult(QStringLiteral("%1 was not defined: %2").arg(name, why), true);
+        };
+        if (!m_model.workload(compartmentIdFor(name)).isEmpty()) {
+            refuse(QStringLiteral("a workload with that name is already in your list. This page never redefines an existing VM."));
+            return;
+        }
+        double neededGiB = 0;
+        QString firstNewDisk;
+        const QJsonObject spec = QJsonDocument::fromJson(m_lastSpec.toUtf8()).object();
+        for (const QJsonValue &value : spec.value(QStringLiteral("disks")).toArray()) {
+            const double size = value.toObject().value(QStringLiteral("createSizeGiB")).toDouble();
+            if (size > 0) {
+                neededGiB += size;
+                if (firstNewDisk.isEmpty()) {
+                    firstNewDisk = value.toObject().value(QStringLiteral("path")).toString();
                 }
-                if (reasons.isEmpty()) {
-                    reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The container agent did not report why.") : errorText);
-                }
-                updateCreation({{QStringLiteral("define"), QStringLiteral("failed")}});
-                m_creating = false;
-                Q_EMIT creatingChanged();
-                setResult(QStringLiteral("%1 was not defined: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+            }
+        }
+        if (neededGiB > 0) {
+            const double free = freeDiskGiB(firstNewDisk);
+            if (free >= 0 && free < neededGiB + 1) {
+                refuse(QStringLiteral("not enough free disk space: it needs %1 GiB plus a little room and %2 GiB is free where the disk would go.").arg(neededGiB).arg(free, 0, 'f', 1));
                 return;
             }
-            QStringList disks;
-            for (const QJsonValue &value : reply.value(QStringLiteral("createdDisks")).toArray()) {
-                disks << value.toString();
+        }
+        runAgent({QStringLiteral("discover"), QStringLiteral("LIBVIRT_QEMU_SESSION")}, [this, name, refuse](const QJsonObject &reply, const QString &, bool ok) {
+            if (ok) {
+                for (const QJsonValue &value : reply.value(QStringLiteral("workloads")).toArray()) {
+                    if (value.toObject().value(QStringLiteral("name")).toString() == name) {
+                        refuse(QStringLiteral("a VM with that name already exists in your libvirt session. This page never redefines an existing VM; choose another name."));
+                        return;
+                    }
+                }
             }
-            // From here the VM exists. Whatever happens next, its UUID is kept and shown.
-            updateCreation({{QStringLiteral("uuid"), uuid}, {QStringLiteral("define"), QStringLiteral("ok")}, {QStringLiteral("disks"), disks}, {QStringLiteral("retryable"), true}});
-            enrollAndReload();
+            startVmDefinition(name);
         });
+    });
+}
+
+void ContainersController::startVmDefinition(const QString &name)
+{
+    setResult(QStringLiteral("Defining %1…").arg(name), false);
+    const QString staged = stagingDirectory() + QLatin1Char('/') + name + QStringLiteral(".json");
+    runAgent({QStringLiteral("vm-define"), staged}, [this, name](const QJsonObject &reply, const QString &errorText, bool) {
+        const QString uuid = reply.value(QStringLiteral("uuid")).toString();
+        if (uuid.isEmpty()) {
+            QStringList reasons;
+            for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                reasons << value.toString();
+            }
+            if (reasons.isEmpty()) {
+                reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The container agent did not report why.") : errorText);
+            }
+            updateCreation({{QStringLiteral("define"), QStringLiteral("failed")}});
+            m_creating = false;
+            Q_EMIT creatingChanged();
+            setResult(QStringLiteral("%1 was not defined: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+            return;
+        }
+        QStringList disks;
+        for (const QJsonValue &value : reply.value(QStringLiteral("createdDisks")).toArray()) {
+            disks << value.toString();
+        }
+        // From here the VM exists. Whatever happens next, its UUID is kept and shown.
+        updateCreation({{QStringLiteral("uuid"), uuid}, {QStringLiteral("define"), QStringLiteral("ok")}, {QStringLiteral("disks"), disks}, {QStringLiteral("retryable"), true}});
+        enrollAndReload();
     });
 }
 
@@ -658,7 +713,8 @@ void ContainersController::enrollAndReload()
         return;
     }
     setResult(QStringLiteral("Enrolling %1…").arg(name), false);
-    runAgent({QStringLiteral("enroll"), id, name, QStringLiteral("LIBVIRT_QEMU_SESSION"), uuid}, [this, name, uuid, reload](const QJsonObject &, const QString &errorText, bool ok) {
+    // The daemon checks the VM really runs its own kernel before it will start or resume it.
+    runAgent({QStringLiteral("enroll"), id, name, QStringLiteral("LIBVIRT_QEMU_SESSION"), uuid, QStringLiteral("--require"), QStringLiteral("SEPARATE_KERNEL")}, [this, name, uuid, reload](const QJsonObject &, const QString &errorText, bool ok) {
         if (!ok) {
             m_creating = false;
             Q_EMIT creatingChanged();
@@ -688,4 +744,194 @@ QString ContainersController::defaultDiskPath(const QString &name) const
         base = QDir::homePath() + QStringLiteral("/.local/share");
     }
     return base + QStringLiteral("/lavender-containers/disks/") + name + QStringLiteral(".qcow2");
+}
+
+QVariantMap ContainersController::capabilities() const
+{
+    return m_capabilities;
+}
+
+void ContainersController::loadCapabilities()
+{
+    if (m_capsPending > 0) {
+        return;
+    }
+    m_capsPending = 2;
+    m_hostCaps.clear();
+    m_libvirtCaps.clear();
+    m_client.request(QStringLiteral("host-capabilities"), [this](const QJsonObject &reply, const QString &error) {
+        QVariantMap host;
+        QStringList bridges;
+        QString problem = error;
+        if (error.isEmpty()) {
+            if (reply.value(QStringLiteral("type")).toString() == QLatin1String("report")) {
+                const QJsonObject report = reply.value(QStringLiteral("report")).toObject();
+                for (const QJsonValue &value : report.value(QStringLiteral("evidence")).toArray()) {
+                    const QJsonObject item = value.toObject();
+                    host.insert(item.value(QStringLiteral("capability")).toString(),
+                                QVariantMap{{QStringLiteral("status"), item.value(QStringLiteral("status")).toString()},
+                                            {QStringLiteral("detail"), item.value(QStringLiteral("detail")).toString()}});
+                }
+                for (const QJsonValue &value : report.value(QStringLiteral("bridges")).toArray()) {
+                    bridges << value.toString();
+                }
+            } else {
+                problem = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The host probe is unavailable."));
+            }
+        }
+        m_hostCaps = QVariantMap{{QStringLiteral("host"), host}, {QStringLiteral("bridges"), bridges}, {QStringLiteral("error"), problem}};
+        --m_capsPending;
+        finishCapabilities();
+    }, 8000);
+    m_client.request(QStringLiteral("libvirt-capabilities"), [this](const QJsonObject &reply, const QString &error) {
+        QVariantMap arches;
+        QString problem = error;
+        QString hostArch;
+        if (error.isEmpty()) {
+            if (reply.value(QStringLiteral("type")).toString() == QLatin1String("report")) {
+                const QJsonObject report = reply.value(QStringLiteral("report")).toObject();
+                hostArch = report.value(QStringLiteral("hostArch")).toString();
+                for (const QJsonValue &value : report.value(QStringLiteral("guests")).toArray()) {
+                    const QJsonObject guest = value.toObject();
+                    const bool kvm = guest.value(QStringLiteral("kvm")).toBool();
+                    const bool tcg = guest.value(QStringLiteral("tcg")).toBool();
+                    QStringList machines;
+                    for (const QJsonValue &machine : guest.value(QStringLiteral("machines")).toArray()) {
+                        machines << machine.toString();
+                    }
+                    arches.insert(guest.value(QStringLiteral("arch")).toString(),
+                                  QVariantMap{{QStringLiteral("kvm"), kvm}, {QStringLiteral("tcg"), tcg}, {QStringLiteral("machines"), machines},
+                                              {QStringLiteral("defaultMachine"), guest.value(QStringLiteral("defaultMachine")).toString()},
+                                              {QStringLiteral("execution"), kvm ? QStringLiteral("NATIVE_KVM") : tcg ? QStringLiteral("EMULATED_TCG") : QStringLiteral("UNAVAILABLE")}});
+                }
+            } else {
+                problem = reply.value(QStringLiteral("reason")).toString(QStringLiteral("libvirt is unavailable."));
+            }
+        }
+        m_libvirtCaps = QVariantMap{{QStringLiteral("arches"), arches}, {QStringLiteral("hostArch"), hostArch}, {QStringLiteral("error"), problem}};
+        --m_capsPending;
+        finishCapabilities();
+    }, 28000);
+}
+
+void ContainersController::finishCapabilities()
+{
+    if (m_capsPending > 0) {
+        return;
+    }
+    m_capabilities = QVariantMap{
+        {QStringLiteral("loaded"), true},
+        {QStringLiteral("host"), m_hostCaps.value(QStringLiteral("host"))},
+        {QStringLiteral("bridges"), m_hostCaps.value(QStringLiteral("bridges"))},
+        {QStringLiteral("hostError"), m_hostCaps.value(QStringLiteral("error"))},
+        {QStringLiteral("arches"), m_libvirtCaps.value(QStringLiteral("arches"))},
+        {QStringLiteral("hostArch"), m_libvirtCaps.value(QStringLiteral("hostArch"))},
+        {QStringLiteral("libvirtError"), m_libvirtCaps.value(QStringLiteral("error"))},
+    };
+    Q_EMIT capabilitiesChanged();
+}
+
+bool ContainersController::fileExists(const QString &path) const
+{
+    return !path.isEmpty() && QFileInfo(path).isFile();
+}
+
+double ContainersController::freeDiskGiB(const QString &path) const
+{
+    QFileInfo info(path);
+    QDir dir = info.absoluteDir();
+    while (!dir.exists() && dir.cdUp()) {
+    }
+    if (!dir.exists()) {
+        return -1;
+    }
+    const QStorageInfo storage(dir.absolutePath());
+    return storage.isValid() ? double(storage.bytesAvailable()) / (1024.0 * 1024.0 * 1024.0) : -1;
+}
+
+QString ContainersController::runtimeDir() const
+{
+    return QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR"));
+}
+
+bool ContainersController::nameTaken(const QString &name) const
+{
+    if (name.isEmpty()) {
+        return false;
+    }
+    const QString id = compartmentIdFor(name);
+    for (int row = 0; row < m_model.rowCount(); ++row) {
+        const QModelIndex index = m_model.index(row, 0);
+        if (m_model.data(index, WorkloadModel::WorkloadIdRole).toString() == id
+            || m_model.data(index, WorkloadModel::NameRole).toString().compare(name, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void ContainersController::unenroll(const QString &id)
+{
+    const QJsonObject item = m_model.workload(id);
+    if (item.isEmpty()) {
+        setResult(QStringLiteral("That workload is no longer in the list."), true);
+        return;
+    }
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    const bool vm = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION");
+    const QString kept = vm ? QStringLiteral("The VM and its disks were not deleted.") : QStringLiteral("The container was not deleted.");
+    setResult(QStringLiteral("Removing %1 from the list…").arg(name), false);
+    runAgent({QStringLiteral("unenroll"), id, item.value(QStringLiteral("kind")).toString(), instance}, [this, id, instance, name, kept](const QJsonObject &, const QString &errorText, bool ok) {
+        if (!ok) {
+            setResult(QStringLiteral("%1 was not removed from the list: %2").arg(name, errorText.isEmpty() ? QStringLiteral("the agent gave no reason.") : errorText), true);
+            return;
+        }
+        reloadAndVerify(id, instance, [this, name, kept](const QString &status, const QString &text) {
+            if (status == QLatin1String("ok")) {
+                setResult(QStringLiteral("%1 was removed from the list. %2").arg(name, kept), false);
+            } else {
+                setResult(QStringLiteral("%1 was taken out of the agent's configuration, but the daemon did not confirm it: %2").arg(name, text), true);
+            }
+            refresh();
+        }, false);
+    });
+}
+
+void ContainersController::forceStop(const QString &id)
+{
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    if (!m_model.allows(id, QStringLiteral("force_stop"))) {
+        setResult(QStringLiteral("%1: a forced power off is not available in the current state.").arg(name), true);
+        return;
+    }
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    setResult(QStringLiteral("Powering off %1…").arg(name), false);
+    // Bound to the execution the daemon reports now, so a VM that was restarted meanwhile is never powered off by mistake.
+    m_client.request(QStringLiteral("compartment-capabilities %1 %2").arg(id, instance), [this, id, instance, name](const QJsonObject &caps, const QString &error) {
+        const QString execution = caps.value(QStringLiteral("executionId")).toString();
+        if (!error.isEmpty() || execution.isEmpty()) {
+            setResult(QStringLiteral("%1: %2").arg(name, error.isEmpty() ? QStringLiteral("the daemon could not confirm which run of the VM to power off.") : error), true);
+            return;
+        }
+        m_client.request(QStringLiteral("compartment-force-stop %1 %2 %3").arg(id, instance, execution), [this, id, instance, name](const QJsonObject &reply, const QString &err) {
+            const QString type = reply.value(QStringLiteral("type")).toString();
+            if (!err.isEmpty()) {
+                setResult(err, true);
+            } else if (type == QLatin1String("completed")) {
+                PendingShutdown pending;
+                pending.instanceId = instance;
+                pending.name = name;
+                pending.forced = true;
+                pending.since.start();
+                m_shutdowns.insert(id, pending);
+                setResult(QStringLiteral("%1: Power off requested").arg(name), false);
+                m_model.setFeedback(id, instance, QStringLiteral("Power off requested"));
+            } else {
+                setResult(QStringLiteral("%1: %2").arg(name, reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."))), true);
+            }
+            refresh();
+        }, 35000);
+    });
 }

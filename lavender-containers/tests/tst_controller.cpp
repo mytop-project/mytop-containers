@@ -35,16 +35,26 @@ private:
         rig.failFlag = rig.dir.path() + QStringLiteral("/fail");
         qputenv("LAVENDER_TEST_LOG", rig.log.toUtf8());
         qputenv("LAVENDER_TEST_ENROLL_FAIL", rig.failFlag.toUtf8());
+        qputenv("LAVENDER_TEST_DISCOVER", (rig.dir.path() + QStringLiteral("/discover.json")).toUtf8());
+        qputenv("LAVENDER_TEST_UNENROLL_FAIL", (rig.dir.path() + QStringLiteral("/unenroll-fail")).toUtf8());
         qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
         rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
         QFile file(rig.script);
         file.open(QIODevice::WriteOnly);
         file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
+                              "discover) if [ -f \"$LAVENDER_TEST_DISCOVER\" ]; then cat \"$LAVENDER_TEST_DISCOVER\"; else echo '{\"backend\":\"LIBVIRT_QEMU_SESSION\",\"workloads\":[],\"truncated\":false}'; fi ;;\n"
+                              "unenroll) if [ -f \"$LAVENDER_TEST_UNENROLL_FAIL\" ]; then echo 'No such enrolled workload' >&2; exit 2; fi; echo '{}' ;;\n"
                               "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
                               "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
                               "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
         file.close();
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    }
+
+    static QStringList loggedLines(const VmRig &rig)
+    {
+        QFile file(rig.log);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts) : QStringList();
     }
 
     static int callsTo(const VmRig &rig, const QString &verb)
@@ -411,6 +421,11 @@ private Q_SLOTS:
         QVERIFY(!controller.lastResultIsError());
         QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
         QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 1);
+        for (const QString &line : loggedLines(rig)) {
+            if (line.startsWith(QStringLiteral("enroll "))) {
+                QVERIFY2(line.endsWith(QStringLiteral(" LIBVIRT_QEMU_SESSION ") + Uuid() + QStringLiteral(" --require SEPARATE_KERNEL")), qPrintable(line));
+            }
+        }
         QVERIFY(!QFile::exists(rig.state.path() + QStringLiteral("/lavender-containers/pending-creation.json")));
     }
 
@@ -641,6 +656,139 @@ private Q_SLOTS:
         controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
         QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("done (now exited)")); }));
         QVERIFY(feedbackOf(controller, 0).isEmpty());
+    }
+
+    void takingAVmOutOfTheListKeepsItsDisks()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+        controller.unenroll(QStringLiteral("vm1"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("removed from the list")); }));
+        QVERIFY(!controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("The VM and its disks were not deleted.")));
+        QVERIFY(loggedLines(rig).contains(QStringLiteral("unenroll vm1 LIBVIRT_QEMU_SESSION ") + Uuid()));
+    }
+
+    void aRemovalTheDaemonDoesNotConfirmIsAFailure()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        daemon.enroll(QStringLiteral("vm1"), Uuid()); // the reload still lists it
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+        controller.unenroll(QStringLiteral("vm1"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("did not confirm")));
+        // And a refusal by the agent is reported with its own words.
+        QFile(rig.dir.path() + QStringLiteral("/unenroll-fail")).open(QIODevice::WriteOnly);
+        controller.unenroll(QStringLiteral("vm1"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("No such enrolled workload")); }));
+        QVERIFY(controller.lastResultIsError());
+    }
+
+    void forceStopIsBoundToTheRunAndIsNotOfferedForContainers()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QVERIFY(!controller.model()->allows(QStringLiteral("web"), QStringLiteral("force_stop")));
+        const int before = daemon.requests.size();
+        controller.forceStop(QStringLiteral("web"));
+        QVERIFY(controller.lastResultIsError());
+        QCOMPARE(daemon.requests.size(), before);
+        // A guest that ignores Stop...
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        QVERIFY(controller.model()->allows(QStringLiteral("win"), QStringLiteral("force_stop")));
+        // ...is powered off explicitly, for the execution the daemon reports.
+        controller.forceStop(QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Windows: Stopped"); }));
+        QVERIFY(daemon.requests.contains(QStringLiteral("@proto=2 compartment-force-stop win 11111111-2222-3333-4444-555555555555 ") + QString(64, QLatin1Char('e'))));
+    }
+
+    void creatingAVmIsRefusedBeforeDefineWhenTheNameOrSpaceIsTaken()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        // A VM with this name already exists in libvirt.
+        QFile discover(rig.dir.path() + QStringLiteral("/discover.json"));
+        QVERIFY(discover.open(QIODevice::WriteOnly));
+        discover.write("{\"backend\":\"LIBVIRT_QEMU_SESSION\",\"workloads\":[{\"instanceId\":\"11111111-1111-1111-1111-111111111111\",\"name\":\"vm1\",\"enrolledCompartmentId\":null}],\"truncated\":false}");
+        discover.close();
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("refused"));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("already exists")));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+        QFile::remove(discover.fileName());
+        // Not enough room for the disk.
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"disks\":[{\"path\":\"") + rig.dir.path() + QStringLiteral("/d.qcow2\",\"createSizeGiB\":900000000}]}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("not enough free disk space")));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+    }
+
+    void anExistingListEntryBlocksTheSameNameBeforeDefine()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+        QVERIFY(controller.nameTaken(QStringLiteral("vm1")));
+        QVERIFY(controller.nameTaken(QStringLiteral("VM1")));
+        QVERIFY(!controller.nameTaken(QStringLiteral("other")));
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("already in your list")));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+    }
+
+    void hostEvidenceComesFromTheDaemonsProbes()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        QSignalSpy spy(&controller, &ContainersController::capabilitiesChanged);
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return spy.count() == 1; }));
+        QVariantMap caps = controller.capabilities();
+        QVERIFY(caps.value(QStringLiteral("loaded")).toBool());
+        QCOMPARE(caps.value(QStringLiteral("host")).toMap().value(QStringLiteral("KVM_DEVICE")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("AVAILABLE"));
+        QCOMPARE(caps.value(QStringLiteral("arches")).toMap().value(QStringLiteral("x86_64")).toMap().value(QStringLiteral("execution")).toString(), QStringLiteral("NATIVE_KVM"));
+        QCOMPARE(caps.value(QStringLiteral("arches")).toMap().value(QStringLiteral("aarch64")).toMap().value(QStringLiteral("execution")).toString(), QStringLiteral("EMULATED_TCG"));
+        QVERIFY(caps.value(QStringLiteral("bridges")).toStringList().contains(QStringLiteral("virbr0")));
+        daemon.kvmAvailable = false;
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return spy.count() == 2; }));
+        caps = controller.capabilities();
+        QCOMPARE(caps.value(QStringLiteral("host")).toMap().value(QStringLiteral("KVM_DEVICE")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("UNAVAILABLE"));
+        QCOMPARE(caps.value(QStringLiteral("arches")).toMap().value(QStringLiteral("x86_64")).toMap().value(QStringLiteral("execution")).toString(), QStringLiteral("EMULATED_TCG"));
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

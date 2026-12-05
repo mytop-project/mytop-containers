@@ -1203,7 +1203,7 @@ private fun compartmentLifecycle(
     val verb = command.substringBefore(' ').removePrefix("compartment-")
     val execution = arguments.getOrNull(2)
     val vm = backend as? LibvirtQemuSession
-    if (execution != null && (vm == null || verb !in setOf("pause", "resume", "stop") || !isContainerId(execution))) {
+    if (execution != null && (vm == null || verb !in setOf("pause", "resume", "stop", "force-stop") || !isContainerId(execution))) {
         return ContainerLifecycleReply.Invalid("Execution binding is available only for VM pause, resume, and stop")
     }
     if (verb != "inspect" && arguments.size < 2) {

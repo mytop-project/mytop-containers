@@ -39,7 +39,16 @@ QString FakeDaemon::socketPath() const
     return m_dir.path() + QStringLiteral("/agent.sock");
 }
 
-QJsonArray FakeDaemon::actionsFor(const QString &state) const
+QJsonArray FakeDaemon::actionsFor(const QString &state, const QString &kind) const
+{
+    QJsonArray actions = baseActionsFor(state);
+    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION") && (state == QLatin1String("running") || state == QLatin1String("paused") || state == QLatin1String("shutting-down"))) {
+        actions.append(QStringLiteral("FORCE_STOP"));
+    }
+    return actions;
+}
+
+QJsonArray FakeDaemon::baseActionsFor(const QString &state) const
 {
     if (state == QLatin1String("running")) {
         return {QStringLiteral("STOP"), QStringLiteral("PAUSE")};
@@ -63,7 +72,7 @@ QJsonObject FakeDaemon::workload(const QString &id, const QString &name, const Q
         {QStringLiteral("instanceId"), instance},
         {QStringLiteral("group"), QJsonValue::Null},
         {QStringLiteral("state"), state.isEmpty() ? QJsonValue::Null : QJsonValue(state)},
-        {QStringLiteral("actions"), actionsFor(state)},
+        {QStringLiteral("actions"), actionsFor(state, kind)},
         {QStringLiteral("display"), vmRunning},
         {QStringLiteral("console"), vmRunning},
         {QStringLiteral("exportable"), exportable},
@@ -103,7 +112,7 @@ void FakeDaemon::setState(const QString &id, const QString &state)
         const QString from = item.value(QStringLiteral("state")).toString();
         const bool vmRunning = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION") && state == QLatin1String("running");
         item.insert(QStringLiteral("state"), state);
-        item.insert(QStringLiteral("actions"), actionsFor(state));
+        item.insert(QStringLiteral("actions"), actionsFor(state, item.value(QStringLiteral("kind")).toString()));
         item.insert(QStringLiteral("display"), vmRunning);
         item.insert(QStringLiteral("console"), vmRunning);
         m_workloads.replace(i, item);
@@ -155,6 +164,35 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             }
         }
         reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
+    } else if (words.at(1) == QLatin1String("host-capabilities")) {
+        QJsonArray evidence;
+        auto add = [&](const QString &capability, bool available, const QString &detail) {
+            evidence.append(QJsonObject{{QStringLiteral("capability"), capability}, {QStringLiteral("status"), available ? QStringLiteral("AVAILABLE") : QStringLiteral("UNAVAILABLE")},
+                                        {QStringLiteral("basis"), QStringLiteral("OBSERVED")}, {QStringLiteral("detail"), detail}});
+        };
+        add(QStringLiteral("KVM_DEVICE"), kvmAvailable, kvmAvailable ? QStringLiteral("/dev/kvm opens read-write") : QStringLiteral("/dev/kvm does not exist"));
+        add(QStringLiteral("QEMU_SYSTEM"), true, QStringLiteral("qemu-system-x86_64 found"));
+        add(QStringLiteral("LIBVIRT_SESSION"), true, QStringLiteral("session socket exists"));
+        add(QStringLiteral("OVMF_UEFI"), true, QStringLiteral("OVMF found"));
+        add(QStringLiteral("OVMF_SECURE_BOOT"), false, QStringLiteral("no secure boot firmware descriptor"));
+        add(QStringLiteral("SWTPM"), true, QStringLiteral("swtpm found"));
+        add(QStringLiteral("SPICE"), true, QStringLiteral("spice module found"));
+        add(QStringLiteral("VNC"), true, QStringLiteral("built in"));
+        add(QStringLiteral("VIRTIOFS"), false, QStringLiteral("virtiofsd not installed"));
+        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
+    } else if (words.at(1) == QLatin1String("libvirt-capabilities")) {
+        auto guest = [&](const QString &arch, bool kvm, bool tcg, const QStringList &machines) {
+            QJsonArray list;
+            for (const QString &machine : machines) list.append(machine);
+            return QJsonObject{{QStringLiteral("arch"), arch}, {QStringLiteral("emulator"), QStringLiteral("/usr/bin/qemu-system-") + arch}, {QStringLiteral("machines"), list},
+                               {QStringLiteral("defaultMachine"), machines.first()}, {QStringLiteral("kvm"), kvm}, {QStringLiteral("tcg"), tcg}};
+        };
+        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{
+            {QStringLiteral("connection"), QStringLiteral("SESSION")}, {QStringLiteral("hostArch"), QStringLiteral("x86_64")}, {QStringLiteral("libvirtVersion"), 11000000},
+            {QStringLiteral("guests"), QJsonArray{guest(QStringLiteral("x86_64"), kvmAvailable, true, {QStringLiteral("q35"), QStringLiteral("pc")}), guest(QStringLiteral("aarch64"), false, true, {QStringLiteral("virt")})}}}}};
+    } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5) {
+        setState(words.at(2), QStringLiteral("shutoff"));
+        reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), QStringLiteral("force-stop")}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}};
     } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.at(1) != QLatin1String("compartment-capabilities") && words.size() == 4) {
         const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
         const QString id = words.at(2);

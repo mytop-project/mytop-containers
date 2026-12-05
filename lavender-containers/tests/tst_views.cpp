@@ -75,6 +75,15 @@ private:
         return found;
     }
 
+    // A VM form on a controller that has already read the fake host's capabilities.
+    struct FormRig {
+        FakeDaemon daemon;
+        ContainersController controller;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QQuickItem *form = nullptr;
+    };
+
 private Q_SLOTS:
     void initTestCase()
     {
@@ -226,32 +235,213 @@ private Q_SLOTS:
         delete view;
     }
 
-    void theVmFormBuildsASpecWithItsOwnDiskAndWindowsRequirements()
+    static bool openForm(FormRig &rig)
     {
-        ContainersController controller;
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateVmForm {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
-        QVERIFY(form);
-        host(window, form);
-        allItems(form, QStringLiteral("vmNameField")).first()->setProperty("text", QStringLiteral("win"));
-        allItems(form, QStringLiteral("guestBox")).first()->setProperty("currentIndex", 1);
-        QTest::qWait(50);
-        QVERIFY(form->property("valid").toBool());
-        const QVariantMap spec = toMap(form->property("spec"));
-        QCOMPARE(spec.value(QStringLiteral("guest")).toString(), QStringLiteral("WINDOWS_11"));
-        QVERIFY(spec.value(QStringLiteral("tpm")).toBool());
-        const QVariantList disks = spec.value(QStringLiteral("disks")).toList();
-        QCOMPARE(disks.size(), 1);
-        QVERIFY(disks.at(0).toMap().value(QStringLiteral("path")).toString().endsWith(QStringLiteral("/lavender-containers/disks/win.qcow2")));
-        QCOMPARE(disks.at(0).toMap().value(QStringLiteral("createSizeGiB")).toInt(), 32);
-        QSignalSpy submitted(form, SIGNAL(submitted(QVariant)));
-        QVERIFY(QMetaObject::invokeMethod(allItems(form, QStringLiteral("vmCreateButton")).first(), "clicked"));
-        QCOMPARE(submitted.count(), 1);
-        delete form;
+        rig.controller.setSocketPath(rig.daemon.socketPath());
+        rig.controller.loadCapabilities();
+        if (!waitFor([&] { return rig.controller.capabilities().value(QStringLiteral("loaded")).toBool(); })) {
+            return false;
+        }
+        rig.form = qobject_cast<QQuickItem *>(create(rig.engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateVmForm {}", {{QStringLiteral("controller"), QVariant::fromValue(&rig.controller)}}));
+        if (!rig.form) {
+            return false;
+        }
+        host(rig.window, rig.form);
+        QTest::qWait(100);
+        return true;
     }
 
-    void aRequestedVmShutdownShowsInTheRowAndNeverAsStopped()
+    static QQuickItem *field(FormRig &rig, const QString &name)
+    {
+        const auto items = allItems(rig.form, name);
+        return items.isEmpty() ? nullptr : items.first();
+    }
+
+    static QString problems(FormRig &rig)
+    {
+        QStringList list;
+        for (QQuickItem *item : allItems(rig.form, QStringLiteral("problemItem"))) {
+            list << item->property("text").toString();
+        }
+        return list.join(QLatin1Char('\n'));
+    }
+
+    void aLinuxVmFormIsValidOnlyWhenTheHostCanRunIt()
+    {
+        QTemporaryDir data;
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        QVERIFY(!rig.form->property("valid").toBool()); // no name yet
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("lin"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        QTest::qWait(50);
+        QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+        const QVariantMap spec = toMap(rig.form->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("guest")).toString(), QStringLiteral("LINUX"));
+        QCOMPARE(spec.value(QStringLiteral("acceleration")).toString(), QStringLiteral("KVM"));
+        QCOMPARE(spec.value(QStringLiteral("video")).toString(), QStringLiteral("VIRTIO"));
+        QVERIFY(spec.value(QStringLiteral("disks")).toList().at(0).toMap().value(QStringLiteral("path")).toString().startsWith(data.path()));
+        QSignalSpy submitted(rig.form, SIGNAL(submitted(QVariant)));
+        QVERIFY(QMetaObject::invokeMethod(field(rig, QStringLiteral("vmCreateButton")), "clicked"));
+        QCOMPARE(submitted.count(), 1);
+        delete rig.form;
+    }
+
+    void choicesTheProbeRulesOutAreRefusedBeforeSubmit()
+    {
+        FormRig rig;
+        rig.daemon.kvmAvailable = false;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("lin"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        QTest::qWait(50);
+        QVERIFY(!rig.form->property("valid").toBool());
+        QVERIFY2(problems(rig).contains(QStringLiteral("KVM is not available: /dev/kvm does not exist")), qPrintable(problems(rig)));
+        QVERIFY(!field(rig, QStringLiteral("vmCreateButton"))->property("enabled").toBool());
+        // The evidence is shown in the probe's own words.
+        QVERIFY(field(rig, QStringLiteral("evidenceLabel"))->property("text").toString().contains(QStringLiteral("/dev/kvm does not exist")));
+        // Emulation is what the probe offers, so choosing it clears the problem.
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+        // An architecture that is only emulated cannot be run with KVM.
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 0);
+        QTest::qWait(50);
+        QVERIFY(!rig.form->property("valid").toBool());
+        delete rig.form;
+    }
+
+    void anArchitectureThatIsOnlyEmulatedNeedsEmulationNotKvm()
+    {
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("arm"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY2(problems(rig).contains(QStringLiteral("aarch64 is not native on this host")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 2); // riscv64 is not installed here
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("no emulator installed for riscv64")));
+        delete rig.form;
+    }
+
+    void windowsGetsItsMinimumsItsDriverDiskAndVideoItCanBoot()
+    {
+        QTemporaryDir data;
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("win11"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("vmMemoryField"))->setProperty("text", QStringLiteral("1024"));
+        field(rig, QStringLiteral("guestBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        // Choosing Windows raises the defaults to the minimums.
+        QCOMPARE(field(rig, QStringLiteral("vmDiskField"))->property("text").toString(), QStringLiteral("64"));
+        QCOMPARE(field(rig, QStringLiteral("vmMemoryField"))->property("text").toString(), QStringLiteral("4096"));
+        QCOMPARE(field(rig, QStringLiteral("vmCpusField"))->property("text").toString(), QStringLiteral("2"));
+        QVERIFY(field(rig, QStringLiteral("windowsNote"))->isVisible());
+        // Lowering them again is refused in plain words.
+        field(rig, QStringLiteral("vmMemoryField"))->setProperty("text", QStringLiteral("2048"));
+        field(rig, QStringLiteral("vmCpusField"))->setProperty("text", QStringLiteral("1"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("32"));
+        QTest::qWait(50);
+        const QString text = problems(rig);
+        QVERIFY2(text.contains(QStringLiteral("at least 4096 MiB")) && text.contains(QStringLiteral("at least 2 virtual CPUs")) && text.contains(QStringLiteral("at least 64 GiB")), qPrintable(text));
+        field(rig, QStringLiteral("vmMemoryField"))->setProperty("text", QStringLiteral("4096"));
+        field(rig, QStringLiteral("vmCpusField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("64"));
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 0);
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("needs UEFI firmware")));
+        // Secure Boot is offered, and refused here because the fake host has no signed firmware.
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 2);
+        QTest::qWait(50);
+        QVERIFY2(problems(rig).contains(QStringLiteral("Secure Boot is not available: no secure boot firmware descriptor")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 1);
+        QTest::qWait(50);
+        const QVariantMap spec = toMap(rig.form->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("guest")).toString(), QStringLiteral("WINDOWS_11"));
+        QVERIFY(spec.value(QStringLiteral("tpm")).toBool());
+        QCOMPARE(spec.value(QStringLiteral("video")).toString(), QStringLiteral("QXL"));
+        QCOMPARE(spec.value(QStringLiteral("firmware")).toString(), QStringLiteral("UEFI"));
+        const QVariantList disks = spec.value(QStringLiteral("disks")).toList();
+        QCOMPARE(disks.size(), 1);
+        QCOMPARE(disks.at(0).toMap().value(QStringLiteral("createSizeGiB")).toInt(), 64);
+        QCOMPARE(disks.at(0).toMap().value(QStringLiteral("bus")).toString(), QStringLiteral("SATA"));
+        // Installer and driver images become read-only CD-ROMs, in that order, once they exist.
+        const QString iso = data.path() + QStringLiteral("/install.iso");
+        const QString drivers = data.path() + QStringLiteral("/virtio-win.iso");
+        field(rig, QStringLiteral("vmMediaField"))->setProperty("text", iso);
+        field(rig, QStringLiteral("vmDriversField"))->setProperty("text", drivers);
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("installer image does not exist")));
+        QVERIFY(problems(rig).contains(QStringLiteral("driver image does not exist")));
+        for (const QString &path : {iso, drivers}) {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        field(rig, QStringLiteral("vmMediaField"))->setProperty("text", iso + QLatin1Char(' '));
+        field(rig, QStringLiteral("vmMediaField"))->setProperty("text", iso);
+        field(rig, QStringLiteral("vmDriversField"))->setProperty("text", drivers + QLatin1Char(' '));
+        field(rig, QStringLiteral("vmDriversField"))->setProperty("text", drivers);
+        QTest::qWait(50);
+        const QVariantList withMedia = toMap(rig.form->property("spec")).value(QStringLiteral("disks")).toList();
+        QCOMPARE(withMedia.size(), 3);
+        QCOMPARE(withMedia.at(1).toMap().value(QStringLiteral("path")).toString(), iso);
+        QVERIFY(withMedia.at(1).toMap().value(QStringLiteral("cdrom")).toBool());
+        QCOMPARE(withMedia.at(2).toMap().value(QStringLiteral("path")).toString(), drivers);
+        QVERIFY(withMedia.at(2).toMap().value(QStringLiteral("readOnly")).toBool());
+        delete rig.form;
+    }
+
+    void networkDisplayFoldersAudioAndAdvancedChoicesReachTheSpec()
+    {
+        qputenv("XDG_RUNTIME_DIR", "/tmp/lavender-test-runtime");
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("lin"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("networkBox"))->setProperty("currentIndex", 2);
+        field(rig, QStringLiteral("bridgeField"))->setProperty("text", QStringLiteral("br9"));
+        QTest::qWait(50);
+        QVERIFY2(problems(rig).contains(QStringLiteral("does not allow the bridge br9 (allowed: virbr0)")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("bridgeField"))->setProperty("text", QStringLiteral("virbr0"));
+        field(rig, QStringLiteral("displayBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("vmFoldersArea"))->setProperty("text", QStringLiteral("/srv/data"));
+        QTest::qWait(50);
+        // virtiofsd is missing on the fake host.
+        QVERIFY2(problems(rig).contains(QStringLiteral("Shared folders need virtiofsd: virtiofsd not installed")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("vmFoldersArea"))->setProperty("text", QString());
+        field(rig, QStringLiteral("vmAudioCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("advancedCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("pinningField"))->setProperty("text", QStringLiteral("2"));
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("Pin every virtual CPU or none")));
+        field(rig, QStringLiteral("pinningField"))->setProperty("text", QStringLiteral("2,3"));
+        field(rig, QStringLiteral("hugepagesCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("iothreadsCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("machineBox"))->setProperty("currentIndex", 2);
+        QTest::qWait(50);
+        QVERIFY2(rig.form->property("valid").toBool(), qPrintable(problems(rig)));
+        const QVariantMap spec = toMap(rig.form->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("network")).toString(), QStringLiteral("BRIDGE"));
+        QCOMPARE(spec.value(QStringLiteral("bridge")).toString(), QStringLiteral("virbr0"));
+        QCOMPARE(spec.value(QStringLiteral("display")).toString(), QStringLiteral("VNC"));
+        QCOMPARE(spec.value(QStringLiteral("machine")).toString(), QStringLiteral("pc"));
+        QCOMPARE(spec.value(QStringLiteral("cpuPinning")).toList().size(), 2);
+        QVERIFY(spec.value(QStringLiteral("hugepages")).toBool());
+        QVERIFY(spec.value(QStringLiteral("iothreads")).toBool());
+        QVERIFY(spec.contains(QStringLiteral("pipewireRuntimeDir")));
+        delete rig.form;
+    }
+
+    void forceStopAndRemovalAskForConfirmationAndSayWhatTheyDo()
     {
         FakeDaemon daemon;
         daemon.vmStopBehavior = QStringLiteral("ignore");
@@ -265,22 +455,34 @@ private Q_SLOTS:
         QVERIFY(view);
         host(window, view);
         QTest::qWait(100);
-        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
-        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
-        QTest::qWait(300);
-        QStringList visible;
-        for (QQuickItem *label : allItems(view, QStringLiteral("feedbackLabel"))) {
-            if (label->isVisible()) visible << label->property("text").toString();
-        }
-        QCOMPARE(visible, QStringList{QStringLiteral("Shutdown requested")});
-        daemon.setState(QStringLiteral("win"), QStringLiteral("shutoff"));
-        controller.refresh();
-        QTest::qWait(300);
-        visible.clear();
-        for (QQuickItem *label : allItems(view, QStringLiteral("feedbackLabel"))) {
-            if (label->isVisible()) visible << label->property("text").toString();
-        }
-        QCOMPARE(visible, QStringList{QStringLiteral("Stopped")});
+        auto visibleOf = [&](const QString &name) {
+            QList<QQuickItem *> list;
+            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
+            return list;
+        };
+        // Force stop exists only for the running VM.
+        QCOMPARE(visibleOf(QStringLiteral("forceStopButton")).size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 1);
+        QVERIFY(visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
+        const int before = daemon.requests.size();
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 0);
+        QCOMPARE(daemon.requests.size(), before); // cancelling asked the daemon for nothing
+        // Remove says the VM and its disks stay.
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("removeButton")).last(), "clicked"));
+        QTest::qWait(50);
+        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("It is not deleted")) && text.contains(QStringLiteral("the VM and its disks stay where they are")), qPrintable(text));
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
+        // Confirmed force stop powers the VM off for the execution the daemon reported.
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("confirmButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")); }));
         delete view;
     }
 

@@ -110,3 +110,36 @@ Plasmoid and KCM IDs are `org.lavender.containers`, `kcm_lavender_containers`. T
 ## What this slice does not do
 
 See `lavender-containers/README.md`, section "Never run against".
+
+## Proposal: editing an existing workload (`desktop-describe`, not built)
+
+Status: proposal only. Nothing in the UI edits an existing VM or container today, and nothing re-defines a domain to fake an edit.
+Defining a second domain with the same name is not an edit: libvirt keeps one domain per UUID, so a re-define under a new UUID makes a different VM.
+
+**Provider readback.** An edit form must start from what the provider has, not from what the UI once submitted.
+
+- `desktop-describe ID INSTANCE` (new, read-only, no polkit). It answers with the same `VmSpec` or `IntegratedSpec` JSON the create forms
+  send, built from the provider: for a VM, the persistent (inactive) domain XML parsed back into `VmSpec` fields (`virsh dumpxml --inactive`
+  semantics); for a container, `podman inspect` mapped onto `IntegratedSpec`.
+- Every field the daemon cannot read back is listed in `unreadable: [...]` with a reason, so the form shows it as unknown and never submits a default for it.
+- The reply carries `revision`: a hash of the persistent definition. An edit sends it back; the daemon refuses with `stale` if it changed meanwhile.
+
+**Applying an edit.** `desktop-update VM-UUID SPEC-NAME REVISION` (staged spec, as `desktop-validate`):
+
+- VM: only fields libvirt can change on the persistent definition of a stopped domain (CPUs, memory, firmware, network, display, shares, devices, extra disks).
+  The domain keeps its UUID, so the enrollment, the inventory and the persisted pending record keep pointing at it. Existing disk files are never recreated or resized by an edit.
+  A running VM gets the change at its next start and the form says so.
+- Container: Podman cannot change most settings of an existing container. The honest edit is create-new-then-switch: create a second container from the edited spec,
+  verify it, then unenroll the old one (kept, never deleted). The form says that this is what happens.
+- After any edit: provider readback again (`desktop-describe`), shown next to what was asked, with any difference highlighted. The UUID shown before and after must match.
+
+**Tests (fake daemon):** readback shapes, stale revision refusal, same UUID after reopen, a field the provider cannot read shown as unknown,
+and no call to `vm-define` from any edit path.
+
+## Force stop (built)
+
+`compartment-force-stop ID INSTANCE EXECUTION` powers a VM off without the guest (libvirt `destroy`). It exists only for VMs, is bound to
+the execution the daemon reported, and is refused without one. `desktop-snapshot` offers `FORCE_STOP` only for a VM that exists as a running,
+paused, suspended, blocked or shutting-down domain. The UI asks for confirmation first and says unsaved guest work is lost.
+Stop keeps the observed-state wording: Shutdown requested, Shutting down, Stopped only when seen shut off, Shutdown not confirmed after the timeout
+(90 seconds by default, with a hint to use Force stop).
