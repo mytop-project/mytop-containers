@@ -41,7 +41,8 @@ KCM.AbstractKCM {
                 }
                 ScrollView {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 220
+                    // The list keeps the rest of the page; the isolation details never take more than 30% of it.
+                    Layout.preferredHeight: Math.min(220, page.height * 0.3)
                     visible: containers.isolation.type !== undefined
                     clip: true
                     contentWidth: availableWidth

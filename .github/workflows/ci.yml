@@ -66,7 +66,11 @@ jobs:
     container: fedora:44
     steps:
       - name: Install build tools
-        run: dnf install -y git cmake ninja-build gcc-c++ extra-cmake-modules qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kcoreaddons-devel kf6-kcmutils-devel
+        run: |
+          dnf install -y git cmake ninja-build gcc-c++ extra-cmake-modules qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kcoreaddons-devel kf6-kcmutils-devel
+          # The style the real Settings window uses, so the pixel checks run under it too. A name that does not exist is not fatal here;
+          # the test then reports the style as skipped.
+          dnf install -y kf6-qqc2-desktop-style || dnf install -y qqc2-desktop-style || true
 
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

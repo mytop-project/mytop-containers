@@ -1,6 +1,7 @@
 #include "WorkloadModel.h"
 
 #include <QJsonValue>
+#include <QSet>
 
 namespace
 {
@@ -138,15 +139,53 @@ void WorkloadModel::setFeedback(const QString &id, const QString &instanceId, co
 
 void WorkloadModel::setWorkloads(const QJsonArray &workloads)
 {
-    const int before = m_items.size();
-    beginResetModel();
-    m_items.clear();
+    QVector<QJsonObject> next;
     for (const QJsonValue &value : workloads) {
         if (value.isObject()) {
-            m_items.append(value.toObject());
+            next.append(value.toObject());
         }
     }
-    endResetModel();
+    auto idOf = [](const QJsonObject &item) { return item.value(QStringLiteral("id")).toString(); };
+    const int before = m_items.size();
+
+    // Update the rows by their id and never reset the model: a reset would rebuild every row, send the list back to its top and
+    // close any menu or question a row had open. Rows that left go first, then each position takes what belongs there.
+    QSet<QString> wanted;
+    for (const QJsonObject &item : next) {
+        wanted.insert(idOf(item));
+    }
+    for (int row = m_items.size() - 1; row >= 0; --row) {
+        if (!wanted.contains(idOf(m_items.at(row)))) {
+            beginRemoveRows(QModelIndex(), row, row);
+            m_items.removeAt(row);
+            endRemoveRows();
+        }
+    }
+    for (int row = 0; row < next.size(); ++row) {
+        const QString id = idOf(next.at(row));
+        int found = -1;
+        for (int j = row; j < m_items.size(); ++j) {
+            if (idOf(m_items.at(j)) == id) {
+                found = j;
+                break;
+            }
+        }
+        if (found < 0) {
+            beginInsertRows(QModelIndex(), row, row);
+            m_items.insert(row, next.at(row));
+            endInsertRows();
+            continue;
+        }
+        if (found != row) {
+            beginMoveRows(QModelIndex(), found, found, QModelIndex(), row);
+            m_items.move(found, row);
+            endMoveRows();
+        }
+        if (m_items.at(row) != next.at(row)) {
+            m_items[row] = next.at(row);
+            Q_EMIT dataChanged(index(row), index(row));
+        }
+    }
     if (before != m_items.size()) {
         Q_EMIT countChanged();
     }
