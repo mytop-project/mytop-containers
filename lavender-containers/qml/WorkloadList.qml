@@ -30,6 +30,7 @@ ListView {
         required property bool canResume
         required property bool canDisplay
         required property bool canConsole
+        required property string feedback
 
         width: list.width
         implicitHeight: content.implicitHeight + 2 * LavenderPalette.spacing
@@ -67,6 +68,15 @@ ListView {
                 objectName: "detailLabel"
                 text: row.kindLabel + " · " + row.stateLabel + (row.group.length > 0 ? " · " + row.group : "")
                 color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
+            Label {
+                objectName: "feedbackLabel"
+                visible: row.feedback.length > 0
+                text: row.feedback
+                color: row.feedback === "Stopped" ? LavenderPalette.ok
+                     : row.feedback === "Unavailable" || row.feedback === "Shutdown not confirmed" ? LavenderPalette.caution
+                     : LavenderPalette.textMuted
                 font.pixelSize: LavenderPalette.fontSizeSmall
             }
             Flow {

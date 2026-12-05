@@ -154,6 +154,7 @@ void ContainersController::refresh()
         }
         setConnected(true, QString());
         m_model.setWorkloads(reply.value(QStringLiteral("workloads")).toArray());
+        evaluateShutdowns();
         const int running = m_model.runningCount();
         if (running != m_running) {
             m_running = running;
@@ -197,6 +198,8 @@ void ContainersController::perform(const QString &id, const QString &action)
         return;
     }
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    const bool isVm = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION");
+    m_shutdowns.remove(id);
     static const QHash<QString, QString> progressive = {
         {QStringLiteral("start"), QStringLiteral("Starting")},
         {QStringLiteral("stop"), QStringLiteral("Stopping")},
@@ -204,11 +207,20 @@ void ContainersController::perform(const QString &id, const QString &action)
         {QStringLiteral("resume"), QStringLiteral("Resuming")},
     };
     setResult(QStringLiteral("%1 %2\u2026").arg(progressive.value(verb), name), false);
-    m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id, name, verb](const QJsonObject &reply, const QString &error) {
+    m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id, name, verb, instance, isVm](const QJsonObject &reply, const QString &error) {
         const QString type = reply.value(QStringLiteral("type")).toString();
         if (!error.isEmpty()) {
             setResult(error, true);
             Q_EMIT notification(name, error, true);
+        } else if (type == QLatin1String("completed") && verb == QLatin1String("stop") && isVm) {
+            // The provider only accepted the request. A guest can ignore it, so nothing is "stopped" until it is observed shut off.
+            PendingShutdown pending;
+            pending.instanceId = instance;
+            pending.name = name;
+            pending.since.start();
+            m_shutdowns.insert(id, pending);
+            setResult(QStringLiteral("%1: Shutdown requested").arg(name), false);
+            m_model.setFeedback(id, instance, QStringLiteral("Shutdown requested"));
         } else if (type == QLatin1String("completed")) {
             const QString state = reply.value(QStringLiteral("state")).toString();
             // Only a state that plainly contradicts the request counts; an unfamiliar state is shown, not judged.
@@ -345,6 +357,58 @@ bool ContainersController::startValidation(const QString &kind, const QString &n
         }
     });
     return true;
+}
+
+int ContainersController::shutdownTimeoutMs() const
+{
+    return m_shutdownTimeoutMs;
+}
+
+void ContainersController::setShutdownTimeoutMs(int timeout)
+{
+    if (timeout > 0 && timeout != m_shutdownTimeoutMs) {
+        m_shutdownTimeoutMs = timeout;
+        Q_EMIT shutdownTimeoutChanged();
+    }
+}
+
+/// Feedback for a requested VM shutdown follows what is observed, never what was requested.
+void ContainersController::evaluateShutdowns()
+{
+    const auto ids = m_shutdowns.keys();
+    for (const QString &id : ids) {
+        const PendingShutdown pending = m_shutdowns.value(id);
+        const QJsonObject item = m_model.workload(id);
+        QString text;
+        bool done = true;
+        bool isError = false;
+        if (item.isEmpty() || item.value(QStringLiteral("instanceId")).toString() != pending.instanceId) {
+            // Gone, or replaced by another instance: say so once and never attach the old note to the new one.
+            text = QStringLiteral("Unavailable");
+            isError = true;
+        } else {
+            const QString state = item.value(QStringLiteral("state")).toString();
+            if (state == QLatin1String("shutoff")) {
+                text = QStringLiteral("Stopped");
+            } else if (state == QLatin1String("shutting-down")) {
+                text = QStringLiteral("Shutting down");
+                done = false;
+            } else if (pending.since.hasExpired(m_shutdownTimeoutMs)) {
+                text = QStringLiteral("Shutdown not confirmed");
+                isError = true;
+            } else {
+                text = QStringLiteral("Shutdown requested");
+                done = false;
+            }
+        }
+        setResult(QStringLiteral("%1: %2").arg(pending.name, text), isError);
+        if (!item.isEmpty() && item.value(QStringLiteral("instanceId")).toString() == pending.instanceId) {
+            m_model.setFeedback(id, pending.instanceId, text);
+        }
+        if (done) {
+            m_shutdowns.remove(id);
+        }
+    }
 }
 
 bool ContainersController::creating() const

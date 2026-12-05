@@ -73,6 +73,7 @@ QHash<int, QByteArray> WorkloadModel::roleNames() const
         {CanDisplayRole, "canDisplay"},
         {CanConsoleRole, "canConsole"},
         {ExportableRole, "exportable"},
+        {FeedbackRole, "feedback"},
     };
 }
 
@@ -113,8 +114,22 @@ QVariant WorkloadModel::data(const QModelIndex &index, int role) const
         return item.value(QStringLiteral("console")).toBool();
     case ExportableRole:
         return item.value(QStringLiteral("exportable")).toBool();
+    case FeedbackRole: {
+        const auto note = m_feedback.value(item.value(QStringLiteral("id")).toString());
+        return note.first == item.value(QStringLiteral("instanceId")).toString() ? note.second : QString();
+    }
     default:
         return {};
+    }
+}
+
+void WorkloadModel::setFeedback(const QString &id, const QString &instanceId, const QString &text)
+{
+    m_feedback.insert(id, {instanceId, text});
+    for (int row = 0; row < m_items.size(); ++row) {
+        if (m_items.at(row).value(QStringLiteral("id")).toString() == id) {
+            Q_EMIT dataChanged(index(row), index(row), {FeedbackRole});
+        }
     }
 }
 

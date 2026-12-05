@@ -47,7 +47,7 @@ QJsonArray FakeDaemon::actionsFor(const QString &state) const
     if (state == QLatin1String("paused")) {
         return {QStringLiteral("RESUME")};
     }
-    if (state == QLatin1String("exited")) {
+    if (state == QLatin1String("exited") || state == QLatin1String("shutoff")) {
         return {QStringLiteral("START")};
     }
     return {};
@@ -111,6 +111,27 @@ void FakeDaemon::setState(const QString &id, const QString &state)
     }
 }
 
+void FakeDaemon::removeWorkload(const QString &id)
+{
+    for (int i = 0; i < m_workloads.size(); ++i) {
+        if (m_workloads.at(i).toObject().value(QStringLiteral("id")).toString() == id) {
+            m_workloads.removeAt(i);
+            return;
+        }
+    }
+}
+
+void FakeDaemon::replaceInstance(const QString &id, const QString &instanceId)
+{
+    for (int i = 0; i < m_workloads.size(); ++i) {
+        QJsonObject item = m_workloads.at(i).toObject();
+        if (item.value(QStringLiteral("id")).toString() == id) {
+            item.insert(QStringLiteral("instanceId"), instanceId);
+            m_workloads.replace(i, item);
+        }
+    }
+}
+
 void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
 {
     requests.append(line);
@@ -152,6 +173,16 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             addEvent(id, id, QStringLiteral("OPERATION_FAILED"), QString(), QString(), QStringLiteral("podman: boom"));
             reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), QStringLiteral("podman: boom")}};
         } else {
+            const bool vm = id == QLatin1String("win");
+            if (vm && verb == QLatin1String("stop")) {
+                // Like the real daemon: the provider accepted the request; the state is not reported.
+                if (vmStopBehavior == QLatin1String("shutoff")) {
+                    setState(id, QStringLiteral("shutoff"));
+                }
+                socket->write(QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}}).toJson(QJsonDocument::Compact) + '\n');
+                socket->flush();
+                return;
+            }
             const QString next = verb == QLatin1String("start") || verb == QLatin1String("resume") ? QStringLiteral("running")
                 : verb == QLatin1String("pause")                                                  ? QStringLiteral("paused")
                                                                                                   : QStringLiteral("exited");

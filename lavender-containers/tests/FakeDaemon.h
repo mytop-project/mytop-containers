@@ -34,6 +34,10 @@ public:
     void enroll(const QString &id, const QString &instanceId);
     void addWorkload(const QJsonObject &workload);
 
+    /// What a VM does when asked to stop: "shutoff" powers off at once, "ignore" is a guest that ignores the request.
+    QString vmStopBehavior = QStringLiteral("shutoff");
+    void removeWorkload(const QString &id);
+    void replaceInstance(const QString &id, const QString &instanceId);
     void setState(const QString &id, const QString &state);
 
 private:

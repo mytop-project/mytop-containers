@@ -346,6 +346,21 @@ private Q_SLOTS:
     void aPausedWorkloadOffersOnlyResumeSoStopIsNeverRefusedSilently()
     {
         FakeDaemon daemon;
+    static QString feedbackOf(ContainersController &controller, int row)
+    {
+        return controller.model()->data(controller.model()->index(row, 0), WorkloadModel::FeedbackRole).toString();
+    }
+
+    static void settle(ContainersController &controller)
+    {
+        controller.refresh();
+        QTest::qWait(150);
+    }
+
+    void aVmStopIsOnlyRequestedUntilTheGuestIsObservedShutOff()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
@@ -527,6 +542,105 @@ private Q_SLOTS:
             QVERIFY2(controller.lastResult().contains(QStringLiteral("not managed yet")), qPrintable(controller.lastResult()));
             QVERIFY(!controller.lastResult().startsWith(QStringLiteral("Created")));
         }
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Shutdown requested"));
+        QCOMPARE(feedbackOf(controller, 2), QStringLiteral("Shutdown requested"));
+        QVERIFY(!controller.lastResult().contains(QStringLiteral("done")));
+        QVERIFY(!controller.lastResult().contains(QStringLiteral("Stopped")));
+        // Observed shutting down.
+        daemon.setState(QStringLiteral("win"), QStringLiteral("shutting-down"));
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Shutting down"));
+        QVERIFY(!controller.lastResultIsError());
+        // Only an observed shutoff is "Stopped".
+        daemon.setState(QStringLiteral("win"), QStringLiteral("shutoff"));
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Stopped"));
+        QCOMPARE(feedbackOf(controller, 2), QStringLiteral("Stopped"));
+        QVERIFY(!controller.lastResultIsError());
+    }
+
+    void aVmThatPowersOffAtOnceIsStoppedOnlyBecauseItWasObservedSo()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Windows: Stopped"); }));
+        QCOMPARE(controller.model()->data(controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("shutoff"));
+    }
+
+    void aGuestThatNeverShutsDownIsReportedAsNotConfirmed()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setShutdownTimeoutMs(200);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        QTest::qWait(300);
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Shutdown not confirmed"));
+        QVERIFY(controller.lastResultIsError());
+        QCOMPARE(feedbackOf(controller, 2), QStringLiteral("Shutdown not confirmed"));
+    }
+
+    void aVmThatDisappearsIsUnavailableNotStopped()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        daemon.removeWorkload(QStringLiteral("win"));
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Unavailable"));
+        QVERIFY(controller.lastResultIsError());
+    }
+
+    void feedbackNeverSurvivesAReplacedInstance()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Shutdown requested")); }));
+        settle(controller);
+        QCOMPARE(feedbackOf(controller, 2), QStringLiteral("Shutdown requested"));
+        daemon.replaceInstance(QStringLiteral("win"), QStringLiteral("99999999-2222-3333-4444-555555555555"));
+        settle(controller);
+        QCOMPARE(controller.lastResult(), QStringLiteral("Windows: Unavailable"));
+        QCOMPARE(feedbackOf(controller, 2), QString());
+        // The replacement later powering off must not inherit the old note either.
+        daemon.setState(QStringLiteral("win"), QStringLiteral("shutoff"));
+        settle(controller);
+        QCOMPARE(feedbackOf(controller, 2), QString());
+        QVERIFY(controller.lastResult() != QStringLiteral("Windows: Stopped"));
+    }
+
+    void aContainerStopKeepsItsImmediateState()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("done (now exited)")); }));
+        QVERIFY(feedbackOf(controller, 0).isEmpty());
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()
