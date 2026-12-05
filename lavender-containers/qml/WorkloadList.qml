@@ -75,6 +75,14 @@ ListView {
                 font.pixelSize: LavenderPalette.fontSizeSmall
             }
             Label {
+                objectName: "idLabel"
+                width: parent.width
+                wrapMode: Text.WrapAnywhere
+                text: row.kind === "LIBVIRT_QEMU_SESSION" ? "VM ID " + row.instanceId : "Container " + row.instanceId.substring(0, 12)
+                color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
+            Label {
                 objectName: "feedbackLabel"
                 visible: row.feedback.length > 0
                 text: row.feedback + (row.feedback === "Shutdown not confirmed" ? ". The guest may be ignoring the request; Force stop powers it off." : "")
