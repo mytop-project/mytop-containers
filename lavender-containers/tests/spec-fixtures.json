@@ -1,0 +1,402 @@
+{
+  "container": {
+    "default": {
+      "audio": false,
+      "display": false,
+      "folders": [],
+      "gpu": "NONE",
+      "home": "NONE",
+      "image": "fedora:latest",
+      "limits": {},
+      "name": "c",
+      "network": "DEFAULT",
+      "pull": "NEVER"
+    },
+    "dri-and-nvidia-limits-folders": {
+      "audio": false,
+      "display": false,
+      "folders": [
+        {
+          "containerPath": "/srv/data",
+          "hostPath": "/srv/data",
+          "readOnly": true
+        },
+        {
+          "containerPath": "/home/u/src",
+          "hostPath": "/home/u/src",
+          "readOnly": true
+        }
+      ],
+      "gpu": "DRI_AND_NVIDIA_CDI",
+      "home": "NONE",
+      "image": "fedora:latest",
+      "limits": {
+        "cpus": 1.5,
+        "memoryMiB": 2048
+      },
+      "name": "c",
+      "network": "DEFAULT",
+      "pull": "NEVER"
+    },
+    "home-rw-nvidia-no-network": {
+      "audio": false,
+      "display": false,
+      "folders": [],
+      "gpu": "NVIDIA_CDI",
+      "home": "READ_WRITE",
+      "image": "fedora:latest",
+      "limits": {},
+      "name": "c",
+      "network": "NONE",
+      "pull": "NEVER"
+    },
+    "pull-home-ro-dri-host-network": {
+      "audio": true,
+      "display": true,
+      "folders": [],
+      "gpu": "DRI",
+      "home": "READ_ONLY",
+      "image": "fedora:latest",
+      "limits": {},
+      "name": "c",
+      "network": "HOST",
+      "pull": "MISSING"
+    }
+  },
+  "vm": {
+    "linux-aarch64-emulated": {
+      "acceleration": "TCG",
+      "arch": "AARCH64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-aarch64-installer-on-usb": {
+      "acceleration": "TCG",
+      "arch": "AARCH64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        },
+        {
+          "bus": "USB",
+          "cdrom": true,
+          "path": "/iso/arm.iso",
+          "readOnly": true
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-bridge": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "bridge": "virbr0",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "BRIDGE",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-no-display": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "NONE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-no-network": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "NONE",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-ppc64le-emulated": {
+      "acceleration": "TCG",
+      "arch": "PPC64LE",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-riscv64-emulated": {
+      "acceleration": "TCG",
+      "arch": "RISCV64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-s390x-emulated-no-display": {
+      "acceleration": "TCG",
+      "arch": "S390X",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "NONE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-vnc": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "VNC",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-x86_64-bios": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "BIOS",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-x86_64-everything-advanced": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpuPinning": [
+        0,
+        1
+      ],
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 8,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        },
+        {
+          "bus": "SATA",
+          "cdrom": true,
+          "path": "/iso/x.iso",
+          "readOnly": true
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "hugepages": true,
+      "iothreads": true,
+      "machine": "q35",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "pipewireRuntimeDir": "/run/user/1000",
+      "shares": [
+        {
+          "hostDir": "/srv/data",
+          "readOnly": false,
+          "tag": "host1"
+        }
+      ],
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-x86_64-kvm-uefi-spice-user": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-x86_64-secure-boot": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI_SECURE_BOOT",
+      "guest": "LINUX",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "windows-11": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "SATA",
+          "createSizeGiB": 64,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/w.qcow2"
+        },
+        {
+          "bus": "SATA",
+          "cdrom": true,
+          "path": "/iso/win.iso",
+          "readOnly": true
+        },
+        {
+          "bus": "SATA",
+          "cdrom": true,
+          "path": "/iso/virtio-win.iso",
+          "readOnly": true
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "WINDOWS_11",
+      "memoryMiB": 4096,
+      "name": "w",
+      "network": "USER",
+      "tpm": true,
+      "video": "QXL"
+    }
+  }
+}

@@ -101,6 +101,7 @@ fun main(args: Array<String>) {
         println("Use set-requirements ID BACKEND INSTANCE [--require GUARANTEE]... to replace the rules for an enrolled workload.")
         println("Use set-requirements ID BACKEND INSTANCE --add GUARANTEE or --remove GUARANTEE to change one rule.")
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
+        println("Use vm-delete ID UUID [--delete-disks] to delete a stopped VM and unlist it; its disks are kept unless asked, and only disks in the Settings page's own folder are ever deleted.")
         println("Use container-delete ID BACKEND INSTANCE to delete a stopped container and unlist it; it never forces and never removes volumes.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -211,6 +212,26 @@ fun main(args: Array<String>) {
                 ).delete(id, expected.instanceId)
                 println(json.encodeToString(ContainerDeleteReply.serializer(), reply))
                 if (reply !is ContainerDeleteReply.Deleted) exitProcess(2)
+            }
+            "vm-delete" -> {
+                require(args.size in 3..4 && (args.size == 3 || args[3] == "--delete-disks")) { "Usage: mytop-container-agent vm-delete ID UUID [--delete-disks]" }
+                val runtime = inventoryEditingUser()
+                val id = args[1].also(::validateCompartmentId)
+                val expected = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args[2])
+                val dataHome = System.getenv("XDG_DATA_HOME")?.takeIf { it.startsWith("/") } ?: (System.getProperty("user.home") + "/.local/share")
+                val reply = VmDeleter(
+                    run = { command -> runProvider(command, null, 60, 4096) },
+                    unenroll = {
+                        try {
+                            unenrollCompartment(id, expected, runtime.uid) { encodeCompartmentInventory(it) }
+                            null
+                        } catch (error: RuntimeException) {
+                            error.message ?: "It could not be taken out of the list."
+                        }
+                    },
+                ).delete(id, expected.instanceId, args.size == 4, "$dataHome/lavender-containers/disks")
+                println(json.encodeToString(VmDeleteReply.serializer(), reply))
+                if (reply !is VmDeleteReply.Deleted) exitProcess(2)
             }
             "check-inventory" -> {
                 require(args.size == 1) { USAGE }

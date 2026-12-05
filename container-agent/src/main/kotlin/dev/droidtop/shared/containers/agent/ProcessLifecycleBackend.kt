@@ -106,6 +106,10 @@ internal abstract class ProcessLifecycleBackend(
         }
     }
 
+    /** What the provider said was wrong in the last failed operation, or null. Operations are serialized per runtime. */
+    @Volatile
+    protected var lastProviderText: String? = null
+
     protected abstract fun command(request: EngineRequest.Lifecycle): ProcessBuilder
 
     protected open fun decodeObservation(output: String): RuntimeObservation? =
@@ -145,6 +149,8 @@ internal abstract class ProcessLifecycleBackend(
             if (bytes.size > MAX_OUTPUT) return ContainerLifecycleReply.Failed("$providerName exceeded the output limit")
             val code = process.exitValue()
             if (code != 0) {
+                // The provider's own words for a failure, when it gave them, so a person is not told to "check the log".
+                lastProviderText = providerErrorText(bytes.toString(Charsets.UTF_8))
                 return onFailure(code)
             }
             val result = bytes.toString(Charsets.UTF_8).trim()
@@ -171,3 +177,22 @@ internal abstract class ProcessLifecycleBackend(
         }
     }
 }
+
+private const val PROVIDER_ERROR_MARKER = "libvirt-error: "
+
+/**
+ * The provider's own error message from its output: the first line that starts with the marker, without control characters,
+ * on one line and short enough to show. Null when it gave none.
+ */
+internal fun providerErrorText(output: String): String? =
+    output.lineSequence()
+        .firstOrNull { it.startsWith(PROVIDER_ERROR_MARKER) }
+        ?.removePrefix(PROVIDER_ERROR_MARKER)
+        ?.filterNot { it.isISOControl() }
+        ?.trim()
+        ?.take(200)
+        ?.takeIf { it.isNotEmpty() }
+
+/** A failure sentence that carries the provider's reason when there is one. */
+internal fun failureWithReason(prefix: String, providerText: String?, fallback: String): String =
+    if (providerText == null) fallback else "$prefix: ${providerText.trimEnd('.')}."

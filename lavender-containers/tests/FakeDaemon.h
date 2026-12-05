@@ -26,6 +26,8 @@ public:
     QString failingId;
     /// Lifecycle requests for this workload report success but change nothing.
     QString stuckId;
+    /// When set, compartment-force-stop answers failed with this reason and changes nothing.
+    QString forceStopFails;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
     /// What reload-inventory lists as enrolled: {id, runtime:{instanceId}} objects.

@@ -66,6 +66,11 @@ Rectangle {
             if (bridgeField.text.length === 0) list.push("Name the bridge to attach to.")
             else if (!bridgeAllowed(bridgeField.text)) list.push("QEMU's bridge helper does not allow the bridge " + bridgeField.text + (bridges.length > 0 ? " (allowed: " + bridges.join(", ") + ")." : " (it allows none)."))
         }
+        // Rules the daemon's VmSpec enforces for each architecture, shown before submit.
+        if (!x86 && firmwareIndex === 2) list.push("Secure Boot is offered on x86-64 only.")
+        if (archCode === "aarch64" && firmwareIndex === 0) list.push("ARM 64 guests boot through UEFI.")
+        if (archCode === "s390x" && audioCheck.checked) list.push("IBM Z guests have no sound device.")
+        if (archCode === "s390x" && mediaField.text.length > 0) list.push("An IBM Z guest has no USB or SATA bus for an installer image.")
         if (windows) {
             if (archCode !== "x86_64") list.push("Windows 11 guests are supported on x86-64 only.")
             if (memory < 4096) list.push("Windows 11 needs at least 4096 MiB of memory.")
@@ -83,6 +88,8 @@ Rectangle {
         return list
     }
 
+    readonly property string isoBus: archCode === "x86_64" ? "SATA" : "USB"
+    readonly property bool x86: archCode === "x86_64"
     readonly property var folders: foldersArea.text.split("\n").map(line => line.trim()).filter(line => line.length > 0)
     readonly property string diskPath: controller ? controller.defaultDiskPath(nameField.text) : ""
     readonly property var spec: {
@@ -92,12 +99,14 @@ Rectangle {
             bus: windows ? "SATA" : "VIRTIO",
             createSizeGiB: parseInt(diskField.text) || 0
         }]
-        if (mediaField.text.length > 0) disks.push({ path: mediaField.text, cdrom: true, readOnly: true, bus: "SATA" })
-        if (windows && driversField.text.length > 0) disks.push({ path: driversField.text, cdrom: true, readOnly: true, bus: "SATA" })
+        // SATA exists on x86-64 only; installer images are CD-ROMs, which need SATA or USB.
+        if (mediaField.text.length > 0) disks.push({ path: mediaField.text, cdrom: true, readOnly: true, bus: isoBus })
+        if (windows && driversField.text.length > 0) disks.push({ path: driversField.text, cdrom: true, readOnly: true, bus: isoBus })
         const value = {
             name: nameField.text,
             guest: windows ? "WINDOWS_11" : "LINUX",
-            arch: archCode,
+            // VmSpec reads the enum NAME, not libvirt's architecture name (X86_64, not x86_64).
+            arch: ["X86_64", "AARCH64", "RISCV64", "PPC64LE", "S390X"][archBox.currentIndex],
             cpus: parseInt(cpusField.text) || 0,
             memoryMiB: parseInt(memoryField.text) || 0,
             acceleration: emulated ? "TCG" : "KVM",
@@ -105,7 +114,8 @@ Rectangle {
             tpm: windows,
             // Windows has no in-box virtio GPU driver, so it gets QXL; the daemon refuses the combination otherwise.
             video: windows ? "QXL" : "VIRTIO",
-            display: ["SPICE", "VNC", "NONE"][displayBox.currentIndex],
+            // An s390x guest has no graphics; it is reached through the serial console.
+            display: archCode === "s390x" ? "NONE" : ["SPICE", "VNC", "NONE"][displayBox.currentIndex],
             network: ["USER", "NONE", "BRIDGE"][networkBox.currentIndex],
             disks: disks
         }
@@ -210,6 +220,14 @@ Rectangle {
         TextField { id: diskField; objectName: "vmDiskField"; width: parent.width; placeholderText: "New disk size in GiB"; text: "32"; validator: IntValidator { bottom: 1; top: 65536 } }
         PlainComboBox { scroller: form.scroller; id: firmwareBox; objectName: "firmwareBox"; width: parent.width; currentIndex: 1; model: ["BIOS", "UEFI", "UEFI with Secure Boot"] }
         PlainComboBox { scroller: form.scroller; id: displayBox; objectName: "displayBox"; width: parent.width; model: ["SPICE display", "VNC display", "No display"] }
+        Label {
+            objectName: "s390xNote"
+            visible: form.archCode === "s390x"
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.textMuted
+            text: "IBM Z guests have no graphics, so the display is none; use the serial console."
+        }
         PlainComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
         TextField { id: bridgeField; objectName: "bridgeField"; width: parent.width; visible: networkBox.currentIndex === 2; placeholderText: "Bridge name, such as virbr0" }
         Row {

@@ -5,6 +5,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFile>
 #include <QJSValue>
 #include <QTemporaryDir>
@@ -76,6 +78,12 @@ private:
         return found;
     }
 
+    struct Step {
+        QString field;
+        QString property;
+        QVariant value;
+    };
+
     // A VM form on a controller that has already read the fake host's capabilities.
     struct FormRig {
         FakeDaemon daemon;
@@ -83,6 +91,15 @@ private:
         QQuickWindow window;
         QQmlEngine engine;
         QQuickItem *form = nullptr;
+    };
+
+    // A row's pieces, for the tests of the row's questions.
+    struct RowView {
+        FakeDaemon daemon;
+        ContainersController controller;
+        QQuickWindow window;
+        QQmlEngine engine;
+        QQuickItem *view = nullptr;
     };
 
 private Q_SLOTS:
@@ -208,7 +225,7 @@ private Q_SLOTS:
         QVERIFY(clickAndExpect(window, view, controller, QStringLiteral("startButton"), QStringLiteral("Running")));
         QTest::qWait(100);
         const QString result = allItems(view, QStringLiteral("resultLabel")).first()->property("text").toString();
-        QVERIFY2(result.contains(QStringLiteral("done")), qPrintable(result));
+        QCOMPARE(result, QStringLiteral("Started Web"));
         delete view;
     }
 
@@ -265,6 +282,128 @@ private Q_SLOTS:
             list << item->property("text").toString();
         }
         return list.join(QLatin1Char('\n'));
+    }
+
+    static QJsonObject fixtures(const QString &group)
+    {
+        QFile file(QStringLiteral(SPEC_FIXTURES));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QJsonDocument::fromJson(file.readAll()).object().value(group).toObject();
+    }
+
+    // The form is driven exactly as a person would, and what it sends is compared with a spec the daemon's own tests decode with
+    // the real Kotlin classes (SpecFixturesTest). A name the daemon would not accept fails here, not on a user's machine.
+    void everyVmChoiceSendsASpecTheRealDaemonDecodes()
+    {
+        qputenv("XDG_DATA_HOME", "/data");
+        qputenv("XDG_RUNTIME_DIR", "/run/user/1000");
+        const QJsonObject expected = fixtures(QStringLiteral("vm"));
+        QVERIFY2(!expected.isEmpty(), "spec-fixtures.json is missing");
+        const QString name = QStringLiteral("vmNameField");
+        const QList<QPair<QString, QList<Step>>> scenarios = {
+            {QStringLiteral("linux-x86_64-kvm-uefi-spice-user"), {{name, QStringLiteral("text"), QStringLiteral("t")}}},
+            {QStringLiteral("linux-aarch64-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-riscv64-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-ppc64le-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 3}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-s390x-emulated-no-display"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 4}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-x86_64-bios"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("firmwareBox"), QStringLiteral("currentIndex"), 0}}},
+            {QStringLiteral("linux-x86_64-secure-boot"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("firmwareBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("linux-vnc"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("displayBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-no-display"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("displayBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("linux-no-network"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-bridge"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("bridgeField"), QStringLiteral("text"), QStringLiteral("virbr0")}}},
+            {QStringLiteral("linux-aarch64-installer-on-usb"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/arm.iso")}}},
+            {QStringLiteral("linux-x86_64-everything-advanced"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("vmDiskField"), QStringLiteral("text"), QStringLiteral("8")},
+                {QStringLiteral("advancedCheck"), QStringLiteral("checked"), true}, {QStringLiteral("machineBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmFoldersArea"), QStringLiteral("text"), QStringLiteral("/srv/data")},
+                {QStringLiteral("vmWritableCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmAudioCheck"), QStringLiteral("checked"), true}, {QStringLiteral("pinningField"), QStringLiteral("text"), QStringLiteral("0,1")},
+                {QStringLiteral("hugepagesCheck"), QStringLiteral("checked"), true}, {QStringLiteral("iothreadsCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/x.iso")}}},
+            {QStringLiteral("windows-11"), {{name, QStringLiteral("text"), QStringLiteral("w")}, {QStringLiteral("guestBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/win.iso")},
+                {QStringLiteral("vmDriversField"), QStringLiteral("text"), QStringLiteral("/iso/virtio-win.iso")}}},
+        };
+        QCOMPARE(scenarios.size(), expected.size()); // every fixture is driven, and every driven scenario has a fixture
+        for (const auto &scenario : scenarios) {
+            QVERIFY2(expected.contains(scenario.first), qPrintable(scenario.first));
+            FormRig rig;
+            QVERIFY(openForm(rig));
+            for (const Step &step : scenario.second) {
+                QQuickItem *item = field(rig, step.field);
+                QVERIFY2(item, qPrintable(step.field));
+                item->setProperty(step.property.toUtf8().constData(), step.value);
+                QTest::qWait(20);
+            }
+            QTest::qWait(30);
+            const QJsonObject built = QJsonObject::fromVariantMap(toMap(rig.form->property("spec")));
+            QVERIFY2(built == expected.value(scenario.first).toObject(),
+                     qPrintable(scenario.first + QStringLiteral("\nbuilt:    ") + QString::fromUtf8(QJsonDocument(built).toJson(QJsonDocument::Compact))
+                                + QStringLiteral("\nexpected: ") + QString::fromUtf8(QJsonDocument(expected.value(scenario.first).toObject()).toJson(QJsonDocument::Compact))));
+            delete rig.form;
+        }
+    }
+
+    void everyContainerChoiceSendsASpecTheRealDaemonDecodes()
+    {
+        const QJsonObject expected = fixtures(QStringLiteral("container"));
+        QVERIFY2(!expected.isEmpty(), "spec-fixtures.json is missing");
+        const QList<QPair<QString, QList<Step>>> scenarios = {
+            {QStringLiteral("default"), {}},
+            {QStringLiteral("pull-home-ro-dri-host-network"), {{QStringLiteral("pullCheck"), QStringLiteral("checked"), true}, {QStringLiteral("homeBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 1},
+                {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("displayCheck"), QStringLiteral("checked"), true}, {QStringLiteral("audioCheck"), QStringLiteral("checked"), true}}},
+            {QStringLiteral("home-rw-nvidia-no-network"), {{QStringLiteral("homeBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("dri-and-nvidia-limits-folders"), {{QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 3}, {QStringLiteral("memoryField"), QStringLiteral("text"), QStringLiteral("2048")},
+                {QStringLiteral("cpusField"), QStringLiteral("text"), QStringLiteral("1.5")}, {QStringLiteral("foldersArea"), QStringLiteral("text"), QStringLiteral("/srv/data\n/home/u/src")}}},
+        };
+        QCOMPARE(scenarios.size(), expected.size());
+        for (const auto &scenario : scenarios) {
+            QVERIFY2(expected.contains(scenario.first), qPrintable(scenario.first));
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateContainerForm {}"));
+            QVERIFY(form);
+            host(window, form);
+            auto find = [&](const QString &name) { const auto items = allItems(form, name); return items.isEmpty() ? nullptr : items.first(); };
+            QVERIFY(find(QStringLiteral("nameField")));
+            find(QStringLiteral("nameField"))->setProperty("text", QStringLiteral("c"));
+            find(QStringLiteral("imageField"))->setProperty("text", QStringLiteral("fedora:latest"));
+            for (const Step &step : scenario.second) {
+                QQuickItem *item = find(step.field);
+                QVERIFY2(item, qPrintable(step.field));
+                item->setProperty(step.property.toUtf8().constData(), step.value);
+                QTest::qWait(20);
+            }
+            QTest::qWait(30);
+            const QJsonObject built = QJsonObject::fromVariantMap(toMap(form->property("spec")));
+            QVERIFY2(built == expected.value(scenario.first).toObject(),
+                     qPrintable(scenario.first + QStringLiteral("\nbuilt:    ") + QString::fromUtf8(QJsonDocument(built).toJson(QJsonDocument::Compact))
+                                + QStringLiteral("\nexpected: ") + QString::fromUtf8(QJsonDocument(expected.value(scenario.first).toObject()).toJson(QJsonDocument::Compact))));
+            delete form;
+        }
+    }
+
+    void rulesTheDaemonEnforcesPerArchitectureAreShownBeforeSubmit()
+    {
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("t"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 0);
+        QTest::qWait(50);
+        QVERIFY2(problems(rig).contains(QStringLiteral("ARM 64 guests boot through UEFI")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 2);
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("Secure Boot is offered on x86-64 only")));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 4);
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("vmAudioCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("vmMediaField"))->setProperty("text", QStringLiteral("/iso/z.iso"));
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("IBM Z guests have no sound device")));
+        QVERIFY(problems(rig).contains(QStringLiteral("no USB or SATA bus for an installer image")));
+        QVERIFY(field(rig, QStringLiteral("s390xNote"))->isVisible());
+        delete rig.form;
     }
 
     void aLinuxVmFormIsValidOnlyWhenTheHostCanRunIt()
@@ -472,87 +611,158 @@ private Q_SLOTS:
         delete rig.form;
     }
 
-    void forceStopAndRemovalAskForConfirmationAndSayWhatTheyDo()
+    static bool openRows(RowView &rig)
     {
-        FakeDaemon daemon;
-        daemon.vmStopBehavior = QStringLiteral("ignore");
-        ContainersController controller;
-        controller.setSocketPath(daemon.socketPath());
-        controller.refresh();
-        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
-        QVERIFY(view);
-        host(window, view);
+        rig.controller.setSocketPath(rig.daemon.socketPath());
+        rig.controller.refresh();
+        if (!waitFor([&] { return rig.controller.model()->count() == 3; })) {
+            return false;
+        }
+        rig.view = qobject_cast<QQuickItem *>(create(rig.engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&rig.controller)}}));
+        if (!rig.view) {
+            return false;
+        }
+        host(rig.window, rig.view);
         QTest::qWait(100);
-        auto visibleOf = [&](const QString &name) {
-            QList<QQuickItem *> list;
-            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
-            return list;
-        };
-        // Every row shows the provider ID: the full UUID for a VM, the start of the container ID otherwise.
-        QStringList ids;
-        for (QQuickItem *item : allItems(view, QStringLiteral("idLabel"))) ids << item->property("text").toString();
-        QCOMPARE(ids, (QStringList{QStringLiteral("Container ") + QString(12, QLatin1Char('a')), QStringLiteral("Container ") + QString(12, QLatin1Char('b')), QStringLiteral("VM ID 11111111-2222-3333-4444-555555555555")}));
-        // Force stop exists only for the running VM.
-        QCOMPARE(visibleOf(QStringLiteral("forceStopButton")).size(), 1);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 1);
-        QVERIFY(visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
-        const int before = daemon.requests.size();
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QCOMPARE(visibleOf(QStringLiteral("confirmLabel")).size(), 0);
-        QCOMPARE(daemon.requests.size(), before); // cancelling asked the daemon for nothing
-        // Remove says the VM and its disks stay.
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("removeButton")).last(), "clicked"));
-        QTest::qWait(50);
-        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
-        QVERIFY2(text.contains(QStringLiteral("It is not deleted")) && text.contains(QStringLiteral("the VM and its disks stay where they are")), qPrintable(text));
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("cancelButton")).first(), "clicked"));
-        // Confirmed force stop powers the VM off for the execution the daemon reported.
-        QTest::qWait(50);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("forceStopButton")).first(), "clicked"));
-        QTest::qWait(50);
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("confirmButton")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")); }));
-        delete view;
+        return true;
     }
 
-    void deletingAContainerNeedsItsNameTypedAndNeverOffersVmDeletion()
+    static QList<QQuickItem *> visibleIn(QQuickItem *view, const QString &name)
     {
-        FakeDaemon daemon;
-        ContainersController controller;
-        controller.setSocketPath(daemon.socketPath());
-        controller.refresh();
-        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
-        QVERIFY(view);
-        host(window, view);
+        QList<QQuickItem *> list;
+        for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
+        return list;
+    }
+
+    // Opens More on the nth row (web, dev, win).
+    static void openMore(RowView &rig, int row)
+    {
+        QVERIFY(QMetaObject::invokeMethod(allItems(rig.view, QStringLiteral("moreButton")).at(row), "clicked"));
+        QTest::qWait(50);
+    }
+
+    void forceStopAsksOneQuestionCancelFirstThenReportsTheRealOutcome()
+    {
+        RowView rig;
+        rig.daemon.vmStopBehavior = QStringLiteral("ignore");
+        QVERIFY(openRows(rig));
+        // Rare actions are behind More: the row shows only the state changes, the viewers and More.
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 0);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("removeButton")).size(), 0);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("moreButton")).size(), 3);
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 1); // only the running VM
+        const int before = rig.daemon.requests.size();
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        // One question: what changes, the recommendation, Cancel on the left, the risky button on the right.
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("confirmLabel")).size(), 1);
+        QVERIFY(visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).first()->property("text").toString(), QStringLiteral("We recommend Cancel."));
+        QQuickItem *cancel = visibleIn(rig.view, QStringLiteral("cancelButton")).first();
+        QQuickItem *danger = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QVERIFY(cancel->mapToScene(QPointF(0, 0)).x() < danger->mapToScene(QPointF(0, 0)).x());
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("forceStopButton")).size(), 0); // the row's buttons make way for the question
+        QCOMPARE(rig.daemon.requests.size(), before);
+        // Cancel asks the daemon for nothing.
+        QVERIFY(QMetaObject::invokeMethod(cancel, "clicked"));
+        QTest::qWait(50);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("confirmLabel")).size(), 0);
+        QCOMPARE(rig.daemon.requests.size(), before);
+        // Confirmed: the daemon is asked for the execution it reported, and the line says what happened.
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("confirmButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return rig.controller.lastResult() == QStringLiteral("Windows: Stopped"); }));
+        QVERIFY(rig.daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")));
+        QCOMPARE(rig.controller.model()->data(rig.controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("shutoff"));
+        delete rig.view;
+    }
+
+    void aRefusedForceStopShowsItsReasonOnTheLineAndLeavesTheVmRunning()
+    {
+        RowView rig;
+        rig.daemon.forceStopFails = QStringLiteral("Libvirt could not force-stop the VM: domain is not running.");
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("forceStopButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("confirmButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return rig.controller.lastResultIsError(); }));
         QTest::qWait(100);
-        auto visibleOf = [&](const QString &name) {
-            QList<QQuickItem *> list;
-            for (QQuickItem *item : allItems(view, name)) if (item->isVisible()) list << item;
-            return list;
-        };
-        QCOMPARE(visibleOf(QStringLiteral("deleteButton")).size(), 2); // the two containers, not the VM
-        QVERIFY(QMetaObject::invokeMethod(visibleOf(QStringLiteral("deleteButton")).first(), "clicked"));
+        QQuickItem *line = allItems(rig.view, QStringLiteral("resultLabel")).first();
+        QVERIFY(line->isVisible());
+        QCOMPARE(line->property("text").toString(), QStringLiteral("Couldn't force stop Windows: domain is not running."));
+        QCOMPARE(rig.controller.model()->data(rig.controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("running"));
+        delete rig.view;
+    }
+
+    void removingAWorkloadSaysItIsNotDeletedAndAVmOffersItsOwnDelete()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteVmButton")).size(), 1);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteButton")).size(), 0);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("removeButton")).first(), "clicked"));
         QTest::qWait(50);
-        const QString text = visibleOf(QStringLiteral("confirmLabel")).first()->property("text").toString();
-        QVERIFY2(text.contains(QStringLiteral("Folders you shared with it are not touched")) && text.contains(QStringLiteral("Type its name to confirm")), qPrintable(text));
-        QQuickItem *confirm = visibleOf(QStringLiteral("confirmButton")).first();
+        const QString text = visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("It is not deleted")) && text.contains(QStringLiteral("the VM and its disks stay where they are")), qPrintable(text));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).size(), 0); // nothing is lost, so no warning
+        delete rig.view;
+    }
+
+    void deletingAVmKeepsItsDisksByDefaultAndNeedsTheNameToDeleteThem()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 2);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteVmButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Its disks are kept unless you choose to delete them below")));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("recommendLabel")).size(), 1);
+        QQuickItem *confirm = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QCOMPARE(confirm->property("text").toString(), QStringLiteral("Delete VM, keep its disks"));
+        QVERIFY(confirm->property("enabled").toBool());
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteNameField")).size(), 0);
+        // Choosing to delete the disks too asks for the name, and the button says what it will do.
+        visibleIn(rig.view, QStringLiteral("deleteDisksCheck")).first()->setProperty("checked", true);
+        QTest::qWait(50);
+        QCOMPARE(confirm->property("text").toString(), QStringLiteral("Delete VM and its disks"));
         QVERIFY(!confirm->property("enabled").toBool());
-        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("web"));
-        QTest::qWait(50);
-        QVERIFY(!confirm->property("enabled").toBool()); // case matters
-        visibleOf(QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Web"));
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Windows"));
         QTest::qWait(50);
         QVERIFY(confirm->property("enabled").toBool());
-        delete view;
+        // Cancel clears the choice, so the next time starts from keeping the disks again.
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("cancelButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteVmButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(!visibleIn(rig.view, QStringLiteral("deleteDisksCheck")).first()->property("checked").toBool());
+        delete rig.view;
+    }
+
+    void deletingAContainerNeedsItsNameTypedAndAVmNeverOffersContainerDeletion()
+    {
+        RowView rig;
+        QVERIFY(openRows(rig));
+        openMore(rig, 0);
+        openMore(rig, 1);
+        openMore(rig, 2);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("deleteButton")).size(), 2); // the two containers, not the VM
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("deleteButton")).first(), "clicked"));
+        QTest::qWait(50);
+        const QString text = visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString();
+        QVERIFY2(text.contains(QStringLiteral("Folders you shared with it are not touched")) && text.contains(QStringLiteral("Type its name to confirm")), qPrintable(text));
+        QQuickItem *confirm = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QVERIFY(!confirm->property("enabled").toBool());
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("web"));
+        QTest::qWait(50);
+        QVERIFY(!confirm->property("enabled").toBool()); // case matters
+        visibleIn(rig.view, QStringLiteral("deleteNameField")).first()->setProperty("text", QStringLiteral("Web"));
+        QTest::qWait(50);
+        QVERIFY(confirm->property("enabled").toBool());
+        delete rig.view;
     }
 
     void emulationShowsAPlainSlownessWarningAndNativeDoesNot()

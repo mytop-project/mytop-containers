@@ -2,6 +2,7 @@
 #include "FakeDaemon.h"
 
 #include <QSignalSpy>
+#include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -42,13 +43,31 @@ private:
         rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
         QFile file(rig.script);
         file.open(QIODevice::WriteOnly);
-        file.write(QByteArray("#!/bin/sh\necho \"$@\" >> \"$LAVENDER_TEST_LOG\"\ncase \"$1\" in\n"
-                              "discover) if [ -f \"$LAVENDER_TEST_DISCOVER\" ]; then cat \"$LAVENDER_TEST_DISCOVER\"; else echo '{\"backend\":\"LIBVIRT_QEMU_SESSION\",\"workloads\":[],\"truncated\":false}'; fi ;;\n"
-                              "unenroll) if [ -f \"$LAVENDER_TEST_UNENROLL_FAIL\" ]; then echo 'No such enrolled workload' >&2; exit 2; fi; echo '{}' ;;\n"
-                              "container-delete) if [ -f \"$LAVENDER_TEST_DELETE_REFUSE\" ]; then echo '{\"reasons\":[\"Stop the container first. It is running.\"]}'; exit 2; fi; echo '{\"compartmentId\":\"web\",\"containerId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notes\":[]}' ;;\n"
-                              "vm-define) echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
-                              "enroll) if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
-                              "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\nesac\n"));
+        qputenv("LAVENDER_TEST_VMDELETE_REFUSE", (rig.dir.path() + QStringLiteral("/vmdelete-refuse")).toUtf8());
+        file.write(R"SH(#!/bin/sh
+echo "$@" >> "$LAVENDER_TEST_LOG"
+case "$1" in
+discover)
+  if [ -f "$LAVENDER_TEST_DISCOVER" ]; then cat "$LAVENDER_TEST_DISCOVER"; else echo '{"backend":"LIBVIRT_QEMU_SESSION","workloads":[],"truncated":false}'; fi ;;
+unenroll)
+  if [ -f "$LAVENDER_TEST_UNENROLL_FAIL" ]; then echo 'No such enrolled workload' >&2; exit 2; fi
+  echo '{}' ;;
+container-delete)
+  if [ -f "$LAVENDER_TEST_DELETE_REFUSE" ]; then echo '{"reasons":["Stop the container first. It is running."]}'; exit 2; fi
+  echo '{"compartmentId":"web","containerId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","notes":[]}' ;;
+vm-delete)
+  if [ -f "$LAVENDER_TEST_VMDELETE_REFUSE" ]; then echo '{"reasons":["Stop the VM first. It is running."]}'; exit 2; fi
+  case "$*" in
+    *--delete-disks*) echo '{"compartmentId":"vm1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","deletedDisks":["/d/vm1.qcow2"],"keptDisks":["/elsewhere/other.qcow2"]}' ;;
+    *) echo '{"compartmentId":"vm1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","deletedDisks":[],"keptDisks":["/d/vm1.qcow2"]}' ;;
+  esac ;;
+vm-define)
+  echo '{"type":"defined","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","createdDisks":["/d/vm1.qcow2"]}' ;;
+enroll)
+  if [ -f "$LAVENDER_TEST_ENROLL_FAIL" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi
+  echo '{"compartmentId":"vm1","instanceId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}' ;;
+esac
+)SH");
         file.close();
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     }
@@ -270,7 +289,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         controller.perform(QStringLiteral("web"), QStringLiteral("pause"));
         QVERIFY(controller.lastResult().startsWith(QStringLiteral("Pausing")));
-        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("done")); }));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Paused Web"); }));
         QVERIFY(!controller.lastResultIsError());
         daemon.failingId = QStringLiteral("dev");
         controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
@@ -384,7 +403,7 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
         QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
-        QVERIFY2(controller.lastResult().contains(QStringLiteral("did not take effect (it is running)")), qPrintable(controller.lastResult()));
+        QVERIFY2(controller.lastResult() == QStringLiteral("Couldn't stop Web: it did not take effect (it is running)"), qPrintable(controller.lastResult()));
     }
 
     void aVmIsDefinedEnrolledAndListedAsThreeSeparateOutcomes()
@@ -662,7 +681,7 @@ private Q_SLOTS:
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         controller.perform(QStringLiteral("web"), QStringLiteral("stop"));
-        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("done (now exited)")); }));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Stopped Web"); }));
         QVERIFY(feedbackOf(controller, 0).isEmpty());
     }
 
@@ -678,7 +697,7 @@ private Q_SLOTS:
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
         controller.unenroll(QStringLiteral("vm1"));
-        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("removed from the list")); }));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Removed Vm1 from the list")); }));
         QVERIFY(!controller.lastResultIsError());
         QVERIFY(controller.lastResult().contains(QStringLiteral("The VM and its disks were not deleted.")));
         QVERIFY(loggedLines(rig).contains(QStringLiteral("unenroll vm1 LIBVIRT_QEMU_SESSION ") + Uuid()));
@@ -867,6 +886,113 @@ private Q_SLOTS:
         QCOMPARE(ContainersController::plainClause(QStringLiteral("no such container ") + QString(64, QLatin1Char('a'))), generic);
         QCOMPARE(ContainersController::plainClause(QStringLiteral("Traceback (most recent call last):\n  File x.py")), generic);
         QCOMPARE(ContainersController::plainClause(QString(500, QLatin1Char('x'))), generic);
+    }
+
+    void startAndStopAreAcknowledgedInThePastTenseAndFailuresSayWhatFailedAndWhy()
+    {
+        FakeDaemon daemon;
+        daemon.failingId = QStringLiteral("dev");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("pause"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Paused Web"); }));
+        controller.perform(QStringLiteral("web"), QStringLiteral("resume"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Resumed Web"); }));
+        controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Couldn't start Dev: podman: boom"));
+        QVERIFY(!controller.lastResult().endsWith(QLatin1Char('.')) || controller.lastResult().contains(QStringLiteral("boom")));
+        // Libvirt's own words are shown, without the lead that repeats what the line already says.
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("Libvirt could not start the VM: UNIX socket path too long.")), QStringLiteral("UNIX socket path too long."));
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("Libvirt could not activate the enrolled VM: x")), QStringLiteral("x"));
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("Unmet guarantee: SEPARATE_KERNEL.")), QStringLiteral("Unmet guarantee: SEPARATE_KERNEL."));
+    }
+
+    void aForceStopFailureIsShownWithItsReasonAndASuccessEndsAsStopped()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopBehavior = QStringLiteral("ignore");
+        daemon.forceStopFails = QStringLiteral("Libvirt could not force-stop the VM: domain is not running.");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.forceStop(QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Couldn't force stop Windows: domain is not running."));
+        QCOMPARE(controller.model()->data(controller.model()->index(2, 0), WorkloadModel::WorkloadStateRole).toString(), QStringLiteral("running"));
+        daemon.forceStopFails.clear();
+        controller.forceStop(QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Windows: Stopped"); }));
+    }
+
+    void deletingAVmKeepsItsDisksUnlessTheNameIsTypedForThem()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+        // Deleting the disks too needs the exact name; nothing runs without it.
+        controller.deleteVm(QStringLiteral("vm1"), true, QStringLiteral("vm1"));
+        QVERIFY(controller.lastResultIsError());
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-delete")), 0);
+        // The default keeps them.
+        controller.deleteVm(QStringLiteral("vm1"), false, QString());
+        QVERIFY(waitFor([&] { return controller.lastResult().startsWith(QStringLiteral("Deleted Vm1")); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Deleted Vm1. 1 disk file kept"));
+        QVERIFY(loggedLines(rig).contains(QStringLiteral("vm-delete vm1 ") + Uuid()));
+        // And with the name typed, disks are deleted and the ones outside the page's folder are reported as kept.
+        controller.deleteVm(QStringLiteral("vm1"), true, QStringLiteral("Vm1"));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("and 1 disk file")); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Deleted Vm1 and 1 disk file. 1 disk file kept"));
+        QVERIFY(loggedLines(rig).contains(QStringLiteral("vm-delete vm1 ") + Uuid() + QStringLiteral(" --delete-disks")));
+        // A container is never deleted through the VM path.
+        controller.deleteVm(QStringLiteral("web"), false, QString());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("not a virtual machine")));
+    }
+
+    void aRefusedVmDeleteSaysWhy()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        QFile(rig.dir.path() + QStringLiteral("/vmdelete-refuse")).open(QIODevice::WriteOnly);
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload(QStringLiteral("vm1"), QStringLiteral("Vm1"), QStringLiteral("LIBVIRT_QEMU_SESSION"), Uuid(), QStringLiteral("shutoff")));
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 4; }));
+        controller.deleteVm(QStringLiteral("vm1"), false, QString());
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Couldn't delete Vm1: Stop the VM first. It is running."));
+        QCOMPARE(controller.model()->count(), 4);
+    }
+
+    void theFolderForANewDiskIsMadeBeforeTheVmIsDefined()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        const QString folder = rig.dir.path() + QStringLiteral("/data/lavender-containers/disks");
+        QVERIFY(!QDir(folder).exists());
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"disks\":[{\"path\":\"") + folder + QStringLiteral("/vm1.qcow2\",\"createSizeGiB\":1}]}"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(QDir(folder).exists());
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
     }
 
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()

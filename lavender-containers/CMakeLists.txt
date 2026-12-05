@@ -77,3 +77,5 @@ foreach(name tst_controller tst_views)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES ENVIRONMENT "${LAVENDER_TEST_ENV}" TIMEOUT 120)
 endforeach()
+# The specs the forms build are compared with this file, which the daemon's own tests decode with the real VmSpec and IntegratedSpec.
+target_compile_definitions(tst_views PRIVATE SPEC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/spec-fixtures.json")
