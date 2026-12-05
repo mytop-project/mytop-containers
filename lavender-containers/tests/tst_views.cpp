@@ -5,6 +5,8 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QDir>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFile>
 #include <QJSValue>
 #include <QTemporaryDir>
@@ -75,6 +77,12 @@ private:
         }
         return found;
     }
+
+    struct Step {
+        QString field;
+        QString property;
+        QVariant value;
+    };
 
     // A VM form on a controller that has already read the fake host's capabilities.
     struct FormRig {
@@ -265,6 +273,128 @@ private Q_SLOTS:
             list << item->property("text").toString();
         }
         return list.join(QLatin1Char('\n'));
+    }
+
+    static QJsonObject fixtures(const QString &group)
+    {
+        QFile file(QStringLiteral(SPEC_FIXTURES));
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        return QJsonDocument::fromJson(file.readAll()).object().value(group).toObject();
+    }
+
+    // The form is driven exactly as a person would, and what it sends is compared with a spec the daemon's own tests decode with
+    // the real Kotlin classes (SpecFixturesTest). A name the daemon would not accept fails here, not on a user's machine.
+    void everyVmChoiceSendsASpecTheRealDaemonDecodes()
+    {
+        qputenv("XDG_DATA_HOME", "/data");
+        qputenv("XDG_RUNTIME_DIR", "/run/user/1000");
+        const QJsonObject expected = fixtures(QStringLiteral("vm"));
+        QVERIFY2(!expected.isEmpty(), "spec-fixtures.json is missing");
+        const QString name = QStringLiteral("vmNameField");
+        const QList<QPair<QString, QList<Step>>> scenarios = {
+            {QStringLiteral("linux-x86_64-kvm-uefi-spice-user"), {{name, QStringLiteral("text"), QStringLiteral("t")}}},
+            {QStringLiteral("linux-aarch64-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-riscv64-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-ppc64le-emulated"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 3}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-s390x-emulated-no-display"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 4}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-x86_64-bios"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("firmwareBox"), QStringLiteral("currentIndex"), 0}}},
+            {QStringLiteral("linux-x86_64-secure-boot"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("firmwareBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("linux-vnc"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("displayBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-no-display"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("displayBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("linux-no-network"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 1}}},
+            {QStringLiteral("linux-bridge"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("bridgeField"), QStringLiteral("text"), QStringLiteral("virbr0")}}},
+            {QStringLiteral("linux-aarch64-installer-on-usb"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("archBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("accelBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/arm.iso")}}},
+            {QStringLiteral("linux-x86_64-everything-advanced"), {{name, QStringLiteral("text"), QStringLiteral("t")}, {QStringLiteral("vmDiskField"), QStringLiteral("text"), QStringLiteral("8")},
+                {QStringLiteral("advancedCheck"), QStringLiteral("checked"), true}, {QStringLiteral("machineBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmFoldersArea"), QStringLiteral("text"), QStringLiteral("/srv/data")},
+                {QStringLiteral("vmWritableCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmAudioCheck"), QStringLiteral("checked"), true}, {QStringLiteral("pinningField"), QStringLiteral("text"), QStringLiteral("0,1")},
+                {QStringLiteral("hugepagesCheck"), QStringLiteral("checked"), true}, {QStringLiteral("iothreadsCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/x.iso")}}},
+            {QStringLiteral("windows-11"), {{name, QStringLiteral("text"), QStringLiteral("w")}, {QStringLiteral("guestBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/win.iso")},
+                {QStringLiteral("vmDriversField"), QStringLiteral("text"), QStringLiteral("/iso/virtio-win.iso")}}},
+        };
+        QCOMPARE(scenarios.size(), expected.size()); // every fixture is driven, and every driven scenario has a fixture
+        for (const auto &scenario : scenarios) {
+            QVERIFY2(expected.contains(scenario.first), qPrintable(scenario.first));
+            FormRig rig;
+            QVERIFY(openForm(rig));
+            for (const Step &step : scenario.second) {
+                QQuickItem *item = field(rig, step.field);
+                QVERIFY2(item, qPrintable(step.field));
+                item->setProperty(step.property.toUtf8().constData(), step.value);
+                QTest::qWait(20);
+            }
+            QTest::qWait(30);
+            const QJsonObject built = QJsonObject::fromVariantMap(toMap(rig.form->property("spec")));
+            QVERIFY2(built == expected.value(scenario.first).toObject(),
+                     qPrintable(scenario.first + QStringLiteral("\nbuilt:    ") + QString::fromUtf8(QJsonDocument(built).toJson(QJsonDocument::Compact))
+                                + QStringLiteral("\nexpected: ") + QString::fromUtf8(QJsonDocument(expected.value(scenario.first).toObject()).toJson(QJsonDocument::Compact))));
+            delete rig.form;
+        }
+    }
+
+    void everyContainerChoiceSendsASpecTheRealDaemonDecodes()
+    {
+        const QJsonObject expected = fixtures(QStringLiteral("container"));
+        QVERIFY2(!expected.isEmpty(), "spec-fixtures.json is missing");
+        const QList<QPair<QString, QList<Step>>> scenarios = {
+            {QStringLiteral("default"), {}},
+            {QStringLiteral("pull-home-ro-dri-host-network"), {{QStringLiteral("pullCheck"), QStringLiteral("checked"), true}, {QStringLiteral("homeBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 1},
+                {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("displayCheck"), QStringLiteral("checked"), true}, {QStringLiteral("audioCheck"), QStringLiteral("checked"), true}}},
+            {QStringLiteral("home-rw-nvidia-no-network"), {{QStringLiteral("homeBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 2}, {QStringLiteral("networkBox"), QStringLiteral("currentIndex"), 2}}},
+            {QStringLiteral("dri-and-nvidia-limits-folders"), {{QStringLiteral("gpuBox"), QStringLiteral("currentIndex"), 3}, {QStringLiteral("memoryField"), QStringLiteral("text"), QStringLiteral("2048")},
+                {QStringLiteral("cpusField"), QStringLiteral("text"), QStringLiteral("1.5")}, {QStringLiteral("foldersArea"), QStringLiteral("text"), QStringLiteral("/srv/data\n/home/u/src")}}},
+        };
+        QCOMPARE(scenarios.size(), expected.size());
+        for (const auto &scenario : scenarios) {
+            QVERIFY2(expected.contains(scenario.first), qPrintable(scenario.first));
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *form = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateContainerForm {}"));
+            QVERIFY(form);
+            host(window, form);
+            auto find = [&](const QString &name) { const auto items = allItems(form, name); return items.isEmpty() ? nullptr : items.first(); };
+            QVERIFY(find(QStringLiteral("nameField")));
+            find(QStringLiteral("nameField"))->setProperty("text", QStringLiteral("c"));
+            find(QStringLiteral("imageField"))->setProperty("text", QStringLiteral("fedora:latest"));
+            for (const Step &step : scenario.second) {
+                QQuickItem *item = find(step.field);
+                QVERIFY2(item, qPrintable(step.field));
+                item->setProperty(step.property.toUtf8().constData(), step.value);
+                QTest::qWait(20);
+            }
+            QTest::qWait(30);
+            const QJsonObject built = QJsonObject::fromVariantMap(toMap(form->property("spec")));
+            QVERIFY2(built == expected.value(scenario.first).toObject(),
+                     qPrintable(scenario.first + QStringLiteral("\nbuilt:    ") + QString::fromUtf8(QJsonDocument(built).toJson(QJsonDocument::Compact))
+                                + QStringLiteral("\nexpected: ") + QString::fromUtf8(QJsonDocument(expected.value(scenario.first).toObject()).toJson(QJsonDocument::Compact))));
+            delete form;
+        }
+    }
+
+    void rulesTheDaemonEnforcesPerArchitectureAreShownBeforeSubmit()
+    {
+        FormRig rig;
+        QVERIFY(openForm(rig));
+        field(rig, QStringLiteral("vmNameField"))->setProperty("text", QStringLiteral("t"));
+        field(rig, QStringLiteral("vmDiskField"))->setProperty("text", QStringLiteral("2"));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("accelBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 0);
+        QTest::qWait(50);
+        QVERIFY2(problems(rig).contains(QStringLiteral("ARM 64 guests boot through UEFI")), qPrintable(problems(rig)));
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 2);
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("Secure Boot is offered on x86-64 only")));
+        field(rig, QStringLiteral("archBox"))->setProperty("currentIndex", 4);
+        field(rig, QStringLiteral("firmwareBox"))->setProperty("currentIndex", 1);
+        field(rig, QStringLiteral("vmAudioCheck"))->setProperty("checked", true);
+        field(rig, QStringLiteral("vmMediaField"))->setProperty("text", QStringLiteral("/iso/z.iso"));
+        QTest::qWait(50);
+        QVERIFY(problems(rig).contains(QStringLiteral("IBM Z guests have no sound device")));
+        QVERIFY(problems(rig).contains(QStringLiteral("no USB or SATA bus for an installer image")));
+        QVERIFY(field(rig, QStringLiteral("s390xNote"))->isVisible());
+        delete rig.form;
     }
 
     void aLinuxVmFormIsValidOnlyWhenTheHostCanRunIt()
