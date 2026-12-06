@@ -62,6 +62,17 @@ grep -Fx 'ExecStart=%{_bindir}/%{name} --listen %%t/mytop-container-agent/agent.
 grep -Fx 'RuntimeDirectory=mytop-container-agent' %{buildroot}%{_userunitdir}/%{name}.service
 grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
 
+%post
+%systemd_user_post %{name}.service
+# Mark from the new RPM so the first upgrade from a package without an
+# uninstall scriptlet also restarts running agents at transaction end.
+if [ "$1" -gt 1 ] && [ -x "%{_systemd_util_dir}/systemd-update-helper" ]; then
+    %{_systemd_util_dir}/systemd-update-helper mark-restart-user-units %{name}.service || :
+fi
+
+%preun
+%systemd_user_preun %{name}.service
+
 %files
 %license LICENSE
 %{_bindir}/%{name}
