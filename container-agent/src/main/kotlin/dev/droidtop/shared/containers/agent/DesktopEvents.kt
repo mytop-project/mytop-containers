@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CompartmentBackend
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -25,30 +26,46 @@ internal data class JournalRead(val cursor: Long, val reset: Boolean, val events
 internal class DesktopEventJournal(private val capacity: Int = 256) {
     private val events = ArrayDeque<DesktopEvent>()
     private var last = -1L
-    private var known: Map<String, Pair<String, String?>>? = null
+    private data class Observation(
+        val name: String,
+        val kind: CompartmentBackend,
+        val instanceId: String,
+        val state: String?,
+    ) {
+        fun matchesInstance(other: Observation): Boolean =
+            kind == other.kind && instanceId == other.instanceId
+    }
+
+    private var known: Map<String, Observation>? = null
 
     @Synchronized
     fun observe(workloads: List<DesktopWorkload>) {
         val before = known
         val after = workloads.associate {
             val observedState = it.state?.takeUnless { state -> state == DESKTOP_STATE_UNAVAILABLE }
-            it.id to (it.name to observedState)
+            it.id to Observation(it.name, it.kind, it.instanceId, observedState)
         }
         if (before != null) {
             for ((id, now) in after) {
                 val was = before[id]
                 if (was == null) {
-                    add(id, now.first, DesktopEventKind.APPEARED, null, now.second, null)
-                } else if (was.second != null && now.second != null && was.second != now.second) {
-                    add(id, now.first, DesktopEventKind.STATE_CHANGED, was.second, now.second, null)
+                    add(id, now.name, DesktopEventKind.APPEARED, null, now.state, null)
+                } else if (!now.matchesInstance(was)) {
+                    add(id, was.name, DesktopEventKind.REMOVED, was.state, null, null)
+                    add(id, now.name, DesktopEventKind.APPEARED, null, now.state, null)
+                } else if (was.state != null && now.state != null && was.state != now.state) {
+                    add(id, now.name, DesktopEventKind.STATE_CHANGED, was.state, now.state, null)
                 }
             }
             for ((id, was) in before) {
-                if (id !in after) add(id, was.first, DesktopEventKind.REMOVED, was.second, null, null)
+                if (id !in after) add(id, was.name, DesktopEventKind.REMOVED, was.state, null, null)
             }
         }
-        // Keep the last known state through an observation gap.
-        known = after.mapValues { (id, now) -> if (now.second == null) now.first to before?.get(id)?.second else now }
+        // Keep the last known state through a gap only for the same runtime instance.
+        known = after.mapValues { (id, now) ->
+            val previous = before?.get(id)?.takeIf(now::matchesInstance)
+            now.copy(state = now.state ?: previous?.state)
+        }
     }
 
     @Synchronized

@@ -57,7 +57,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply {
         if (request !is EngineRequest.Stop) return super.execute(request)
         return withRuntimeOperation({ ContainerLifecycleReply.Failed(it) }) {
-            executeOperation(request).also(::invalidateAfterStop)
+            confirmedShutdown(executeOperation(request))
         }
     }
 
@@ -91,20 +91,38 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         executeRuntimeOperation(operation, providerCommand(operation, requirements, observed.domainId), { code ->
             when {
                 code == EXECUTION_CHANGED_EXIT -> ContainerLifecycleReply.Unavailable(EXECUTION_CHANGED)
+                operation == "stop" && code == SHUTDOWN_UNCONFIRMED_EXIT -> shutdownUnconfirmed()
+                operation == "stop" && code == SHUTDOWN_CRASHED_EXIT -> shutdownCrashed()
                 operation == "resume" -> activationFailure(code)
                 else -> ContainerLifecycleReply.Failed(
                     failureWithReason("Libvirt could not $operation the VM", lastProviderText, "Libvirt could not $operation the selected VM. Refresh its status."),
                     code,
                 )
             }
-        }).also { reply ->
-            if (operation == "stop" || operation == "force-stop") invalidateAfterStop(reply)
+        }).let { reply ->
+            when (operation) {
+                "stop" -> confirmedShutdown(reply)
+                "force-stop" -> reply.also(::invalidateAfterStop)
+                else -> reply
+            }
         }
     }
 
     private fun invalidateAfterStop(reply: ContainerLifecycleReply) {
         if (reply is ContainerLifecycleReply.Completed) executionObserver.invalidateActivation()
     }
+
+    private fun confirmedShutdown(reply: ContainerLifecycleReply): ContainerLifecycleReply {
+        if (reply !is ContainerLifecycleReply.Completed) return reply
+        invalidateAfterStop(reply)
+        return reply.copy(state = "shutoff")
+    }
+
+    private fun shutdownUnconfirmed(): ContainerLifecycleReply =
+        ContainerLifecycleReply.Failed("Shutdown was requested, but the VM did not confirm it stopped. Refresh its status.")
+
+    private fun shutdownCrashed(): ContainerLifecycleReply =
+        ContainerLifecycleReply.Failed("The VM crashed before a clean shutdown could be confirmed. Refresh its status.")
 
     fun previewDisplay(
         compartmentId: String,
@@ -188,7 +206,9 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     override fun failedOperation(request: EngineRequest.Lifecycle, code: Int): ContainerLifecycleReply =
         when {
             request is EngineRequest.Start -> activationFailure(code)
-            request is EngineRequest.Stop && code == NOT_STOPPABLE_EXIT -> ContainerLifecycleReply.Unavailable(
+            request is EngineRequest.Stop && code == SHUTDOWN_UNCONFIRMED_EXIT -> shutdownUnconfirmed()
+            request is EngineRequest.Stop && code == SHUTDOWN_CRASHED_EXIT -> shutdownCrashed()
+            request is EngineRequest.Stop && (code == NOT_STOPPABLE_EXIT || code == EXECUTION_CHANGED_EXIT) -> ContainerLifecycleReply.Unavailable(
                 "The enrolled VM is no longer active or its execution changed. Refresh its status.",
             )
             else -> super.failedOperation(request, code)
@@ -224,7 +244,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         "The libvirt QEMU session operation failed. Check that python3-libvirt is installed, the service user can open qemu:///session, and the domain UUID exists",
     )
 
-    private companion object {
+    internal companion object {
         const val KERNEL_REQUIREMENT_EXIT = 77
         const val HOST_FILESYSTEM_EXIT = 78
         const val FILE_MEDIATION_UNVERIFIED_EXIT = 79
@@ -233,9 +253,12 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         const val NOT_PAUSABLE_EXIT = 82
         const val NOT_STOPPABLE_EXIT = 83
         const val LIBVIRT_ERROR_EXIT = 85
+        const val SHUTDOWN_CRASHED_EXIT = 86
+        const val SHUTDOWN_UNCONFIRMED_EXIT = 87
 
         val LIFECYCLE = libvirtDomainStates + """
             import sys
+            import time
             import xml.etree.ElementTree as xml
 
             def domain_configuration(connection, domain, *, inactive):
@@ -333,11 +356,27 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                     current.suspend()
                 elif operation in ("stop", "force-stop"):
                     current = same_active_domain(connection, domain_uuid, domain, $NOT_STOPPABLE_EXIT)
-                    if operation == "stop":
-                        current.shutdown()
-                    else:
-                        # Power off without the guest's help, for a guest that ignores the shutdown request.
+                    if operation == "force-stop":
                         current.destroy()
+                    else:
+                        active_id = current.ID()
+                        current.shutdown()
+                        deadline = time.monotonic() + 15
+                        while True:
+                            current = connection.lookupByUUIDString(domain_uuid)
+                            if current.UUIDString() != domain_uuid:
+                                sys.exit($EXECUTION_CHANGED_EXIT)
+                            active = current.isActive()
+                            if active and current.ID() != active_id:
+                                sys.exit($EXECUTION_CHANGED_EXIT)
+                            state = current.state()[0]
+                            if state == libvirt.VIR_DOMAIN_CRASHED:
+                                sys.exit($SHUTDOWN_CRASHED_EXIT)
+                            if state == libvirt.VIR_DOMAIN_SHUTOFF and not active and not current.isActive():
+                                break
+                            if time.monotonic() >= deadline:
+                                sys.exit($SHUTDOWN_UNCONFIRMED_EXIT)
+                            time.sleep(0.25)
                 elif operation == "inspect":
                     active = domain.isActive()
                     active_id = domain.ID() if active else None
@@ -362,7 +401,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
                 else:
                     raise ValueError("Unsupported lifecycle operation")
             except libvirt.libvirtError as error:
-                if expected_domain_id != "-" and error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
+                if (operation == "stop" or expected_domain_id != "-") and error.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN:
                     sys.exit($EXECUTION_CHANGED_EXIT)
                 if operation != "inspect":
                     # Libvirt's own message, for the person; the exit code says only that it failed.

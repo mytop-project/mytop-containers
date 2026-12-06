@@ -123,6 +123,22 @@ class DesktopApiTest {
     }
 
     @Test
+    fun aReplacementDoesNotInheritThePreviousInstanceState() {
+        val journal = DesktopEventJournal()
+        journal.observe(listOf(workload("a", "running")))
+        val replacement = workload("a", DESKTOP_STATE_UNAVAILABLE).copy(instanceId = integratedId)
+        journal.observe(listOf(replacement))
+        val replaced = journal.read(0)
+        assertEquals(listOf(DesktopEventKind.REMOVED, DesktopEventKind.APPEARED), replaced.events.map { it.kind })
+        journal.observe(listOf(replacement.copy(state = "exited")))
+        assertTrue(journal.read(replaced.cursor).events.isEmpty())
+        journal.observe(listOf(replacement.copy(state = "running")))
+        val transition = journal.read(replaced.cursor).events.single()
+        assertEquals("exited", transition.from)
+        assertEquals("running", transition.to)
+    }
+
+    @Test
     fun anObservationGapProducesNoEventAndKeepsTheLastKnownState() {
         val journal = DesktopEventJournal()
         journal.observe(listOf(workload("a", "running")))
