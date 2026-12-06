@@ -143,3 +143,5 @@ the execution the daemon reported, and is refused without one. `desktop-snapshot
 paused, suspended, blocked or shutting-down domain. The UI asks for confirmation first and says unsaved guest work is lost.
 Stop keeps the observed-state wording: Shutdown requested, Shutting down, Stopped only when seen shut off, Shutdown not confirmed after the timeout
 (90 seconds by default, with a hint to use Force stop).
+
+For libvirt VMs, the daemon waits up to 15 seconds after requesting graceful shutdown. A completed reply has state `shutoff` only after the enrolled domain was observed inactive and shut off. A timeout or a crash returns a failure, and a replaced or missing execution is reported as unavailable. Force stop remains a separate operation and requires the observed execution ID. The desktop event journal starts a new history when a workload ID has been reused for a different runtime instance.
