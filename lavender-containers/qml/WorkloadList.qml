@@ -34,6 +34,9 @@ ListView {
         // Which question the row is asking ("force", "remove", "delete", "deleteVm"), and whether the rarer actions are showing.
         property string confirming: ""
         property bool more: false
+        // The result line's Force stop button asks this row's question, the same one More > Force stop opens.
+        readonly property bool forceAsked: !!list.controller && list.controller.forceStopAsked === row.workloadId
+        onForceAskedChanged: if (forceAsked) { row.more = true; row.confirming = "force"; list.controller.clearForceStopAsked() }
         onConfirmingChanged: if (confirming !== "") list.positionViewAtIndex(index, ListView.Contain)
         required property string feedback
         required property string kind

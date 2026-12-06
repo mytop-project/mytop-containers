@@ -30,13 +30,50 @@ Rectangle {
                      : "Showing the last known state. " + (view.controller.error.length > 0 ? view.controller.error : "Waiting for the container service."))
                   : ""
         }
-        Label {
-            objectName: "resultLabel"
-            visible: !!view.controller && view.controller.lastResult.length > 0
+        Column {
             width: parent.width
-            wrapMode: Text.Wrap
-            color: !!view.controller && view.controller.lastResultIsError ? LavenderPalette.danger : LavenderPalette.textMuted
-            text: view.controller ? view.controller.lastResult : ""
+            visible: !!view.controller && view.controller.lastResult.length > 0
+            spacing: LavenderPalette.spacing / 2
+            Label {
+                objectName: "resultLabel"
+                width: parent.width
+                wrapMode: Text.Wrap
+                color: !!view.controller && view.controller.lastResultIsError ? LavenderPalette.danger : LavenderPalette.textMuted
+                text: view.controller ? view.controller.lastResult : ""
+            }
+            // What can be done about it, and the exact reason on request.
+            Flow {
+                width: parent.width
+                spacing: LavenderPalette.spacing / 2
+                visible: !!view.controller && (view.controller.lastResultAction.length > 0 || view.controller.lastResultDetail.length > 0)
+                Button {
+                    objectName: "resultActionButton"
+                    visible: !!view.controller && view.controller.lastResultAction === "forceStop"
+                    text: "Force stop"
+                    onClicked: view.controller.askForceStop()
+                }
+                Button {
+                    objectName: "resultDetailsButton"
+                    visible: !!view.controller && view.controller.lastResultDetail.length > 0
+                    text: details.visible ? "Hide details" : "Details"
+                    onClicked: details.visible = !details.visible
+                }
+            }
+            Label {
+                id: details
+                objectName: "resultDetailLabel"
+                visible: false
+                width: parent.width
+                wrapMode: Text.Wrap
+                color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+                text: view.controller ? view.controller.lastResultDetail : ""
+            }
+            Connections {
+                target: view.controller
+                // A new result closes the old result's details.
+                function onLastResultChanged() { details.visible = false }
+            }
         }
         Label {
             objectName: "emptyLabel"

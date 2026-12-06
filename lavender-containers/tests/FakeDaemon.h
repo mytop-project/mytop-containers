@@ -28,6 +28,8 @@ public:
     QString stuckId;
     /// When set, compartment-force-stop answers failed with this reason and changes nothing.
     QString forceStopFails;
+    /// When set, a VM stop answers failed with this reason (as when the guest ignores the request).
+    QString vmStopFails;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
     /// What libvirt's domain capabilities say, for the form's evidence: all true by default.

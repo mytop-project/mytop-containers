@@ -914,6 +914,39 @@ private Q_SLOTS:
         delete rig.view;
     }
 
+    void aStopTheGuestIgnoresShowsForceStopOnTheResultLineAndOpensTheQuestion()
+    {
+        RowView rig;
+        rig.daemon.vmStopFails = QStringLiteral("Shutdown was requested, but the VM did not confirm it stopped. Refresh its status.");
+        QVERIFY(openRows(rig));
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("stopButton")).last(), "clicked"));
+        QVERIFY(waitFor([&] { return rig.controller.lastResultIsError(); }));
+        QTest::qWait(150);
+        QCOMPARE(allItems(rig.view, QStringLiteral("resultLabel")).first()->property("text").toString(), QStringLiteral("Couldn't stop Windows. It didn't shut down."));
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("resultActionButton")).size(), 1);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("resultActionButton")).first()->property("text").toString(), QStringLiteral("Force stop"));
+        // The reason is under Details, closed until asked for.
+        QVERIFY(!allItems(rig.view, QStringLiteral("resultDetailLabel")).first()->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("resultDetailsButton")).first(), "clicked"));
+        QTest::qWait(50);
+        QVERIFY(allItems(rig.view, QStringLiteral("resultDetailLabel")).first()->property("text").toString().contains(QStringLiteral("did not confirm it stopped")));
+        QVERIFY(allItems(rig.view, QStringLiteral("resultDetailLabel")).first()->isVisible());
+        // The button leads to the existing one-question confirm on that row, with Cancel first.
+        const int before = rig.daemon.requests.size();
+        QVERIFY(QMetaObject::invokeMethod(visibleIn(rig.view, QStringLiteral("resultActionButton")).first(), "clicked"));
+        QTest::qWait(100);
+        QCOMPARE(visibleIn(rig.view, QStringLiteral("confirmLabel")).size(), 1);
+        QVERIFY(visibleIn(rig.view, QStringLiteral("confirmLabel")).first()->property("text").toString().contains(QStringLiteral("Unsaved work in the guest is lost")));
+        QQuickItem *cancel = visibleIn(rig.view, QStringLiteral("cancelButton")).first();
+        QQuickItem *danger = visibleIn(rig.view, QStringLiteral("confirmButton")).first();
+        QVERIFY(cancel->mapToScene(QPointF(0, 0)).x() < danger->mapToScene(QPointF(0, 0)).x());
+        QCOMPARE(rig.daemon.requests.size(), before); // nothing is sent until the question is answered
+        // Confirming powers it off.
+        QVERIFY(QMetaObject::invokeMethod(danger, "clicked"));
+        QVERIFY(waitFor([&] { return rig.daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-force-stop win")); }));
+        delete rig.view;
+    }
+
     void aRefusedForceStopShowsItsReasonOnTheLineAndLeavesTheVmRunning()
     {
         RowView rig;

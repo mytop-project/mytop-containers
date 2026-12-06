@@ -1030,6 +1030,44 @@ private Q_SLOTS:
         QCOMPARE(order, (QStringList{QStringLiteral("web"), QStringLiteral("win"), QStringLiteral("extra")}));
     }
 
+    void aStopTheGuestIgnoresOffersForceStopInsteadOfTellingThePersonToRefresh()
+    {
+        FakeDaemon daemon;
+        daemon.vmStopFails = QStringLiteral("Shutdown was requested, but the VM did not confirm it stopped. Refresh its status.");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("win"), QStringLiteral("stop"));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError(); }));
+        QCOMPARE(controller.lastResult(), QStringLiteral("Couldn't stop Windows. It didn't shut down."));
+        QCOMPARE(controller.lastResultAction(), QStringLiteral("forceStop"));
+        QCOMPARE(controller.lastResultWorkload(), QStringLiteral("win"));
+        // The exact reason stays available, and still says what the daemon said.
+        QVERIFY(controller.lastResultDetail().contains(QStringLiteral("did not confirm it stopped")));
+        QVERIFY(!controller.lastResult().contains(QStringLiteral("Refresh")));
+        // The button asks the same question More > Force stop does.
+        QSignalSpy asked(&controller, &ContainersController::forceStopAskedChanged);
+        controller.askForceStop();
+        QCOMPARE(asked.count(), 1);
+        QCOMPARE(controller.forceStopAsked(), QStringLiteral("win"));
+        controller.clearForceStopAsked();
+        QVERIFY(controller.forceStopAsked().isEmpty());
+        // The next result clears the offer.
+        controller.perform(QStringLiteral("web"), QStringLiteral("pause"));
+        QVERIFY(waitFor([&] { return controller.lastResult() == QStringLiteral("Paused Web"); }));
+        QVERIFY(controller.lastResultAction().isEmpty() && controller.lastResultDetail().isEmpty());
+        controller.askForceStop();
+        QVERIFY(controller.forceStopAsked().isEmpty());
+    }
+
+    void instructionsToRefreshAreNeverShownAsAReason()
+    {
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("The enrolled VM is no longer active. Refresh its status.")), QStringLiteral("The enrolled VM is no longer active."));
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("The selected execution has changed. Refresh the compartment state.")), QStringLiteral("The selected execution has changed."));
+        QCOMPARE(ContainersController::reasonWithoutLead(QStringLiteral("Disk is full.")), QStringLiteral("Disk is full."));
+    }
+
     void specsAreStagedPrivatelyAndValidatedByTheDaemon()
     {
         QTemporaryDir runtime;

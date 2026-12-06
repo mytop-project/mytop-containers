@@ -25,6 +25,13 @@ class ContainersController : public QObject
     Q_PROPERTY(bool serviceDown READ serviceDown NOTIFY errorChanged)
     Q_PROPERTY(QString lastResult READ lastResult NOTIFY lastResultChanged)
     Q_PROPERTY(bool lastResultIsError READ lastResultIsError NOTIFY lastResultChanged)
+    /// What the result line can offer next: "forceStop" (with `lastResultWorkload`), or empty.
+    Q_PROPERTY(QString lastResultAction READ lastResultAction NOTIFY lastResultChanged)
+    Q_PROPERTY(QString lastResultWorkload READ lastResultWorkload NOTIFY lastResultChanged)
+    /// The exact reason behind the line, for a Details toggle; empty when the line already says it all.
+    Q_PROPERTY(QString lastResultDetail READ lastResultDetail NOTIFY lastResultChanged)
+    /// The workload whose Force stop question the list should open (set from the result line's button).
+    Q_PROPERTY(QString forceStopAsked READ forceStopAsked NOTIFY forceStopAskedChanged)
     Q_PROPERTY(QString viewerCommand READ viewerCommand WRITE setViewerCommand NOTIFY viewerCommandChanged)
     Q_PROPERTY(QVariantMap creation READ creation NOTIFY creationChanged)
     Q_PROPERTY(int shutdownTimeoutMs READ shutdownTimeoutMs WRITE setShutdownTimeoutMs NOTIFY shutdownTimeoutChanged)
@@ -47,6 +54,12 @@ public:
     bool serviceDown() const;
     QString lastResult() const;
     bool lastResultIsError() const;
+    QString lastResultAction() const;
+    QString lastResultWorkload() const;
+    QString lastResultDetail() const;
+    QString forceStopAsked() const;
+    Q_INVOKABLE void askForceStop();
+    Q_INVOKABLE void clearForceStopAsked();
     /// The viewer helper to run. Empty means `mytop-view-compartment` from PATH.
     QString viewerCommand() const;
     void setViewerCommand(const QString &command);
@@ -111,6 +124,7 @@ Q_SIGNALS:
     void pollIntervalChanged();
     void isolationChanged();
     void lastResultChanged();
+    void forceStopAskedChanged();
     void creatingChanged();
     void creationChanged();
     void capabilitiesChanged();
@@ -142,6 +156,7 @@ private:
     };
     void evaluateShutdowns();
     void setResult(const QString &text, bool isError);
+    void setResultWithAction(const QString &text, const QString &detail, const QString &action, const QString &workload);
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();
 
@@ -155,6 +170,10 @@ private:
     int m_running = 0;
     QString m_lastResult;
     bool m_lastResultIsError = false;
+    QString m_lastAction;
+    QString m_lastWorkload;
+    QString m_lastDetail;
+    QString m_forceStopAsked;
     QString m_viewerCommand;
     QString m_agentCommand;
     bool m_creating = false;
