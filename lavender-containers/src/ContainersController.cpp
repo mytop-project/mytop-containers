@@ -100,7 +100,56 @@ void ContainersController::setResult(const QString &text, bool isError)
 {
     m_lastResult = text;
     m_lastResultIsError = isError;
+    m_lastAction.clear();
+    m_lastWorkload.clear();
+    m_lastDetail.clear();
     Q_EMIT lastResultChanged();
+}
+
+void ContainersController::setResultWithAction(const QString &text, const QString &detail, const QString &action, const QString &workload)
+{
+    setResult(text, true);
+    m_lastDetail = detail;
+    m_lastAction = action;
+    m_lastWorkload = workload;
+    Q_EMIT lastResultChanged();
+}
+
+QString ContainersController::lastResultAction() const
+{
+    return m_lastAction;
+}
+
+QString ContainersController::lastResultWorkload() const
+{
+    return m_lastWorkload;
+}
+
+QString ContainersController::lastResultDetail() const
+{
+    return m_lastDetail;
+}
+
+QString ContainersController::forceStopAsked() const
+{
+    return m_forceStopAsked;
+}
+
+void ContainersController::askForceStop()
+{
+    // The result line's button: the list opens the same one-question confirm as More > Force stop.
+    if (m_lastAction == QLatin1String("forceStop") && m_model.allows(m_lastWorkload, QStringLiteral("force_stop"))) {
+        m_forceStopAsked = m_lastWorkload;
+        Q_EMIT forceStopAskedChanged();
+    }
+}
+
+void ContainersController::clearForceStopAsked()
+{
+    if (!m_forceStopAsked.isEmpty()) {
+        m_forceStopAsked.clear();
+        Q_EMIT forceStopAskedChanged();
+    }
 }
 
 QVariantMap ContainersController::isolation() const
@@ -246,7 +295,12 @@ void ContainersController::perform(const QString &id, const QString &action)
         } else {
             // The daemon records failed and unavailable results as events; an invalid request it does not.
             const QString reason = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."));
-            setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, reasonWithoutLead(reason)), true);
+            if (verb == QLatin1String("stop") && isVm && reason.contains(QLatin1String("did not confirm")) && m_model.allows(id, QStringLiteral("force_stop"))) {
+                // The guest ignored the request: say so, and offer the one thing that can help. The reason stays under Details.
+                setResultWithAction(QStringLiteral("Couldn't stop %1. It didn't shut down.").arg(name), reason, QStringLiteral("forceStop"), id);
+            } else {
+                setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, reasonWithoutLead(reason)), true);
+            }
             if (type == QLatin1String("invalid")) {
                 Q_EMIT notification(name, reason, true);
             }
@@ -965,8 +1019,11 @@ void ContainersController::forceStop(const QString &id)
 QString ContainersController::reasonWithoutLead(const QString &reason)
 {
     static const QRegularExpression lead(QStringLiteral("^Libvirt could not [a-z-]+ the (enrolled |selected )?VM: "));
+    static const QRegularExpression refreshTail(QStringLiteral("\\s*Refresh (its|the) [a-z ]+\\.$"));
     QString text = reason;
     text.remove(lead);
+    // "Refresh its status." is not something a person can act on from here.
+    text.remove(refreshTail);
     return text;
 }
 

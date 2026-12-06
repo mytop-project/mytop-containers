@@ -231,7 +231,9 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), QStringLiteral("podman: boom")}};
         } else {
             const bool vm = id == QLatin1String("win");
-            if (vm && verb == QLatin1String("stop")) {
+            if (vm && verb == QLatin1String("stop") && !vmStopFails.isEmpty()) {
+                reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), vmStopFails}};
+            } else if (vm && verb == QLatin1String("stop")) {
                 // Like the real daemon: the provider accepted the request; the state is not reported.
                 if (vmStopBehavior == QLatin1String("shutoff")) {
                     setState(id, QStringLiteral("shutoff"));
