@@ -1,0 +1,68 @@
+public final class dev/droidtop/shared/containers/ContainerArch : java/lang/Enum {
+	public static final field ARM64 Ldev/droidtop/shared/containers/ContainerArch;
+	public static final field Companion Ldev/droidtop/shared/containers/ContainerArch$Companion;
+	public static final field X86 Ldev/droidtop/shared/containers/ContainerArch;
+	public static final field X86_64 Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun getBits ()I
+	public final fun getElfMachine ()I
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getOciArchitecture ()Ljava/lang/String;
+	public final fun getOciPlatform ()Ljava/lang/String;
+	public final fun getOciVariant ()Ljava/lang/String;
+	public final fun runsNativelyOn (Ldev/droidtop/shared/containers/ContainerArch;)Z
+	public static fun valueOf (Ljava/lang/String;)Ldev/droidtop/shared/containers/ContainerArch;
+	public static fun values ()[Ldev/droidtop/shared/containers/ContainerArch;
+}
+
+public final class dev/droidtop/shared/containers/ContainerArch$Companion {
+	public final fun fromElf (II)Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun fromId (Ljava/lang/String;)Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun fromOci (Ljava/lang/String;)Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun host (Ljava/lang/String;)Ldev/droidtop/shared/containers/ContainerArch;
+}
+
+public final class dev/droidtop/shared/containers/ContainerPlatform {
+	public static final field Companion Ldev/droidtop/shared/containers/ContainerPlatform$Companion;
+	public static final field KEY_ARCH Ljava/lang/String;
+	public static final field KEY_TRANSLATOR Ljava/lang/String;
+	public fun <init> (Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/Translator;)V
+	public synthetic fun <init> (Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/Translator;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun component2 ()Ldev/droidtop/shared/containers/Translator;
+	public final fun copy (Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/Translator;)Ldev/droidtop/shared/containers/ContainerPlatform;
+	public static synthetic fun copy$default (Ldev/droidtop/shared/containers/ContainerPlatform;Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/Translator;ILjava/lang/Object;)Ldev/droidtop/shared/containers/ContainerPlatform;
+	public final fun encode ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArch ()Ldev/droidtop/shared/containers/ContainerArch;
+	public final fun getTranslator ()Ldev/droidtop/shared/containers/Translator;
+	public fun hashCode ()I
+	public final fun runsOn (Ldev/droidtop/shared/containers/ContainerArch;)Z
+	public fun toString ()Ljava/lang/String;
+	public final fun translatedOn (Ldev/droidtop/shared/containers/ContainerArch;)Z
+}
+
+public final class dev/droidtop/shared/containers/ContainerPlatform$Companion {
+	public final fun decode (Ljava/lang/String;Ldev/droidtop/shared/containers/ContainerArch;)Ldev/droidtop/shared/containers/ContainerPlatform;
+	public final fun native (Ldev/droidtop/shared/containers/ContainerArch;)Ldev/droidtop/shared/containers/ContainerPlatform;
+}
+
+public final class dev/droidtop/shared/containers/Translator : java/lang/Enum {
+	public static final field BOX64 Ldev/droidtop/shared/containers/Translator;
+	public static final field Companion Ldev/droidtop/shared/containers/Translator$Companion;
+	public static final field FEX Ldev/droidtop/shared/containers/Translator;
+	public final fun covers (Ldev/droidtop/shared/containers/ContainerArch;)Z
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Ldev/droidtop/shared/containers/Translator;
+	public static fun values ()[Ldev/droidtop/shared/containers/Translator;
+}
+
+public final class dev/droidtop/shared/containers/Translator$Companion {
+	public final fun forProgram (Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/ContainerArch;Ldev/droidtop/shared/containers/Translator;)Ldev/droidtop/shared/containers/Translator;
+	public final fun fromId (Ljava/lang/String;)Ldev/droidtop/shared/containers/Translator;
+	public final fun getDEFAULT ()Ldev/droidtop/shared/containers/Translator;
+}
+
