@@ -4,12 +4,6 @@
 %global controls_licensedir %{controls_datadir}/lavender-containers
 %global controls_qmldir %{lavender_libdir}/qt6/qml/Lavender/Containers
 
-# The build links against whatever Qt the builder has, and RPM turns that into a hard
-# libQt6*.so.6(Qt_6.NN) requirement on the same minor release. The code needs only Qt 6.4 API
-# (CMake asks for 6.4) and builds unchanged on 6.11, so drop the per-minor symbol-version
-# requirements and state the supported floor explicitly instead. Plain Qt_6 and any _PRIVATE_API requirement stay, since those are real ABI pins.
-%global __requires_exclude ^libQt6[A-Za-z0-9]+\\.so\\.6\\(Qt_6\\.[0-9]+\\)\\(64bit\\)$
-
 Name:           lavender-containers
 Version:        0.1.0
 Release:        1%{?dist}
@@ -31,8 +25,7 @@ BuildRequires:  extra-cmake-modules
 BuildRequires:  cmake(KF6CoreAddons)
 BuildRequires:  cmake(KF6KCMUtils)
 Requires:       rainbow-virtd
-Requires:       qt6-qtbase >= 6.11
-Requires:       qt6-qtdeclarative >= 6.11
+Requires:       qt6-qtdeclarative
 Requires:       kf6-kcmutils
 
 %description
