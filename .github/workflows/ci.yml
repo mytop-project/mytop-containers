@@ -84,3 +84,62 @@ jobs:
 
       - name: Test against the fake daemon
         run: ctest --test-dir build/kcm --output-on-failure
+
+  # The Fedora package's upgrade scriptlets. Builds the RPM twice, installs the first, upgrades to the second, and checks that the
+  # upgrade marks the user unit for restart (and a fresh install does not). systemd-update-helper is replaced by a recorder: the real
+  # restart is done by systemd's file trigger at transaction end, which needs a running user manager that a container does not have.
+  rpm-upgrade:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    steps:
+      - name: Install build tools
+        run: dnf install -y rpm-build systemd-rpm-macros systemd java-21-openjdk-headless tar gzip
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build the distribution
+        run: ./gradlew :container-agent:installDist --stacktrace
+
+      - name: Build two package versions
+        run: |
+          set -eux
+          dist=$(ls -d container-agent/build/install/*)
+          name=$(basename "$dist")
+          mkdir -p /tmp/src && cp -a "$dist" "/tmp/src/$name"
+          mkdir -p "/tmp/src/$name/share/systemd/user"
+          cp container-agent/src/dist/share/systemd/user/*.service "/tmp/src/$name/share/systemd/user/"
+          mkdir -p "/tmp/src/$name/share/$name"
+          cp tools/*.py "/tmp/src/$name/share/$name/"
+          cp LICENSE "/tmp/src/$name/"
+          tar -C /tmp/src -czf "/tmp/src/$name.tar.gz" "$name"
+          for rel in 1 2; do
+            rpmbuild -bb packaging/mytop-container-agent.spec --define "_sourcedir /tmp/src" --define "_topdir /tmp/rpm$rel" \
+              --define "build_release $rel" --define "dist .fc44"
+          done
+
+      - name: Show the scriptlets
+        run: rpm -qp --scripts /tmp/rpm2/RPMS/noarch/mytop-container-agent-0.1-2.*.noarch.rpm
+
+      - name: Fresh install does not restart, upgrade does
+        run: |
+          set -eux
+          helper=/usr/lib/systemd/systemd-update-helper
+          test -x "$helper"
+          mv "$helper" "$helper.real"
+          printf '#!/bin/sh\necho "$@" >> /tmp/helper.log\n' > "$helper"
+          chmod 755 "$helper"
+          : > /tmp/helper.log
+          rpm -i --nodeps /tmp/rpm1/RPMS/noarch/mytop-container-agent-0.1-1.*.noarch.rpm
+          cat /tmp/helper.log
+          ! grep -q '^mark-restart-user-units' /tmp/helper.log
+          : > /tmp/helper.log
+          rpm -U --nodeps /tmp/rpm2/RPMS/noarch/mytop-container-agent-0.1-2.*.noarch.rpm
+          cat /tmp/helper.log
+          grep -Fx 'mark-restart-user-units mytop-container-agent.service' /tmp/helper.log
+          : > /tmp/helper.log
+          rpm -e --nodeps mytop-container-agent
+          cat /tmp/helper.log
+          ! grep -q '^mark-restart-user-units' /tmp/helper.log

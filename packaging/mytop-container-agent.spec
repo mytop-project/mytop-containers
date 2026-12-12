@@ -64,14 +64,20 @@ grep -Fx 'RuntimeDirectoryMode=0700' %{buildroot}%{_userunitdir}/%{name}.service
 
 %post
 %systemd_user_post %{name}.service
-# Mark from the new RPM so the first upgrade from a package without an
-# uninstall scriptlet also restarts running agents at transaction end.
+# On upgrade the OLD package's %postun runs, not ours, so builds that shipped
+# without %postun are bridged here: mark the unit from the new RPM so running
+# agents restart at transaction end instead of keeping the replaced jars loaded.
 if [ "$1" -gt 1 ] && [ -x "%{_systemd_util_dir}/systemd-update-helper" ]; then
     %{_systemd_util_dir}/systemd-update-helper mark-restart-user-units %{name}.service || :
 fi
 
 %preun
 %systemd_user_preun %{name}.service
+
+%postun
+# Upgrade ($1 >= 1): mark the user unit for restart at the end of the
+# transaction (systemd's file trigger restarts it for every logged-in user).
+%systemd_user_postun_with_restart %{name}.service
 
 %files
 %license LICENSE
