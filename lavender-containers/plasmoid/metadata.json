@@ -1,8 +1,8 @@
 {
     "KPlugin": {
         "Id": "org.lavender.containers",
-        "Name": "Containers and Virtual Machines",
-        "Description": "See and control your containers, virtual machines and Windows guests",
+        "Name": "Environments",
+        "Description": "See and control your environments: containers, virtual machines and Windows guests",
         "Icon": "lavender-containers",
         "Authors": [{ "Name": "Droidtop development" }],
         "License": "GPL-3.0-or-later",

@@ -61,8 +61,8 @@ private const val VM_PREVIEW_REPLY_TIMEOUT_NS = 16_000_000_000L
 private const val IO_TIMEOUT_NS = 2_000_000_000L
 private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
-private const val USAGE = "Usage: mytop-container-agent [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | check-inventory | --help]"
-private const val SERVICE_SOCKET = "mytop-container-agent/agent.sock"
+private const val USAGE = "Usage: rainbow-virtd [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | check-inventory | --help]"
+private const val SERVICE_SOCKET = "rainbow-virtd/agent.sock"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
 
@@ -125,7 +125,7 @@ fun main(args: Array<String>) {
                 when (val reply = if (socket == null) queryLinuxEngineInfo() else queryLinuxEngineInfo(Path.of(socket))) {
                     is EngineInfoReply.Info -> println(json.encodeToString(EngineInfoReply.serializer(), reply))
                     is EngineInfoReply.Unavailable -> {
-                        System.err.println("mytop-container-agent: ${reply.reason}")
+                        System.err.println("rainbow-virtd: ${reply.reason}")
                         exitProcess(2)
                     }
                     is EngineInfoReply.Invalid -> error(reply.reason)
@@ -137,7 +137,7 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(ManagedContainer.serializer(), reply))
             }
             "discover" -> {
-                require(args.size == 2) { "Usage: mytop-container-agent discover BACKEND" }
+                require(args.size == 2) { "Usage: rainbow-virtd discover BACKEND" }
                 val runtime = inventoryEditingUser()
                 val backend = parseCompartmentBackend(args[1])
                 val inventory = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
@@ -145,7 +145,7 @@ fun main(args: Array<String>) {
             }
             "enroll" -> {
                 require(args.size >= 5 && (args.size - 5) % 2 == 0) {
-                    "Usage: mytop-container-agent enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]..."
+                    "Usage: rainbow-virtd enroll ID NAME BACKEND INSTANCE [--require GUARANTEE]..."
                 }
                 val requirements = parseRequirements(args.drop(5))
                 val runtime = inventoryEditingUser()
@@ -164,7 +164,7 @@ fun main(args: Array<String>) {
             }
             "set-requirements" -> {
                 require(args.size >= 4 && (args.size - 4) % 2 == 0) {
-                    "Usage: mytop-container-agent set-requirements ID BACKEND INSTANCE [--require GUARANTEE]..."
+                    "Usage: rainbow-virtd set-requirements ID BACKEND INSTANCE [--require GUARANTEE]..."
                 }
                 val id = args[1].also(::validateCompartmentId)
                 val expected = parseCompartmentRuntime(args[2], args[3])
@@ -186,7 +186,7 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "unenroll" -> {
-                require(args.size == 4) { "Usage: mytop-container-agent unenroll ID BACKEND INSTANCE" }
+                require(args.size == 4) { "Usage: rainbow-virtd unenroll ID BACKEND INSTANCE" }
                 val runtime = inventoryEditingUser()
                 val id = args[1].also(::validateCompartmentId)
                 val expected = parseCompartmentRuntime(args[2], args[3])
@@ -194,7 +194,7 @@ fun main(args: Array<String>) {
                 println(json.encodeToString(InventoryEditReply(id, expected.instanceId)))
             }
             "container-delete" -> {
-                require(args.size == 4) { "Usage: mytop-container-agent container-delete ID BACKEND INSTANCE" }
+                require(args.size == 4) { "Usage: rainbow-virtd container-delete ID BACKEND INSTANCE" }
                 val runtime = inventoryEditingUser()
                 val id = args[1].also(::validateCompartmentId)
                 val expected = parseCompartmentRuntime(args[2], args[3])
@@ -214,7 +214,7 @@ fun main(args: Array<String>) {
                 if (reply !is ContainerDeleteReply.Deleted) exitProcess(2)
             }
             "vm-delete" -> {
-                require(args.size in 3..4 && (args.size == 3 || args[3] == "--delete-disks")) { "Usage: mytop-container-agent vm-delete ID UUID [--delete-disks]" }
+                require(args.size in 3..4 && (args.size == 3 || args[3] == "--delete-disks")) { "Usage: rainbow-virtd vm-delete ID UUID [--delete-disks]" }
                 val runtime = inventoryEditingUser()
                 val id = args[1].also(::validateCompartmentId)
                 val expected = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args[2])
@@ -286,7 +286,7 @@ fun main(args: Array<String>) {
             }
             "integrated-quadlet" -> {
                 require(args.size in 2..3 && (args.size == 2 || args[2] == "--install")) {
-                    "Usage: mytop-container-agent integrated-quadlet SPEC.json [--install]"
+                    "Usage: rainbow-virtd integrated-quadlet SPEC.json [--install]"
                 }
                 val runtime = inventoryEditingUser()
                 val specPath = Path.of(args[1])
@@ -306,7 +306,7 @@ fun main(args: Array<String>) {
                 if (reply is QuadletReply.Refused) exitProcess(2)
             }
             "integrated-adopt" -> {
-                require(args.size == 3) { "Usage: mytop-container-agent integrated-adopt NAME COMPARTMENT_ID" }
+                require(args.size == 3) { "Usage: rainbow-virtd integrated-adopt NAME COMPARTMENT_ID" }
                 val runtime = inventoryEditingUser()
                 val reply = adoptIntegratedContainer(
                     args[1], args[2],
@@ -328,7 +328,7 @@ fun main(args: Array<String>) {
                 if (reply !is IntegratedCreateReply.Created) exitProcess(2)
             }
             "integrated-create" -> {
-                require(args.size == 3) { "Usage: mytop-container-agent integrated-create SPEC.json COMPARTMENT_ID" }
+                require(args.size == 3) { "Usage: rainbow-virtd integrated-create SPEC.json COMPARTMENT_ID" }
                 val runtime = inventoryEditingUser()
                 val specPath = Path.of(args[1])
                 require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
@@ -357,7 +357,7 @@ fun main(args: Array<String>) {
             }
             "compose-enroll" -> {
                 require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
-                    "Usage: mytop-container-agent compose-enroll PROJECT [--dry-run]"
+                    "Usage: rainbow-virtd compose-enroll PROJECT [--dry-run]"
                 }
                 val runtime = inventoryEditingUser()
                 val projects = (discoverComposeProjects() as? ComposeProjectsReply.Projects)?.projects
@@ -380,7 +380,7 @@ fun main(args: Array<String>) {
                 val needsName = verb != "list"
                 val confirm = verb == "revert" && args.lastOrNull() == "--confirm"
                 val positional = if (confirm) args.dropLast(1) else args.toList()
-                require(positional.size == if (needsName) 3 else 2) { "Usage: mytop-container-agent ${args[0]} COMPARTMENT_ID${if (needsName) " NAME" else ""}${if (verb == "revert") " --confirm" else ""}" }
+                require(positional.size == if (needsName) 3 else 2) { "Usage: rainbow-virtd ${args[0]} COMPARTMENT_ID${if (needsName) " NAME" else ""}${if (verb == "revert") " --confirm" else ""}" }
                 val runtime = inventoryEditingUser()
                 val compartment = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
                     .firstOrNull { it.id == positional[1] } ?: throw IllegalArgumentException("No compartment with ID ${positional[1]}")
@@ -407,7 +407,7 @@ fun main(args: Array<String>) {
                 if (reply is SnapshotReply.Refused || reply is SnapshotReply.Failed) exitProcess(2)
             }
             "compartment-metrics", "compartment-events" -> {
-                require(args.size <= 2) { "Usage: mytop-container-agent ${args[0]}${if (args[0] == "compartment-events") " [SECONDS]" else ""}" }
+                require(args.size <= 2) { "Usage: rainbow-virtd ${args[0]}${if (args[0] == "compartment-events") " [SECONDS]" else ""}" }
                 val runtime = inventoryEditingUser()
                 val enrolled = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
                 val observer = WorkloadObserver { command -> runProvider(command, null, 30, 512 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) }
@@ -420,11 +420,11 @@ fun main(args: Array<String>) {
                 if (reply is MetricsReply.Failed) exitProcess(2)
             }
             "image-trust" -> {
-                require(args.size == 2) { "Usage: mytop-container-agent image-trust IMAGE" }
+                require(args.size == 2) { "Usage: rainbow-virtd image-trust IMAGE" }
                 println(json.encodeToString(ImageTrust.serializer(), imageTrust(args[1], readContainersPolicy(RealHost))))
             }
             "docker-context" -> {
-                require(args.size in 2..3 && args[1] == "install") { "Usage: mytop-container-agent docker-context install [NAME]" }
+                require(args.size in 2..3 && args[1] == "install") { "Usage: rainbow-virtd docker-context install [NAME]" }
                 val runtime = inventoryEditingUser()
                 val reply = installDockerContext(
                     Path.of(System.getProperty("user.home")), runtime.path.toString(), args.getOrNull(2) ?: "mytop-podman",
@@ -433,29 +433,29 @@ fun main(args: Array<String>) {
                 if (reply is ContextInstallReply.Refused) exitProcess(2)
             }
             "podman-socket" -> {
-                require(args.size == 2 && args[1] in setOf("status", "enable")) { "Usage: mytop-container-agent podman-socket status|enable" }
+                require(args.size == 2 && args[1] in setOf("status", "enable")) { "Usage: rainbow-virtd podman-socket status|enable" }
                 val supervisor = PodmanSocketSupervisor(currentUserRuntime().uid)
                 if (args[1] == "enable") {
                     val failure = supervisor.enable()
                     if (failure != null) {
-                        System.err.println("mytop-container-agent: $failure")
+                        System.err.println("rainbow-virtd: $failure")
                         exitProcess(2)
                     }
                 }
                 println(json.encodeToString(PodmanSocketStatus.serializer(), supervisor.status()))
             }
             "docker-compat" -> {
-                require(args.size == 1) { "Usage: mytop-container-agent docker-compat" }
+                require(args.size == 1) { "Usage: rainbow-virtd docker-compat" }
                 println(json.encodeToString(DockerCompatReport.serializer(), probeDockerCompat(RealHost)))
             }
             "compose-projects" -> {
-                require(args.size == 1) { "Usage: mytop-container-agent compose-projects" }
+                require(args.size == 1) { "Usage: rainbow-virtd compose-projects" }
                 val reply = discoverComposeProjects()
                 println(json.encodeToString(ComposeProjectsReply.serializer(), reply))
                 if (reply is ComposeProjectsReply.Unavailable) exitProcess(2)
             }
             "vm-define" -> {
-                require(args.size == 2) { "Usage: mytop-container-agent vm-define SPEC.json" }
+                require(args.size == 2) { "Usage: rainbow-virtd vm-define SPEC.json" }
                 val specPath = Path.of(args[1])
                 require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a VM spec file of at most 64 KiB" }
                 val spec = json.decodeFromString(VmSpec.serializer(), Files.readString(specPath))
@@ -468,7 +468,7 @@ fun main(args: Array<String>) {
                 if (reply !is VmDefineReply.Defined) exitProcess(2)
             }
             "libvirt-capabilities" -> {
-                require(args.size <= 2) { "Usage: mytop-container-agent libvirt-capabilities [SOCKET]" }
+                require(args.size <= 2) { "Usage: rainbow-virtd libvirt-capabilities [SOCKET]" }
                 val runtime = currentUserRuntime()
                 val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
                 val record = exchange(runtime, socket, "libvirt-capabilities", 25_000_000_000L)
@@ -481,7 +481,7 @@ fun main(args: Array<String>) {
                 if (reply is LibvirtCapabilityReply.Unavailable) exitProcess(2)
             }
             "host-capabilities" -> {
-                require(args.size <= 2) { "Usage: mytop-container-agent host-capabilities [SOCKET]" }
+                require(args.size <= 2) { "Usage: rainbow-virtd host-capabilities [SOCKET]" }
                 val runtime = currentUserRuntime()
                 val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
                 val record = exchange(runtime, socket, "host-capabilities", IO_TIMEOUT_NS)
@@ -605,10 +605,10 @@ fun main(args: Array<String>) {
             else -> error(USAGE)
         }
     } catch (error: UnconfirmedAgentReply) {
-        System.err.println("mytop-container-agent: ${error.message}")
+        System.err.println("rainbow-virtd: ${error.message}")
         exitProcess(4)
     } catch (error: Exception) {
-        System.err.println("mytop-container-agent: ${error.message}")
+        System.err.println("rainbow-virtd: ${error.message}")
         exitProcess(1)
     }
 }
@@ -742,7 +742,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                     try {
                         listener.close()
                     } catch (error: IOException) {
-                        System.err.println("mytop-container-agent: could not close the listener: ${error.message}")
+                        System.err.println("rainbow-virtd: could not close the listener: ${error.message}")
                     }
                     workers.shutdownNow()
                     try {
@@ -759,11 +759,11 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                             if (fileKey(socket) == socketKey) Files.deleteIfExists(socket)
                             temporaryDirectory?.let { Files.deleteIfExists(it) }
                         } catch (error: IOException) {
-                            System.err.println("mytop-container-agent: cleanup failed: ${error.message}")
+                            System.err.println("rainbow-virtd: cleanup failed: ${error.message}")
                         }
                     }
                 }
-            }, "mytop-container-agent-cleanup")
+            }, "rainbow-virtd-cleanup")
             val process = Runtime.getRuntime()
             try {
                 process.addShutdownHook(cleanup)
@@ -1145,7 +1145,7 @@ private fun desktopCommand(
         }
         DesktopOperation.VALIDATE -> {
             if (args.size != 2) return desktopError("Use desktop-validate vm|container NAME")
-            val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "mytop-container-agent", "specs") }
+            val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "rainbow-virtd", "specs") }
                 ?: return desktopError("No user runtime directory")
             val text = readStagedSpec(dir, args[1]) ?: return desktopError("No staged spec named ${args[1]}")
             desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text, libvirt = { if (args[0] == "vm") probeLibvirtSession() else null }) { probeHostCapabilities() })

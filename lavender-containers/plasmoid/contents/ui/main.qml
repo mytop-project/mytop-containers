@@ -33,8 +33,8 @@ PlasmoidItem {
     }
 
     Plasmoid.icon: "lavender-containers"
-    toolTipMainText: "Containers and Virtual Machines"
-    toolTipSubText: !containers.connected ? "Container service not reachable"
+    toolTipMainText: "Environments"
+    toolTipSubText: !containers.connected ? "Environments service not reachable"
                   : containers.runningCount + " running"
 
     compactRepresentation: MouseArea {

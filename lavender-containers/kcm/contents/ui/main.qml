@@ -22,7 +22,7 @@ KCM.AbstractKCM {
         TabBar {
             id: tabs
             Layout.fillWidth: true
-            TabButton { text: "Containers and VMs" }
+            TabButton { text: "Environments" }
             TabButton { text: "New container" }
             TabButton { text: "New virtual machine" }
         }

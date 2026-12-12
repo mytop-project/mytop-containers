@@ -9,7 +9,7 @@ a Settings module, viewer launch, launcher entries and notifications, all talkin
 
 ## What the daemon already provides (read from the code, not assumed)
 
-- A per-user Unix socket (`$XDG_RUNTIME_DIR/mytop-container-agent/agent.sock`), one request line (at most 224 bytes) and
+- A per-user Unix socket (`$XDG_RUNTIME_DIR/rainbow-virtd/agent.sock`), one request line (at most 224 bytes) and
   one reply line per connection, owner-only through `SO_PEERCRED`. Clients declare `@proto=N`; the newest is 2.
 - Inventory of **compartments** (`compartments`, `compartment-statuses`, `reload-inventory`), kinds `ROOTLESS_PODMAN`,
   `INTEGRATED_CONTAINER` (distrobox-style, protocol 2) and `LIBVIRT_QEMU_SESSION`.
@@ -27,7 +27,7 @@ a Settings module, viewer launch, launcher entries and notifications, all talkin
 | Notifications | `events` inside `desktop-snapshot` (new journal) | slice built |
 | Isolation panel | `desktop-isolation ID INSTANCE` (new) over `compartment-capabilities` | slice built |
 | Settings module: list, create, edit, remove | `desktop-validate KIND NAME` (new), staged spec, then `vm-define` / `integrated-create` / `enroll` / `unenroll` + `reload-inventory` | list and validate built; create/edit/remove designed |
-| Console and display | existing `compartment-console`, `compartment-display`; viewer launch via `mytop-view-compartment` and `mytop-view-compartment-graphics` (package `mytop-container-agent-vm`) | designed; applet only shows availability |
+| Console and display | existing `compartment-console`, `compartment-display`; viewer launch via `mytop-view-compartment` and `mytop-view-compartment-graphics` (package `rainbow-virtd-vm`) | designed; applet only shows availability |
 | App export to the launcher | `ExportedApp` entry generator (new, pure) plus a launch shim | generator built; discovery and shim designed |
 | Acceleration, devices and networking pickers | `host-capabilities`, `libvirt-capabilities` | designed |
 
@@ -62,7 +62,7 @@ is the first slice; a streaming connection is a later change that does not alter
 ### Specs and request size
 
 Requests are limited to 224 bytes, so a spec cannot ride in a request. The settings module writes the spec to
-`$XDG_RUNTIME_DIR/mytop-container-agent/specs/NAME.json` (mode 0600) and calls `desktop-validate vm|container NAME`, which decodes it
+`$XDG_RUNTIME_DIR/rainbow-virtd/specs/NAME.json` (mode 0600) and calls `desktop-validate vm|container NAME`, which decodes it
 with the same constructors creation uses and, for VMs, checks `unmetHostRequirements` against the host probe. Creation in
 this slice still goes through the existing CLI verbs run by the settings module, followed by `reload-inventory`. A
 service-side `desktop-create` (so the UI needs no CLI) is the next daemon change; it reuses `VmProvisioner` and

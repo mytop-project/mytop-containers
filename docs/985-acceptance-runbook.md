@@ -12,7 +12,7 @@ Every step says what it **proves**. A step that cannot be run, or fails, is reco
 ```bash
 export GUEST_IMAGE=/path/to/small-guest.qcow2      # a tiny bootable image with a serial console, supplied by you
 export GUEST_SERIAL_MARKER='login:'                  # text the guest prints on its serial console when booted
-export AGENT=mytop-container-agent                   # the installed client, or the source-tree script
+export AGENT=rainbow-virtd                   # the installed client, or the source-tree script
 export MYTOP_REPO_FILE=/path/to/mytop-unstable.repo  # the approved Unstable repo definition, from the release owner
 ```
 
@@ -35,8 +35,8 @@ virt-install --name l1-f45 --memory 12288 --vcpus 4 --cpu host-passthrough \
 ```bash
 ls -l /dev/kvm && grep -c -E 'vmx|svm' /proc/cpuinfo        # /dev/kvm exists and the CPU flag is visible
 sudo dnf install -y podman libvirt-daemon-kvm libvirt-client python3-libvirt swtpm edk2-ovmf virtiofsd
-sudo cp "$MYTOP_REPO_FILE" /etc/yum.repos.d/ && sudo dnf install -y mytop-container-agent mytop-container-agent-vm mytop-container-tools
-systemctl --user enable --now mytop-container-agent.service
+sudo cp "$MYTOP_REPO_FILE" /etc/yum.repos.d/ && sudo dnf install -y rainbow-virtd rainbow-virtd-vm mytop-container-tools
+systemctl --user enable --now rainbow-virtd.service
 ```
 
 **Proves:** nested KVM works (`/dev/kvm` opens inside L1), and the packages from the approved set install and start as a user
@@ -135,7 +135,7 @@ restart it, and move to the next.
 **Proves:** four workloads of two providers run and are controlled concurrently and individually; one stop never touches
 another; a VM shutdown is complete only when libvirt says `shutoff`. This is the live counterpart of
 `ConcurrentWorkloadsTest`, which only proves the inventory does not serialize them. **Observe:** wall time for the concurrent
-start, any `unavailable` reply, and the service log (`journalctl --user -u mytop-container-agent`) for exceptions.
+start, any `unavailable` reply, and the service log (`journalctl --user -u rainbow-virtd`) for exceptions.
 
 ## 6. Partial failure (what the fakes only imitate)
 
@@ -147,7 +147,7 @@ $AGENT compartment-statuses                                              # vm-2 
 podman rm -f acc-ctr-2                                                   # container vanishes
 $AGENT compartment-inspect ctr-2                                         # a clear "unavailable", not a crash
 $AGENT compartment-statuses                                              # still answers for the living workloads
-systemctl --user restart mytop-container-agent.service                   # the inventory survives a restart
+systemctl --user restart rainbow-virtd.service                   # the inventory survives a restart
 $AGENT compartments
 ```
 
@@ -210,7 +210,7 @@ back null where Podman printed a value is a parser bug to report with the raw ou
 ```bash
 python3 - <<'PY'
 import os, socket
-path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "mytop-container-agent", "agent.sock")
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], "rainbow-virtd", "agent.sock")
 def ask(line):
     s = socket.socket(socket.AF_UNIX); s.connect(path); s.sendall((line + "\n").encode()); return s.makefile().readline()
 print("old client:", ask("compartments"))               # no integrated kind listed

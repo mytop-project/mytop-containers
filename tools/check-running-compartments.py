@@ -16,7 +16,7 @@ SCRIPT = Path(__file__).resolve()
 # The Fedora verifier and viewer are installed alongside the system client.
 # The source-tree verifier also supports an agent installed elsewhere.
 BIN_DIR = SCRIPT.parent if SCRIPT.name == "mytop-check-running-compartments" else None
-AGENT = str(BIN_DIR / "mytop-container-agent") if BIN_DIR else "mytop-container-agent"
+AGENT = str(BIN_DIR / "rainbow-virtd") if BIN_DIR else "rainbow-virtd"
 VIEWER = str(BIN_DIR / "mytop-view-compartment") if BIN_DIR else "mytop-view-compartment"
 
 

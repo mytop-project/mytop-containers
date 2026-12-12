@@ -321,7 +321,7 @@ void ContainersController::openViewer(const QString &id, const QString &which)
     }
     const QString helper = m_viewerCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-view-compartment")) : m_viewerCommand;
     if (helper.isEmpty()) {
-        setResult(QStringLiteral("The viewer is not installed. Install the mytop-container-agent-vm package."), true);
+        setResult(QStringLiteral("The viewer is not installed. Install the rainbow-virtd-vm package."), true);
         return;
     }
     QProcess check;
@@ -372,7 +372,7 @@ void ContainersController::loadIsolation(const QString &id)
 
 QString ContainersController::stagingDirectory()
 {
-    return QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + QStringLiteral("/mytop-container-agent/specs");
+    return QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + QStringLiteral("/rainbow-virtd/specs");
 }
 
 bool ContainersController::validateSpec(const QString &kind, const QString &name, const QString &specJson)
@@ -539,9 +539,17 @@ void ContainersController::updateCreation(const QVariantMap &changes)
     Q_EMIT creationChanged();
 }
 
+// The daemon's command line client. The old name is still installed for one release as a symlink, but is also the only
+// name on a machine that has not upgraded yet.
+static QString findAgent()
+{
+    const QString current = QStandardPaths::findExecutable(QStringLiteral("rainbow-virtd"));
+    return current.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : current;
+}
+
 QString ContainersController::agentPath() const
 {
-    return m_agentCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("mytop-container-agent")) : m_agentCommand;
+    return m_agentCommand.isEmpty() ? findAgent() : m_agentCommand;
 }
 
 void ContainersController::runAgent(const QStringList &arguments, AgentDone done)

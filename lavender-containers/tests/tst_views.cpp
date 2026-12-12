@@ -1102,7 +1102,7 @@ private Q_SLOTS:
         QTest::qWait(100);
         QQuickItem *banner = allItems(view, QStringLiteral("banner")).first();
         QVERIFY(banner->isVisible());
-        QVERIFY(banner->property("text").toString().startsWith(QStringLiteral("The container service is not running")));
+        QVERIFY(banner->property("text").toString().startsWith(QStringLiteral("The environments service is not running")));
         QVERIFY(!allItems(view, QStringLiteral("emptyLabel")).first()->isVisible());
         delete view;
     }

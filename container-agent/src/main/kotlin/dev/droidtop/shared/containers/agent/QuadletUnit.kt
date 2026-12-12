@@ -70,7 +70,7 @@ internal fun renderQuadletContainer(spec: IntegratedSpec, session: SessionFacts)
     container += "Exec=" + spec.command.joinToString(" ") { execArgument(it) }
 
     val text = buildString {
-        appendLine("# Written by mytop-container-agent. Edit the spec and generate again rather than changing this by hand.")
+        appendLine("# Written by rainbow-virtd. Edit the spec and generate again rather than changing this by hand.")
         appendLine("[Unit]")
         appendLine("Description=Mytop integrated container ${unitValue(spec.name)}")
         appendLine()
@@ -137,7 +137,7 @@ internal fun quadletForSpec(
     return QuadletReply.Installed(
         target.toString(),
         "systemctl --user start ${spec.name}.service",
-        "mytop-container-agent integrated-adopt ${spec.name} COMPARTMENT_ID",
+        "rainbow-virtd integrated-adopt ${spec.name} COMPARTMENT_ID",
     )
 }
 

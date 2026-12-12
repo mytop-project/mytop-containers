@@ -122,12 +122,12 @@ jobs:
           cp LICENSE "/tmp/src/$name/"
           tar -C /tmp/src -czf "/tmp/src/$name.tar.gz" "$name"
           for rel in 1 2; do
-            rpmbuild -bb packaging/mytop-container-agent.spec --define "_sourcedir /tmp/src" --define "_topdir /tmp/rpm$rel" \
+            rpmbuild -bb packaging/rainbow-virtd.spec --define "_sourcedir /tmp/src" --define "_topdir /tmp/rpm$rel" \
               --define "build_release $rel" --define "dist .fc44"
           done
 
       - name: Show the scriptlets
-        run: rpm -qp --scripts /tmp/rpm2/RPMS/noarch/mytop-container-agent-0.1-2.*.noarch.rpm
+        run: rpm -qp --scripts /tmp/rpm2/RPMS/noarch/rainbow-virtd-0.2-2.*.noarch.rpm
 
       - name: Fresh install does not restart, upgrade does
         run: |
@@ -138,14 +138,50 @@ jobs:
           printf '#!/bin/sh\necho "$@" >> /tmp/helper.log\n' > "$helper"
           chmod 755 "$helper"
           : > /tmp/helper.log
-          rpm -i --nodeps /tmp/rpm1/RPMS/noarch/mytop-container-agent-0.1-1.*.noarch.rpm
+          rpm -i --nodeps /tmp/rpm1/RPMS/noarch/rainbow-virtd-0.2-1.*.noarch.rpm
           cat /tmp/helper.log
           ! grep -q '^mark-restart-user-units' /tmp/helper.log
           : > /tmp/helper.log
-          rpm -U --nodeps /tmp/rpm2/RPMS/noarch/mytop-container-agent-0.1-2.*.noarch.rpm
+          rpm -U --nodeps /tmp/rpm2/RPMS/noarch/rainbow-virtd-0.2-2.*.noarch.rpm
           cat /tmp/helper.log
-          grep -Fx 'mark-restart-user-units mytop-container-agent.service' /tmp/helper.log
+          grep -Fx 'mark-restart-user-units rainbow-virtd.service' /tmp/helper.log
           : > /tmp/helper.log
-          rpm -e --nodeps mytop-container-agent
+          rpm -e --nodeps rainbow-virtd
           cat /tmp/helper.log
           ! grep -q '^mark-restart-user-units' /tmp/helper.log
+
+      - name: Replacing the old package name keeps the old command, unit and socket path working
+        run: |
+          set -eux
+          # A stand-in for the pre-rename package: same name, files and unit name, an older version.
+          mkdir -p /tmp/old && cd /tmp/old
+          cat > old.spec <<'SPEC'
+          Name: mytop-container-agent
+          Version: 0.1
+          Release: 9
+          Summary: stand-in for the pre-rename package
+          License: GPL-3.0-only
+          BuildArch: noarch
+          %description
+          stand-in
+          %install
+          install -d %{buildroot}/usr/bin %{buildroot}/usr/lib/systemd/user
+          printf '#!/bin/sh\n' > %{buildroot}/usr/bin/mytop-container-agent
+          chmod 755 %{buildroot}/usr/bin/mytop-container-agent
+          printf '[Service]\nExecStart=/usr/bin/mytop-container-agent\n' > %{buildroot}/usr/lib/systemd/user/mytop-container-agent.service
+          %files
+          /usr/bin/mytop-container-agent
+          /usr/lib/systemd/user/mytop-container-agent.service
+          SPEC
+          rpmbuild -bb old.spec --define "_topdir /tmp/oldrpm"
+          : > /tmp/helper.log
+          rpm -i --nodeps /tmp/oldrpm/RPMS/noarch/mytop-container-agent-0.1-9.noarch.rpm
+          rpm -U --nodeps /tmp/rpm2/RPMS/noarch/rainbow-virtd-0.2-2.*.noarch.rpm
+          rpm -q mytop-container-agent && exit 1
+          rpm -q --provides rainbow-virtd | grep -F 'mytop-container-agent = 0.2-2'
+          test "$(readlink /usr/bin/mytop-container-agent)" = rainbow-virtd
+          test "$(readlink /usr/lib/systemd/user/mytop-container-agent.service)" = rainbow-virtd.service
+          test -f /usr/lib/systemd/user/rainbow-virtd.service
+          grep -Fx 'ExecStartPost=/usr/bin/ln -sfn ../rainbow-virtd/agent.sock %t/mytop-container-agent/agent.sock' /usr/lib/systemd/user/rainbow-virtd.service
+          cat /tmp/helper.log
+          grep -Fx 'mark-restart-user-units rainbow-virtd.service' /tmp/helper.log

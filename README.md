@@ -22,41 +22,41 @@ The contract exposes Kotlin serialization's core types so consumers can use its 
 
 ## Linux container agent
 
-The Fedora Unstable package set builds `mytop-container-agent` with its
+The Fedora Unstable package set builds `rainbow-virtd` with its
 systemd user unit. The `mytop-container-tools` package adds the **Mytop
 Containers** desktop launcher. After installing the packages, configure
 the per-user inventory below or enroll an existing workload in Mytop
 Containers. Start the service from the desktop recovery menu or with
-`systemctl --user start mytop-container-agent.service`. On agents that
+`systemctl --user start rainbow-virtd.service`. On agents that
 support live reload, apply inventory changes with
-`mytop-container-agent reload-inventory`. The Fedora package selects Java
+`rainbow-virtd reload-inventory`. The Fedora package selects Java
 21 or newer.
 
 ### Running from source
 
 `container-agent` is an early user-session service. With Java 17 and a user-owned
 `XDG_RUNTIME_DIR` set to mode 0700, run `./gradlew :container-agent:installDist` and start
-`container-agent/build/install/mytop-container-agent/bin/mytop-container-agent` as the session user.
+`container-agent/build/install/rainbow-virtd/bin/rainbow-virtd` as the session user.
 The process prints the path of its private Unix socket. The listener accepts peers with the same user
 identity as the service directory, as reported by the kernel.
 
-For a stable endpoint, pass `--listen "$XDG_RUNTIME_DIR/mytop-container-agent/agent.sock"`.
+For a stable endpoint, pass `--listen "$XDG_RUNTIME_DIR/rainbow-virtd/agent.sock"`.
 The service requires the parent directory to exist with mode 0700 and belong to the session user.
 An occupied endpoint causes startup to fail. A normal shutdown removes the socket it bound.
 
 For systemd user sessions, install the generated distribution at
-`~/.local/lib/mytop-container-agent` and copy its `share/systemd/user/mytop-container-agent.service`
+`~/.local/lib/rainbow-virtd` and copy its `share/systemd/user/rainbow-virtd.service`
 to `~/.config/systemd/user/`. Reload the user manager with `systemctl --user daemon-reload`,
-then start the unit with `systemctl --user start mytop-container-agent.service`. Systemd owns
+then start the unit with `systemctl --user start rainbow-virtd.service`. Systemd owns
 the lifecycle of the socket's parent directory and removes it when the unit stops.
 The unit retries after an unexpected failure. A normal `systemctl --user stop`
 keeps it stopped.
-Query that service with `mytop-container-agent info` from the installed distribution.
+Query that service with `rainbow-virtd info` from the installed distribution.
 
 Use the same executable as the client. With the path printed by the service in `socket`:
 
 ```sh
-container-agent/build/install/mytop-container-agent/bin/mytop-container-agent info "$socket"
+container-agent/build/install/rainbow-virtd/bin/rainbow-virtd info "$socket"
 ```
 
 The client checks socket ownership, directory permissions, and the connected peer's kernel user
@@ -83,20 +83,20 @@ service user's local `qemu:///session`. Configure the same user and session
 for provisioning and lifecycle operations. The VM provider needs
 `/usr/bin/python3`, the distro's `python3-libvirt` binding, and a working
 libvirt QEMU session. Each runtime can appear in the inventory only once.
-On Fedora, install the optional `mytop-container-agent-vm` RPM from the
+On Fedora, install the optional `rainbow-virtd-vm` RPM from the
 Mytop Unstable repository to add VM support. It installs the Python binding,
 `virsh`, and a QEMU daemon provider. For hardware acceleration, select
 Fedora's `libvirt-daemon-kvm` package. Fedora's `libvirt-daemon-qemu` can
-run software-emulated guests. The base `mytop-container-agent` RPM is
+run software-emulated guests. The base `rainbow-virtd` RPM is
 sufficient for Podman-only use.
 
-As the same desktop user that runs Mytop Containers, check the provider
+As the same desktop user that runs Environments, check the provider
 with `virsh --connect qemu:///session list --all`. Create or import the VM
-into this session, then discover it in Mytop Containers. VMs defined in
+into this session, then discover it in Environments. VMs defined in
 the separate `qemu:///system` connection do not appear in this inventory.
 
 For another location, set `MYTOP_COMPARTMENTS_FILE` in a
-`systemctl --user edit mytop-container-agent.service` drop-in. The explicit
+`systemctl --user edit rainbow-virtd.service` drop-in. The explicit
 path must exist and be absolute. The file must be a regular file owned
 by the service user and protected from writes by other users. Its
 containing path must also be protected from changes by other users:
@@ -106,8 +106,8 @@ containing path must also be protected from changes by other users:
 Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/custom-compartments.json
 ```
 
-Use `mytop-container-agent discover ROOTLESS_PODMAN` or
-`mytop-container-agent discover LIBVIRT_QEMU_SESSION` to look up local
+Use `rainbow-virtd discover ROOTLESS_PODMAN` or
+`rainbow-virtd discover LIBVIRT_QEMU_SESSION` to look up local
 workloads. The read-only JSON result includes each workload's name and
 full runtime ID. `enrolledCompartmentId` is set for entries already in the
 saved inventory. The list contains up to 128 records, including stopped
@@ -117,8 +117,8 @@ runtime ID manually when discovery is unavailable or incomplete.
 Enroll an existing workload from your session without editing JSON:
 
 ```sh
-mytop-container-agent enroll work "Work environment" ROOTLESS_PODMAN CONTAINER_ID
-mytop-container-agent enroll dev-vm "Development VM" LIBVIRT_QEMU_SESSION DOMAIN_UUID
+rainbow-virtd enroll work "Work environment" ROOTLESS_PODMAN CONTAINER_ID
+rainbow-virtd enroll dev-vm "Development VM" LIBVIRT_QEMU_SESSION DOMAIN_UUID
 ```
 
 Use a full ID from `podman ps -a --no-trunc` or a domain UUID from
@@ -129,11 +129,11 @@ per-user directory for an explicit inventory. It preserves existing
 records, rejects duplicate IDs and runtimes, and never starts a workload.
 Concurrent inventory edits use a lock and can be retried if busy.
 
-Run `mytop-container-agent unenroll ID BACKEND INSTANCE` to remove an entry.
+Run `rainbow-virtd unenroll ID BACKEND INSTANCE` to remove an entry.
 The ID, backend and runtime ID must still match the saved binding.
 Unenrollment works even if the workload is missing. It leaves the
 container or VM and its files untouched. Run
-`mytop-container-agent reload-inventory` after enrolling, unenrolling or
+`rainbow-virtd reload-inventory` after enrolling, unenrolling or
 manually editing the inventory. The service keeps the last valid data if
 the reload is rejected. Requests already accepted can finish using their
 original binding. Runtime provider locks survive a reload for continuing
@@ -143,21 +143,21 @@ To change a single requirement for an enrolled workload, use the same
 binding as enrollment and reload the inventory:
 
 ```sh
-mytop-container-agent set-requirements dev-vm LIBVIRT_QEMU_SESSION DOMAIN_UUID --add SEPARATE_KERNEL
-mytop-container-agent reload-inventory
-mytop-container-agent compartment-capabilities dev-vm DOMAIN_UUID
+rainbow-virtd set-requirements dev-vm LIBVIRT_QEMU_SESSION DOMAIN_UUID --add SEPARATE_KERNEL
+rainbow-virtd reload-inventory
+rainbow-virtd compartment-capabilities dev-vm DOMAIN_UUID
 ```
 
 The capabilities reply should list the rule under `requiredGuarantees`.
 Use `--remove SEPARATE_KERNEL` to clear that rule while keeping any others.
 Policy edits take effect on future starts and resumes after reload.
 
-Run `mytop-container-agent check-inventory` before applying changes.
+Run `rainbow-virtd check-inventory` before applying changes.
 The check reads the invoking user's environment. If you configured a
 service-only override, supply the same environment variable when running
 the check. Reload the service inventory to apply changes, then run
-`mytop-container-agent compartments` to read the loaded inventory. Run
-`mytop-container-agent compartment-statuses` for a point-in-time list
+`rainbow-virtd compartments` to read the loaded inventory. Run
+`rainbow-virtd compartment-statuses` for a point-in-time list
 with status. It queries Podman and libvirt concurrently and returns a
 null state where a provider does not report one. Use
 `compartment-inspect` with the durable compartment ID. For
@@ -243,7 +243,7 @@ the enrolled UUID because a stopped VM has no live execution.
 After the four workloads are running, run
 `mytop-check-running-compartments ID1 ID2 ID3 ID4` in the same login
 session as the installed agent. Fedora installs this command with
-`mytop-container-agent-vm`. From a source checkout, the equivalent is
+`rainbow-virtd-vm`. From a source checkout, the equivalent is
 `python3 tools/check-running-compartments.py ID1 ID2 ID3 ID4`. The check reads status and requests
 both VM display previews concurrently, followed by both serial previews.
 It checks the returned VM and execution identities without writing guest
@@ -343,7 +343,7 @@ console and display connector requires its own end-to-end acceptance.
 Provision a container separately in the session user's rootless Podman store. To opt in,
 launch the agent as that user with `--listen SOCKET --podman-container ID`, where `ID` is the
 full lowercase 64-character container ID. For the packaged systemd user service, run
-`systemctl --user edit mytop-container-agent.service` and add the following drop-in,
+`systemctl --user edit rainbow-virtd.service` and add the following drop-in,
 replacing `ID` with the full container ID:
 
 ```ini
@@ -351,7 +351,7 @@ replacing `ID` with the full container ID:
 Environment=MYTOP_PODMAN_CONTAINER_ID=ID
 ```
 
-Restart the unit with `systemctl --user restart mytop-container-agent.service`.
+Restart the unit with `systemctl --user restart rainbow-virtd.service`.
 The packaged service defaults to engine observations until a container ID is set.
 An explicit `--podman-container` argument takes precedence over the environment value.
 Use `managed-container [SOCKET]` or `queryManagedContainer()` to discover the
@@ -368,7 +368,7 @@ and 3 indicates a failed or timed-out Podman operation. A timeout can leave the 
 The service handles up to four client connections concurrently. Operations on the legacy managed container
 run one at a time, so a competing lifecycle request returns a retryable failure.
 For details about a rejected operation, see the service log with
-`journalctl --user -u mytop-container-agent.service`.
+`journalctl --user -u rainbow-virtd.service`.
 
 Kotlin consumers can decode replies using `EngineInfoReply` from `engine-contract`.
 On Linux, consumers that depend on `container-agent` can call
@@ -436,7 +436,7 @@ that authenticated libvirt connection. Console writes need a distinct
 permission. Avoid exporting a device path or a reusable connection
 credential as a substitute for a live grant.
 
-The optional Fedora package `mytop-container-agent-vm` provides
+The optional Fedora package `rainbow-virtd-vm` provides
 `mytop-view-compartment ID UUID EXECUTION`. Install `gtk-vnc2` and
 `python3-gobject` to enable live viewing. Use the execution ID from the
 VM's capability report. The command verifies the enrollment before and
@@ -454,7 +454,7 @@ input to the guest. The serial device must support libvirt's safe console
 connection. Use `--through-compositor` to request a separate restricted
 Wayland connection when running under the Carabiner session.
 
-For local diagnostics, run `mytop-container-agent compartment-console ID UUID`
+For local diagnostics, run `rainbow-virtd compartment-console ID UUID`
 against an active enrolled libvirt VM with a configured serial console.
 Use the expected UUID from the inventory so a changed binding is rejected
 before console attachment.
@@ -466,7 +466,7 @@ compartment and runtime UUID and encodes the bytes as Base64. Empty output
 means the console attached but emitted no bytes during the sample.
 Display the decoded guest output as untrusted text.
 
-Use `mytop-container-agent compartment-display ID UUID` to capture one
+Use `rainbow-virtd compartment-display ID UUID` to capture one
 view-only frame of the active enrolled VM's primary screen. Libvirt returns
 PNG or binary PPM, and the daemon verifies the selected runtime and active
 domain ID before returning the image. The JSON reply contains
@@ -479,8 +479,8 @@ To bind either preview to the VM execution you inspected, take
 `executionId` from `compartment-capabilities ID UUID` and pass it explicitly:
 
 ```sh
-mytop-container-agent compartment-display ID UUID --execution EXECUTION
-mytop-container-agent compartment-console ID UUID --execution EXECUTION
+rainbow-virtd compartment-display ID UUID --execution EXECUTION
+rainbow-virtd compartment-console ID UUID --execution EXECUTION
 ```
 
 In each captured reply, check that `compartmentId`, `instanceId`, and

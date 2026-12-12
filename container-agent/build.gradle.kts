@@ -6,7 +6,7 @@ plugins {
 }
 
 application {
-    applicationName = "mytop-container-agent"
+    applicationName = "rainbow-virtd"
     mainClass.set("dev.droidtop.shared.containers.agent.MainKt")
 }
 
@@ -15,7 +15,7 @@ distributions {
         contents {
             from(rootProject.layout.projectDirectory.dir("tools")) {
                 include("check-running-compartments.py", "view-compartment.py", "view-compartment-graphics.py")
-                into("share/mytop-container-agent")
+                into("share/rainbow-virtd")
             }
         }
     }

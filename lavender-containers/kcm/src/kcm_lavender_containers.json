@@ -1,8 +1,8 @@
 {
     "KPlugin": {
         "Id": "kcm_lavender_containers",
-        "Name": "Containers and Virtual Machines",
-        "Description": "Create, edit and remove containers, virtual machines and Windows guests",
+        "Name": "Environments",
+        "Description": "Create, edit and remove environments: containers, virtual machines and Windows guests",
         "Icon": "applications-system",
         "Authors": [{ "Name": "Droidtop development" }],
         "License": "GPL-3.0-or-later"

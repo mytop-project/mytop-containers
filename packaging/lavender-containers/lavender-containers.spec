@@ -24,7 +24,7 @@ BuildRequires:  pkgconfig(Qt6Test)
 BuildRequires:  extra-cmake-modules
 BuildRequires:  cmake(KF6CoreAddons)
 BuildRequires:  cmake(KF6KCMUtils)
-Requires:       mytop-container-agent
+Requires:       rainbow-virtd
 Requires:       qt6-qtdeclarative
 Requires:       kf6-kcmutils
 

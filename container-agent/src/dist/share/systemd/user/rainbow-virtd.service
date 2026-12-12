@@ -1,0 +1,17 @@
+[Unit]
+Description=Onii Rainbow virtualization daemon (rainbow-virtd)
+
+[Service]
+Type=exec
+Restart=on-failure
+RestartSec=3s
+# The second directory only holds the compatibility link below, for clients that still use the pre-rename socket path.
+RuntimeDirectory=rainbow-virtd mytop-container-agent
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=%t
+ExecStart=%h/.local/lib/rainbow-virtd/bin/rainbow-virtd --listen %t/rainbow-virtd/agent.sock
+# Kept for one release: the old socket path points at the new one.
+ExecStartPost=/usr/bin/ln -sfn ../rainbow-virtd/agent.sock %t/mytop-container-agent/agent.sock
+
+[Install]
+WantedBy=default.target

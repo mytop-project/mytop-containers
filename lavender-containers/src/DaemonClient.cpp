@@ -1,6 +1,7 @@
 #include "DaemonClient.h"
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QTimer>
@@ -20,7 +21,14 @@ DaemonClient::DaemonClient(QObject *parent)
 QString DaemonClient::defaultSocketPath()
 {
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
-    return QString::fromUtf8(runtime) + QStringLiteral("/mytop-container-agent/agent.sock");
+    const QString base = QString::fromUtf8(runtime);
+    const QString current = base + QStringLiteral("/rainbow-virtd/agent.sock");
+    // A daemon that predates the rename still listens at the old path (the new daemon keeps it as a symlink for one release).
+    const QString legacy = base + QStringLiteral("/mytop-container-agent/agent.sock");
+    if (!QFileInfo::exists(current) && QFileInfo::exists(legacy)) {
+        return legacy;
+    }
+    return current;
 }
 
 QString DaemonClient::socketPath() const
@@ -35,7 +43,7 @@ void DaemonClient::setSocketPath(const QString &path)
 
 QString DaemonClient::notRunningMessage()
 {
-    return QStringLiteral("The container service is not running. Start it with: systemctl --user start mytop-container-agent");
+    return QStringLiteral("The environments service is not running. Start it with: systemctl --user start rainbow-virtd");
 }
 
 void DaemonClient::request(const QString &command, Callback callback, int timeoutMs)
@@ -60,7 +68,7 @@ void DaemonClient::request(const QString &command, Callback callback, int timeou
         QJsonParseError parseError;
         const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
         if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-            finish({}, QStringLiteral("The container service sent a reply this desktop cannot read."));
+            finish({}, QStringLiteral("The environments service sent a reply this desktop cannot read."));
             return;
         }
         const QJsonObject object = document.object();
@@ -80,12 +88,12 @@ void DaemonClient::request(const QString &command, Callback callback, int timeou
         if (newline >= 0) {
             parse(buffer->left(newline));
         } else if (buffer->size() > MaxReplyBytes) {
-            finish({}, QStringLiteral("The container service sent an oversized reply."));
+            finish({}, QStringLiteral("The environments service sent an oversized reply."));
         }
     });
     connect(socket, &QLocalSocket::disconnected, socket, [buffer, finish, parse]() {
         if (buffer->isEmpty()) {
-            finish({}, QStringLiteral("The container service closed the connection without a reply."));
+            finish({}, QStringLiteral("The environments service closed the connection without a reply."));
         } else {
             parse(*buffer);
         }
@@ -95,10 +103,10 @@ void DaemonClient::request(const QString &command, Callback callback, int timeou
             finish({}, notRunningMessage());
             return;
         }
-        finish({}, QStringLiteral("The container service is not reachable: ") + socket->errorString());
+        finish({}, QStringLiteral("The environments service is not reachable: ") + socket->errorString());
     });
     connect(timer, &QTimer::timeout, socket, [finish]() {
-        finish({}, QStringLiteral("The container service did not answer in time."));
+        finish({}, QStringLiteral("The environments service did not answer in time."));
     });
 
     timer->start(timeoutMs);

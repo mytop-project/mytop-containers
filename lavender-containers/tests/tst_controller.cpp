@@ -330,7 +330,7 @@ private Q_SLOTS:
         QFile file(out);
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QString args = QString::fromUtf8(file.readAll()).trimmed();
-        QVERIFY2(args.startsWith(QStringLiteral("integrated-create ")) && args.endsWith(QStringLiteral("/mytop-container-agent/specs/box.json box")), qPrintable(args));
+        QVERIFY2(args.startsWith(QStringLiteral("integrated-create ")) && args.endsWith(QStringLiteral("/rainbow-virtd/specs/box.json box")), qPrintable(args));
     }
 
     void aSpecTheDaemonRejectsIsNeverCreated()
@@ -1079,7 +1079,7 @@ private Q_SLOTS:
         QVERIFY(controller.validateSpec(QStringLiteral("container"), QStringLiteral("bad"), QStringLiteral("{}")));
         QVERIFY(waitFor([&] { return spy.count() == 1; }));
         QCOMPARE(controller.validation().value(QStringLiteral("ok")).toBool(), false);
-        QFile staged(runtime.path() + QStringLiteral("/mytop-container-agent/specs/bad.json"));
+        QFile staged(runtime.path() + QStringLiteral("/rainbow-virtd/specs/bad.json"));
         QVERIFY(staged.exists());
         QVERIFY(!(staged.permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther | QFileDevice::WriteGroup | QFileDevice::WriteOther)));
         QVERIFY(!controller.validateSpec(QStringLiteral("container"), QStringLiteral("../escape"), QStringLiteral("{}")));

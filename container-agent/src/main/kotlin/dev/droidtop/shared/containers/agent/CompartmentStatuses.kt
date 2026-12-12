@@ -61,10 +61,10 @@ private fun observeProviderStates(backend: CompartmentBackend, instances: Set<St
     val output = try {
         readWorkloadProviderOutput(command, backend)
     } catch (error: IOException) {
-        System.err.println("mytop-container-agent: ${error.message}")
+        System.err.println("rainbow-virtd: ${error.message}")
         return emptyMap()
     } catch (error: IllegalStateException) {
-        System.err.println("mytop-container-agent: ${error.message}")
+        System.err.println("rainbow-virtd: ${error.message}")
         return emptyMap()
     }
     val states = mutableMapOf<CompartmentRuntime, String>()

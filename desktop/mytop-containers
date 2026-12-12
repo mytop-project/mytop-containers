@@ -7,15 +7,15 @@ case "${HOME:-}" in
 esac
 
 error() {
-    kdialog --title 'Mytop Containers' --error "$1"
+    kdialog --title 'Environments' --error "$1"
     exit 1
 }
 
 command -v kdialog >/dev/null 2>&1 || {
-    message='Install KDialog to open Mytop Containers.'
+    message='Install KDialog to open Environments.'
     printf '%s\n' "$message" >&2
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send 'Mytop Containers' "$message" || :
+        notify-send 'Environments' "$message" || :
     fi
     exit 1
 }
@@ -30,13 +30,17 @@ supports_bound_vm_control() {
 user_agent=
 case "${HOME:-}" in
     /*)
-        user_path="$HOME/.local/lib/mytop-container-agent/bin/mytop-container-agent"
-        if [ -f "$user_path" ] && [ -x "$user_path" ]; then
-            user_agent=$user_path
-        fi
+        # The old install path is still honored for one release, for a per-user copy that was not reinstalled.
+        for user_path in "$HOME/.local/lib/rainbow-virtd/bin/rainbow-virtd" \
+                         "$HOME/.local/lib/mytop-container-agent/bin/mytop-container-agent"; do
+            if [ -f "$user_path" ] && [ -x "$user_path" ]; then
+                user_agent=$user_path
+                break
+            fi
+        done
         ;;
 esac
-path_agent=$(command -v mytop-container-agent || :)
+path_agent=$(command -v rainbow-virtd || command -v mytop-container-agent || :)
 agent=
 agent_help=
 agent_rank=-1
@@ -235,7 +239,7 @@ enroll_workload() (
         esac
         kdialog --title "$title" --error 'Use up to 64 lowercase letters, digits and hyphens. Start with a letter.' || :
     done
-    name=$(kdialog --title "$title" --inputbox 'Choose the name shown in Mytop Containers.' "${suggested_name:-$id}") || exit 0
+    name=$(kdialog --title "$title" --inputbox 'Choose the name shown in Environments.' "${suggested_name:-$id}") || exit 0
     requirement=
     set -- enroll "$id" "$name" "$backend" "$instance"
     if "$enrollment_policy_available" && [ "$backend" = LIBVIRT_QEMU_SESSION ]; then
@@ -320,7 +324,7 @@ update_inventory() (
                 fi
             elif command -v systemctl >/dev/null 2>&1; then
                 if kdialog --title "$title" --yesno "$success_message Restart the user service now to load the updated inventory?"; then
-                    if ! systemctl --user restart mytop-container-agent.service; then
+                    if ! systemctl --user restart rainbow-virtd.service; then
                         kdialog --title "$title" --error 'The inventory was updated, but the service could not restart. Check its user service log.' || :
                     fi
                 fi
@@ -397,7 +401,7 @@ recover_inventory() {
     else
         message='Could not load workloads. Check the Mytop container user service.'
         if command -v systemctl >/dev/null 2>&1; then
-            if systemctl --user is-active --quiet mytop-container-agent.service; then
+            if systemctl --user is-active --quiet rainbow-virtd.service; then
                 message='The user service is running but did not return the workload list. Try again when current operations finish.'
             else
                 set -- "$@" start 'Start the user service'
@@ -407,14 +411,14 @@ recover_inventory() {
     if "$inventory_check_available"; then
         set -- "$@" check 'Check local inventory'
     fi
-    choice=$(kdialog --title 'Mytop Containers' --menu "$message" "$@") || return 1
+    choice=$(kdialog --title 'Environments' --menu "$message" "$@") || return 1
     case "$choice" in
         retry) return 0 ;;
         enroll) enroll_workload; return 0 ;;
-        reload) reload_service_inventory 'Mytop Containers' || :; return 0 ;;
+        reload) reload_service_inventory 'Environments' || :; return 0 ;;
         start|restart)
-            if ! systemctl --user "$choice" mytop-container-agent.service; then
-                kdialog --title 'Mytop Containers' --error "Could not $choice mytop-container-agent.service. Check that the agent package is installed and review its user service log." || :
+            if ! systemctl --user "$choice" rainbow-virtd.service; then
+                kdialog --title 'Environments' --error "Could not $choice rainbow-virtd.service. Check that the agent package is installed and review its user service log." || :
                 return 0
             fi
             # Type=exec confirms the launcher started, before Java binds the socket.
@@ -431,7 +435,7 @@ recover_inventory() {
             {
                 printf '%s\n\n' 'This checks the inventory visible to the desktop. The user service may use a different configuration path.'
                 printf '%s\n' "$result" | LC_ALL=C tr -cd '\011\012\040-\073\075\077-\176'
-            } | kdialog --title 'Mytop Containers — Inventory check' --textbox - 460 250 || :
+            } | kdialog --title 'Environments — Inventory check' --textbox - 460 250 || :
             return 0
             ;;
         *) return 1 ;;
@@ -784,7 +788,7 @@ show_compartment() {
                 running|blocked|paused) status=$(printf '%s\n\n%s' "$status" "$viewer_unavailable") ;;
             esac
         fi
-        action=$(kdialog --title 'Mytop Containers' --menu "$label: $status" "$@") || return 0
+        action=$(kdialog --title 'Environments' --menu "$label: $status" "$@") || return 0
         case "$action" in
             refresh) continue ;;
             back) return 0 ;;
@@ -828,7 +832,7 @@ show_compartment() {
                 else
                     prompt="Stop $label?"
                 fi
-                kdialog --title 'Mytop Containers' --yesno "$prompt" || continue
+                kdialog --title 'Environments' --yesno "$prompt" || continue
                 ;;
             *) return 0 ;;
         esac
@@ -840,19 +844,19 @@ show_compartment() {
         fi
         if reply=$(request_lifecycle "$action" "$workload_id" "$instance" "$action_execution"); then
             if ! confirmed_reply "$reply" "$action" "$instance" >/dev/null; then
-                kdialog --title 'Mytop Containers' --error 'The service did not confirm the selected workload. Return to the list to reload it.' || :
+                kdialog --title 'Environments' --error 'The service did not confirm the selected workload. Return to the list to reload it.' || :
                 return 0
             fi
             if [ "$backend" = LIBVIRT_QEMU_SESSION ] && [ "$action" = stop ]; then
                 message='Shutdown requested. The VM may take a moment to stop.'
                 if ! command -v notify-send >/dev/null 2>&1 ||
-                    ! notify-send 'Mytop Containers' "$message"; then
-                    kdialog --title 'Mytop Containers' --msgbox "$message" || :
+                    ! notify-send 'Environments' "$message"; then
+                    kdialog --title 'Environments' --msgbox "$message" || :
                 fi
             fi
         else
             message=$(operation_error "$reply" "$?")
-            kdialog --title 'Mytop Containers' --error "$(printf '%s\n\nThe workload status will reload when you close this message.' "$message")" || :
+            kdialog --title 'Environments' --error "$(printf '%s\n\nThe workload status will reload when you close this message.' "$message")" || :
         fi
     done
 }
@@ -907,7 +911,7 @@ while :; do
             continue
         fi
         if ! workloads=$(printf '%s\n' "$inventory" | format_workload_list false); then
-            kdialog --title 'Mytop Containers' --yesno 'The service returned an invalid workload list. Try again?' || break
+            kdialog --title 'Environments' --yesno 'The service returned an invalid workload list. Try again?' || break
             continue
         fi
     fi
@@ -931,11 +935,11 @@ ROWS
     if "$inventory_reload_available"; then
         set -- "$@" __reload__ 'Reload service inventory'
     fi
-    selected=$(kdialog --title 'Mytop Containers' --menu "$prompt" "$@") || break
+    selected=$(kdialog --title 'Environments' --menu "$prompt" "$@") || break
     case "$selected" in
         __enroll__) enroll_workload; continue ;;
         __refresh__) continue ;;
-        __reload__) reload_service_inventory 'Mytop Containers' || :; continue ;;
+        __reload__) reload_service_inventory 'Environments' || :; continue ;;
     esac
     entry=$(printf '%s\n' "$workloads" | jq -ec --arg id "$selected" '.[] | select(.id == $id)') || continue
     label=$(printf '%s\n' "$entry" | jq -r '.label')

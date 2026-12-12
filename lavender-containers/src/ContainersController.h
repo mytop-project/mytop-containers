@@ -68,7 +68,7 @@ public:
     void setShutdownTimeoutMs(int timeout);
     QVariantMap capabilities() const;
     bool creating() const;
-    /// The daemon's command line tool. Empty means `mytop-container-agent` from PATH.
+    /// The daemon's command line tool. Empty means `rainbow-virtd` from PATH.
     QString agentCommand() const;
     void setAgentCommand(const QString &command);
     /// A compartment ID the daemon accepts, made from a container name.

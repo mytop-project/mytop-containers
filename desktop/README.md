@@ -1,8 +1,8 @@
-# Mytop Containers desktop launcher
+# Environments desktop launcher
 
 The `mytop-container-tools` package installs this launcher. It was moved here from the OniiDroid repository (`desktop-linux/`) on 2026-12-03. `make install` in this directory installs `mytop-containers` and its menu entry.
 
-**Mytop Containers** lists the configured workloads by name and compartment
+**Environments** lists the configured workloads by name and compartment
 ID. With a compatible agent, the list shows a status snapshot for all
 workloads and offers **Refresh workload list**. A workload whose provider
 does not report its state shows **Status unavailable**. Select one to
@@ -55,4 +55,4 @@ Choose **Remove from inventory** to remove only the selected enrollment.
 The container or VM stays in its current state.
 
 Refresh the selected workload before retrying an unconfirmed operation.
-For details, run `journalctl --user -u mytop-container-agent.service`.
+For details, run `journalctl --user -u rainbow-virtd.service`.

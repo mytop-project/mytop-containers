@@ -13,7 +13,7 @@ import sys
 import time
 from xml.etree import ElementTree
 
-AGENT = "/usr/bin/mytop-container-agent"
+AGENT = "/usr/bin/rainbow-virtd"
 VIEWER = Path(__file__).resolve().with_name("view-compartment-graphics.py")
 
 
