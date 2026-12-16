@@ -31,4 +31,5 @@ Everything below was NOT exercised; the tests use a fake daemon that reproduces 
 - `pkcheck` and polkit: only the command line and the decision logic are tested; no policy file ships yet and no operation uses it.
 - Viewer launch (`mytop-view-compartment`), exported launcher entries, window-origin badges in Carabiner, desktop notifications on screen,
   the QML plugin load path (`import Lavender.Containers` from an installed module), icons, translations, accessibility, dark/light themes.
-- Creation, editing and removal: the settings page only stages and validates specs today.
+- Creation and removal against a real provider: the Environments page can create a container or a virtual machine, and the tests drive that flow
+  against the fake daemon only. No create has run against a real Podman or libvirt session yet.

@@ -196,7 +196,7 @@ jobs:
           grep -Fx 'mark-restart-user-units rainbow-virtd.service' /tmp/helper.log
 
   manager-review:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/native-manager-launcher'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/review/native-manager-launcher' || github.ref == 'refs/heads/develop')
     runs-on: ubuntu-24.04
     container: fedora:45
     steps:

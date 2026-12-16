@@ -1341,6 +1341,57 @@ esac
         QCOMPARE(submitted.count(), 1);
         delete form;
     }
+
+    void theManagerOffersCreateAndOpeningItCreatesOrEnrollsNothing()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+
+        auto *open = allItems(page, QStringLiteral("createEnvironment")).value(0);
+        QVERIFY(open);
+        QVERIFY(open->isVisible());
+        QVERIFY(open->isEnabled());
+        // Before it is opened, the forms do not exist and the host's VM capabilities are not asked for.
+        QVERIFY(allItems(page, QStringLiteral("createContainerTab")).isEmpty());
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")));
+
+        QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("createContainerTab")).isEmpty(); }));
+        QVERIFY(!allItems(page, QStringLiteral("createVmTab")).isEmpty());
+        QVERIFY(!allItems(page, QStringLiteral("createBack")).isEmpty());
+        // The container form is the first thing shown and cannot be submitted empty.
+        auto *createButton = allItems(page, QStringLiteral("createButton")).value(0);
+        QVERIFY(createButton);
+        QVERIFY(!createButton->isEnabled());
+
+        // The VM tab brings the VM form and reads what the host can run.
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createVmTab")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("vmNameField")).isEmpty(); }));
+
+        // Opening and switching only observed: nothing was created, enrolled, started or stopped.
+        const QString log = daemon.requests.join('\n');
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")}) {
+            QVERIFY2(!log.contains(verb), qPrintable(verb));
+        }
+        QVERIFY(!controller.creating());
+
+        // Back returns to the list, and the list still has its enrollment route.
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createBack")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("createContainerTab")).isEmpty(); }));
+        QVERIFY(!allItems(page, QStringLiteral("addExisting")).isEmpty());
+        delete page;
+    }
 };
 
 QTEST_MAIN(TestViews)
