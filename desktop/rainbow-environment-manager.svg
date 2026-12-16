@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <title>Rainbow Environment Manager</title>
+  <rect x="4" y="4" width="40" height="40" rx="10" fill="#2d2440"/>
+  <rect x="11" y="11" width="26" height="11" rx="3" fill="#c9a7ff"/>
+  <rect x="11" y="26" width="26" height="11" rx="3" fill="#8fe4d5"/>
+  <path d="M17 16.5h4m-4 15h4" stroke="#2d2440" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="31" cy="16.5" r="1.7" fill="#2d2440"/>
+  <circle cx="31" cy="31.5" r="1.7" fill="#2d2440"/>
+</svg>

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Environments
+Name=Rainbow Environment Manager
 Comment=Start, inspect, or stop configured containers and virtual machines
 Exec="@MYTOP_CONTAINERS_EXEC@"
 TryExec=@MYTOP_CONTAINERS_EXEC@
-Icon=utilities-system-monitor
+Icon=rainbow-environment-manager
 Categories=System;

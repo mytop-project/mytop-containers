@@ -36,6 +36,15 @@ jobs:
       - name: Test every module
         run: ./gradlew test --stacktrace
 
+  installed-launcher:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test the installed Environment Manager entry with an empty inventory
+        run: sh desktop/test-first-run.sh
+
   # The Lavender desktop client (applet and settings views) against a fake daemon, headless. See lavender-containers/README.md.
   desktop-ui:
     runs-on: ubuntu-24.04

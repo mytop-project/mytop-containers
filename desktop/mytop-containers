@@ -7,7 +7,7 @@ case "${HOME:-}" in
 esac
 
 error() {
-    kdialog --title 'Environments' --error "$1"
+    kdialog --title 'Rainbow Environment Manager' --error "$1"
     exit 1
 }
 
@@ -15,7 +15,7 @@ command -v kdialog >/dev/null 2>&1 || {
     message='Install KDialog to open Environments.'
     printf '%s\n' "$message" >&2
     if command -v notify-send >/dev/null 2>&1; then
-        notify-send 'Environments' "$message" || :
+        notify-send 'Rainbow Environment Manager' "$message" || :
     fi
     exit 1
 }
@@ -62,9 +62,9 @@ for candidate in "$user_agent" "$path_agent"; do
     if [ "$agent_rank" -eq 2 ]; then break; fi
 done
 if [ -z "$user_agent$path_agent" ]; then
-    error 'Install the Mytop container agent and start its user service.'
+    error 'Rainbow Virtualization Service is missing. Install the rainbow-virtd package, then reopen Environment Manager.'
 elif [ -z "$agent" ]; then
-    error 'Could not find a working Mytop container client with compartment support. Check the agent installation and Java runtime.'
+    error 'Rainbow Virtualization Service was found but its client did not start. Check the rainbow-virtd package and Java runtime.'
 fi
 command -v jq >/dev/null 2>&1 || error 'Install jq to read container status.'
 console_available=false
@@ -385,13 +385,26 @@ reload_service_inventory() (
     fi
 )
 
+setup_help() {
+    kdialog --title 'Set up an environment' --msgbox 'This manager connects to workloads you already have. It does not create new containers or virtual machines.
+
+For a container, create it in rootless Podman under your own Linux account.
+
+For a virtual machine, define it in the libvirt QEMU user session (qemu:///session), then return here. System-wide libvirt guests are not supported by this launcher.
+
+Choose Add an existing environment to connect it. Adding it does not start it.' || :
+}
+
 recover_inventory() {
     problem=$1
     set -- retry 'Try again' cancel 'Close'
     if [ "$problem" = empty ]; then
-        message="No compartments are configured. $inventory_help Apply the inventory after changing it."
+        message="No environments have been added yet. Add an existing rootless Podman container or libvirt user-session VM to start managing it."
         if "$enrollment_available"; then
-            set -- "$@" enroll 'Enroll an existing workload'
+            set -- enroll 'Add an existing environment' help 'What can I add?' "$@"
+        else
+            message='No environments were found. This version of the service does not support adding them from the app.'
+            set -- help 'What can I add?' "$@"
         fi
         if "$inventory_reload_available"; then
             set -- "$@" reload 'Reload service inventory'
@@ -399,7 +412,7 @@ recover_inventory() {
             set -- "$@" restart 'Restart the user service'
         fi
     else
-        message='Could not load workloads. Check the Mytop container user service.'
+        message='Could not load environments. Check the Rainbow Virtualization user service.'
         if command -v systemctl >/dev/null 2>&1; then
             if systemctl --user is-active --quiet rainbow-virtd.service; then
                 message='The user service is running but did not return the workload list. Try again when current operations finish.'
@@ -411,14 +424,15 @@ recover_inventory() {
     if "$inventory_check_available"; then
         set -- "$@" check 'Check local inventory'
     fi
-    choice=$(kdialog --title 'Environments' --menu "$message" "$@") || return 1
+    choice=$(kdialog --title 'Rainbow Environment Manager' --menu "$message" "$@") || return 1
     case "$choice" in
         retry) return 0 ;;
         enroll) enroll_workload; return 0 ;;
-        reload) reload_service_inventory 'Environments' || :; return 0 ;;
+        help) setup_help; return 0 ;;
+        reload) reload_service_inventory 'Rainbow Environment Manager' || :; return 0 ;;
         start|restart)
             if ! systemctl --user "$choice" rainbow-virtd.service; then
-                kdialog --title 'Environments' --error "Could not $choice rainbow-virtd.service. Check that the agent package is installed and review its user service log." || :
+                kdialog --title 'Rainbow Environment Manager' --error "Could not $choice rainbow-virtd.service. Check that the agent package is installed and review its user service log." || :
                 return 0
             fi
             # Type=exec confirms the launcher started, before Java binds the socket.
@@ -788,7 +802,7 @@ show_compartment() {
                 running|blocked|paused) status=$(printf '%s\n\n%s' "$status" "$viewer_unavailable") ;;
             esac
         fi
-        action=$(kdialog --title 'Environments' --menu "$label: $status" "$@") || return 0
+        action=$(kdialog --title 'Rainbow Environment Manager' --menu "$label: $status" "$@") || return 0
         case "$action" in
             refresh) continue ;;
             back) return 0 ;;
@@ -832,7 +846,7 @@ show_compartment() {
                 else
                     prompt="Stop $label?"
                 fi
-                kdialog --title 'Environments' --yesno "$prompt" || continue
+                kdialog --title 'Rainbow Environment Manager' --yesno "$prompt" || continue
                 ;;
             *) return 0 ;;
         esac
@@ -844,19 +858,19 @@ show_compartment() {
         fi
         if reply=$(request_lifecycle "$action" "$workload_id" "$instance" "$action_execution"); then
             if ! confirmed_reply "$reply" "$action" "$instance" >/dev/null; then
-                kdialog --title 'Environments' --error 'The service did not confirm the selected workload. Return to the list to reload it.' || :
+                kdialog --title 'Rainbow Environment Manager' --error 'The service did not confirm the selected workload. Return to the list to reload it.' || :
                 return 0
             fi
             if [ "$backend" = LIBVIRT_QEMU_SESSION ] && [ "$action" = stop ]; then
                 message='Shutdown requested. The VM may take a moment to stop.'
                 if ! command -v notify-send >/dev/null 2>&1 ||
-                    ! notify-send 'Environments' "$message"; then
-                    kdialog --title 'Environments' --msgbox "$message" || :
+                    ! notify-send 'Rainbow Environment Manager' "$message"; then
+                    kdialog --title 'Rainbow Environment Manager' --msgbox "$message" || :
                 fi
             fi
         else
             message=$(operation_error "$reply" "$?")
-            kdialog --title 'Environments' --error "$(printf '%s\n\nThe workload status will reload when you close this message.' "$message")" || :
+            kdialog --title 'Rainbow Environment Manager' --error "$(printf '%s\n\nThe workload status will reload when you close this message.' "$message")" || :
         fi
     done
 }
@@ -911,7 +925,7 @@ while :; do
             continue
         fi
         if ! workloads=$(printf '%s\n' "$inventory" | format_workload_list false); then
-            kdialog --title 'Environments' --yesno 'The service returned an invalid workload list. Try again?' || break
+            kdialog --title 'Rainbow Environment Manager' --yesno 'The service returned an invalid workload list. Try again?' || break
             continue
         fi
     fi
@@ -927,7 +941,7 @@ while :; do
 $(printf '%s\n' "$workloads" | jq -r '.[] | .id, .listLabel')
 ROWS
     if "$enrollment_available"; then
-        set -- "$@" __enroll__ 'Enroll an existing workload'
+        set -- "$@" __enroll__ 'Add an existing environment'
     fi
     if "$bulk_status_available"; then
         set -- "$@" __refresh__ 'Refresh workload list'
@@ -935,11 +949,13 @@ ROWS
     if "$inventory_reload_available"; then
         set -- "$@" __reload__ 'Reload service inventory'
     fi
-    selected=$(kdialog --title 'Environments' --menu "$prompt" "$@") || break
+    set -- "$@" __setup_help__ 'What can I add?'
+    selected=$(kdialog --title 'Rainbow Environment Manager' --menu "$prompt" "$@") || break
     case "$selected" in
         __enroll__) enroll_workload; continue ;;
         __refresh__) continue ;;
-        __reload__) reload_service_inventory 'Environments' || :; continue ;;
+        __setup_help__) setup_help; continue ;;
+        __reload__) reload_service_inventory 'Rainbow Environment Manager' || :; continue ;;
     esac
     entry=$(printf '%s\n' "$workloads" | jq -ec --arg id "$selected" '.[] | select(.id == $id)') || continue
     label=$(printf '%s\n' "$entry" | jq -r '.label')
