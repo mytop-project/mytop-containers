@@ -5,14 +5,15 @@
 %global controls_qmldir %{lavender_libdir}/qt6/qml/Lavender/Containers
 
 Name:           lavender-containers
-Version:        0.1.0
-Release:        1%{?dist}
+Version:        0.1.1
+Release:        0.%{?build_release}%{!?build_release:1}.review%{?dist}
 Summary:        Lavender desktop controls for container workloads
 License:        GPL-3.0-only
 URL:            https://github.com/mytop-project/mytop-containers
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  cmake
+BuildRequires:  desktop-file-utils
 BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig(Qt6Core) >= 6.4
 BuildRequires:  pkgconfig(Qt6Gui)
@@ -24,12 +25,15 @@ BuildRequires:  pkgconfig(Qt6Test)
 BuildRequires:  extra-cmake-modules
 BuildRequires:  cmake(KF6CoreAddons)
 BuildRequires:  cmake(KF6KCMUtils)
-Requires:       rainbow-virtd
-Requires:       qt6-qtdeclarative
+Requires:       rainbow-virtd >= 0.2
+Requires:       rainbow-environment-tools
+Requires:       (qt6-qtbase >= 6.12 with qt6-qtbase < 6.13)
+Requires:       (qt6-qtdeclarative >= 6.12 with qt6-qtdeclarative < 6.13)
+Requires:       qt6-qtsvg
 Requires:       kf6-kcmutils
 
 %description
-Panel applet, Settings module, and Qt client for managing workloads
+Native Environment Manager, panel applet, Settings module and Qt client for managing workloads
 through the Lavender desktop's container service.
 
 %prep
@@ -47,7 +51,13 @@ through the Lavender desktop's container service.
 %cmake_install
 install -Dpm 0644 LICENSE %{buildroot}%{controls_licensedir}/LICENSE
 
+%check
+desktop-file-validate %{buildroot}%{controls_datadir}/applications/mytop-containers.desktop
+
 %files
+%{_bindir}/rainbow-environment-manager
+%dir %{controls_datadir}/applications
+%{controls_datadir}/applications/mytop-containers.desktop
 %dir %{lavender_libdir}
 %{lavender_libdir}/liblavendercontainers.so
 %dir %{lavender_libdir}/qt6

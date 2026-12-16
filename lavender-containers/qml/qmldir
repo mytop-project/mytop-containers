@@ -7,3 +7,4 @@ CreateVmForm 1.0 CreateVmForm.qml
 CreationStatus 1.0 CreationStatus.qml
 PlainComboBox 1.0 PlainComboBox.qml
 LavenderCheckBox 1.0 LavenderCheckBox.qml
+EnvironmentsPage 1.0 EnvironmentsPage.qml

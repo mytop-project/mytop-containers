@@ -1,0 +1,98 @@
+"""Drive the installed desktop ID under Xvfb. Never contact a real provider."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import threading
+import time
+
+from gi.repository import Gio
+from PIL import ImageGrab
+
+out = Path("proof").resolve()
+runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+agent = runtime / "rainbow-virtd"
+agent.mkdir()
+command = runtime / "bin"
+command.mkdir()
+os.environ["PATH"] = str(command) + ":" + os.environ["PATH"]
+instance = "a" * 64
+kind = "ROOTLESS_PODMAN"
+entry = {"id": "demo", "name": "Demo", "instanceId": instance, "state": "exited",
+         "kind": kind, "actions": ["START"], "display": False, "console": False, "exportable": False}
+calls = out / "agent.log"
+tool = command / "rainbow-virtd"
+tool.write_text(f"""#!/bin/sh
+echo "$*" >> "{calls}"
+case "$*" in
+    "discover {kind}") echo '{{"backend":"{kind}","workloads":[{{"name":"Demo","instanceId":"{instance}","enrolledCompartmentId":null}}],"truncated":false}}' ;;
+    "enroll demo Demo {kind} {instance}") echo '{{"compartmentId":"demo","instanceId":"{instance}"}}' ;;
+    *) exit 1 ;;
+esac
+""")
+tool.chmod(0o755)
+server = socket.socket(socket.AF_UNIX)
+server.bind(str(agent / "agent.sock"))
+server.listen()
+initial = threading.Event()
+updated = threading.Event()
+requests = []
+
+
+def serve():
+    enrolled = False
+    while True:
+        conn, _ = server.accept()
+        with conn:
+            line = conn.makefile("rb").readline().decode().strip()
+            requests.append(line)
+            print(line, flush=True)
+            if line == "@proto=2 reload-inventory":
+                enrolled = True
+                reply = {"type": "reloaded", "compartments": [{"id": "demo", "runtime": {"instanceId": instance}}]}
+            elif line.startswith("@proto=2 desktop-snapshot"):
+                reply = {"cursor": 0, "events": [], "reset": False, "workloads": [entry] if enrolled else []}
+                (updated if enrolled else initial).set()
+            else:
+                reply = {"error": "Unexpected request"}
+            conn.sendall((json.dumps(reply) + "\n").encode())
+
+
+def xdo(*args):
+    return subprocess.check_output(["xdotool", *args], text=True).strip()
+
+
+def capture(name):
+    time.sleep(0.6)
+    ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(out / (name + ".png"))
+
+
+threading.Thread(target=serve, daemon=True).start()
+app = Gio.DesktopAppInfo.new("mytop-containers.desktop")
+assert app.get_filename() == "/usr/lib/lavender/share/applications/mytop-containers.desktop"
+assert app.get_executable() == "/usr/bin/rainbow-environment-manager"
+assert "Legacy" in app.list_actions()
+print(app.get_filename(), app.get_commandline(), flush=True)
+assert app.launch([], None)
+assert initial.wait(15), "The installed entry did not request the inventory"
+capture("01-empty")
+window = xdo("search", "--onlyvisible", "--name", "^Rainbow Environment Manager$").splitlines()[0]
+pid = xdo("getwindowpid", window)
+assert os.readlink(f"/proc/{pid}/exe") == app.get_executable()
+maps = Path(f"/proc/{pid}/maps").read_text()
+assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainersplugin.so" in maps
+assert "/usr/lib/lavender/lib64/liblavendercontainers.so" in maps
+xdo("windowfocus", "--sync", window)
+xdo("key", "Tab", "space")
+capture("02-providers")
+xdo("key", "Tab", "space")
+capture("03-discovery")
+assert calls.read_text().splitlines() == [f"discover {kind}"]
+xdo("key", "Tab", "Tab", "Tab", "space")
+capture("04-result")
+assert updated.wait(5)
+assert calls.read_text().splitlines() == [f"discover {kind}", f"enroll demo Demo {kind} {instance}"]
+assert all(r.startswith("@proto=2 desktop-snapshot") or r == "@proto=2 reload-inventory" for r in requests)
+assert requests.count("@proto=2 reload-inventory") == 1
+print("Installed desktop entry enrolled Demo and received exited status", flush=True)

@@ -194,3 +194,102 @@ jobs:
           grep -Fx 'ExecStartPost=/usr/bin/ln -sfn ../rainbow-virtd/agent.sock %t/mytop-container-agent/agent.sock' /usr/lib/systemd/user/rainbow-virtd.service
           cat /tmp/helper.log
           grep -Fx 'mark-restart-user-units rainbow-virtd.service' /tmp/helper.log
+
+  manager-review:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/native-manager-launcher'
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - run: dnf -y install git rpm-build findutils
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: mytop-project/lavender-settings
+          ref: 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b
+          path: settings
+          persist-credentials: false
+      - name: Build review and coexistence RPMs against desktop Qt
+        shell: bash
+        run: |
+          set -euo pipefail
+          spec=packaging/lavender-containers/lavender-containers.spec
+          host=settings/packaging/onii-lavender-settings.spec
+          mapfile -t deps < <(sed -n 's/^BuildRequires:[[:space:]]*//p' "$spec" "$host" | sort -u)
+          dnf -y install "${deps[@]}" 'qt6-qtbase-devel-6.12.*' 'qt6-qtdeclarative-devel-6.12.*'
+          top="$RUNNER_TEMP/rpmbuild"
+          mkdir -p "$top/SOURCES" out
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix=lavender-containers-0.1.1/ -o "$top/SOURCES/lavender-containers-0.1.1.tar.gz" "$GITHUB_SHA" LICENSE lavender-containers
+          git -C settings -c safe.directory="$GITHUB_WORKSPACE/settings" archive --prefix=lavender-settings-6.8.4/ -o "$top/SOURCES/lavender-settings-6.8.4.tar.gz" 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b
+          for src in "$spec" "$host"; do
+            rpmbuild -bb --define "_smp_ncpus_max 3" --define "_topdir $top" --define "build_release $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$src"
+          done
+          cp "$top"/RPMS/*/{lavender-containers,onii-lavender-settings}-[0-9]*.rpm out/
+          printf 'mytop-containers %s\nlavender-settings 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b\n' "$GITHUB_SHA" > out/revisions.txt
+          rpm -qpR out/lavender-containers-*.rpm > out/requires.txt
+          (cd out && sha256sum *.rpm revisions.txt requires.txt > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: manager-install-inputs
+          path: out/
+          if-no-files-found: error
+
+  installed-manager:
+    needs: manager-review
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: manager-install-inputs
+          path: out
+      - name: Install on clean Fedora 45 with the shipped 75.1 tools and daemon
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir proof
+          (cd out && sha256sum -c SHA256SUMS)
+          grep -Fx "mytop-containers $GITHUB_SHA" out/revisions.txt
+          cat > proof/baseline.sha256 <<'EOF'
+          e14fd57f8fb12674eb0be0c9a7d7820fab9657b9723cd25bdb3d577326365aa5  rainbow-environment-tools-0.1-75.1.unstable.fc45.x86_64.rpm
+          35c20ca5f7ed68b281397643e1580ed59f41f1223ae1d56bbf0380395fe3946f  rainbow-virtd-0.2-75.1.unstable.fc45.noarch.rpm
+          EOF
+          while read -r hash file; do
+            curl --retry 3 -fsSLO "https://mytop-project.github.io/carabiner/unstable/45/x86_64/$file"
+          done < proof/baseline.sha256
+          sha256sum -c proof/baseline.sha256
+          if rpm -q systemd-standalone-tmpfiles; then dnf -y swap systemd-standalone-tmpfiles systemd; fi
+          dnf -y install --setopt=install_weak_deps=False ./rainbow-*.rpm
+          sha256sum /usr/bin/mytop-containers /usr/share/applications/mytop-containers.desktop > proof/legacy.sha256
+          dnf -y install --setopt=install_weak_deps=False ./out/lavender-containers-*.rpm
+          rpm -qa | sort > proof/runtime.txt
+          sha256sum -c proof/legacy.sha256
+          dnf -y install xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon xdotool python3-gobject python3-pillow dejavu-sans-fonts
+      - name: Resolve and drive the installed desktop ID on the Lavender search path
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$(mktemp -d)" HOME="$(mktemp -d)"
+          export XDG_DATA_DIRS=/usr/lib/lavender/share:/usr/local/share:/usr/share
+          export QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic LANG=C.UTF-8
+          timeout 60 dbus-run-session -- xvfb-run -a python3 lavender-containers/tests/installed-manager.py 2>&1 | tee proof/launcher.log
+      - name: Verify stock and Lavender Settings coexist with the private manager
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf -y install plasma-systemsettings-6.8.4 ./out/onii-lavender-settings-*.rpm
+          sha256sum -c proof/legacy.sha256
+          rpm -qf /usr/bin/{systemsettings,lavender-settings,rainbow-environment-manager,mytop-containers} /usr/share/applications/mytop-containers.desktop /usr/lib/lavender/share/applications/mytop-containers.desktop | tee proof/owners.txt
+          rpm -V lavender-containers onii-lavender-settings
+          cp out/lavender-containers-*.rpm out/{revisions,requires}.txt proof/
+          (cd proof && sha256sum *.rpm *.png *.txt *.log > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-manager-fedora-45-review
+          path: proof/
+          if-no-files-found: error

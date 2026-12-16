@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Rainbow Environment Manager
+Comment=Enroll and manage rootless Podman containers and libvirt user-session virtual machines
+Exec=/usr/bin/rainbow-environment-manager
+Icon=rainbow-environment-manager
+Terminal=false
+Categories=System;
+Actions=Legacy;
+
+[Desktop Action Legacy]
+Name=Open legacy environment controls
+Exec=/usr/bin/mytop-containers

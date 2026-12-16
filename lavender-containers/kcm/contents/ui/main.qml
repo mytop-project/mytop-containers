@@ -32,27 +32,8 @@ KCM.AbstractKCM {
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
 
-            ColumnLayout {
-                ContainersView {
-                    allowEnrollment: true
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    controller: containers
-                    onIsolationRequested: workloadId => { containers.loadIsolation(workloadId) }
-                }
-                ScrollView {
-                    Layout.fillWidth: true
-                    // The list keeps the rest of the page; the isolation details never take more than 30% of it.
-                    Layout.preferredHeight: Math.min(220, page.height * 0.3)
-                    visible: containers.isolation.type !== undefined
-                    clip: true
-                    contentWidth: availableWidth
-                    ScrollBar.vertical.policy: ScrollBar.AlwaysOn
-                    IsolationView {
-                        width: parent.width
-                        panel: containers.isolation
-                    }
-                }
+            EnvironmentsPage {
+                manager: containers
             }
 
             ScrollView {
