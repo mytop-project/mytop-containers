@@ -9,6 +9,11 @@ ColumnLayout {
     required property var manager
     /// Whether the create page is showing instead of the list.
     property bool creating: false
+    /// Open the create page on the build's progress or result instead of its first step.
+    property bool showBuild: false
+    readonly property var creation: manager.creation
+    /// A build is running, or finished and not yet looked at.
+    readonly property bool buildNotice: manager.creating || (!!creation && creation.define !== undefined && !creating)
 
     StackLayout {
         Layout.fillWidth: true
@@ -23,11 +28,39 @@ ColumnLayout {
                     objectName: "createEnvironment"
                     // A daemon that is not answering cannot create anything; the list below says why.
                     enabled: environmentPage.manager.connected
-                    text: "Create environment…"
-                    onClicked: environmentPage.creating = true
+                    text: "+ New environment"
+                    onClicked: { environmentPage.showBuild = false; environmentPage.creating = true }
+                }
+            }
+            // A build that was closed or that failed stays visible here, so nothing disappears.
+            Rectangle {
+                objectName: "buildNotice"
+                visible: environmentPage.manager.creating || (environmentPage.manager.lastResultIsError && !!environmentPage.creation && environmentPage.creation.define !== undefined)
+                Layout.fillWidth: true
+                Layout.margins: LavenderPalette.spacing
+                implicitHeight: noticeRow.implicitHeight + 2 * LavenderPalette.spacing
+                color: LavenderPalette.surfaceRaised
+                radius: LavenderPalette.radius
+                RowLayout {
+                    id: noticeRow
+                    anchors.fill: parent
+                    anchors.margins: LavenderPalette.spacing
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: environmentPage.manager.creating ? LavenderPalette.textPrimary : LavenderPalette.danger
+                        text: environmentPage.manager.creating ? "Creating " + (environmentPage.creation.name || "an environment") + "…"
+                                                               : "Needs attention: " + (environmentPage.creation.name || "the environment") + " was not finished."
+                    }
+                    Button {
+                        objectName: "viewBuild"
+                        text: "View"
+                        onClicked: { environmentPage.showBuild = true; environmentPage.creating = true }
+                    }
                 }
             }
             ContainersView {
+                id: listView
                 allowEnrollment: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -54,7 +87,9 @@ ColumnLayout {
             active: environmentPage.creating
             sourceComponent: CreateEnvironmentPage {
                 manager: environmentPage.manager
+                Component.onCompleted: if (environmentPage.showBuild) mode = "progress"
                 onClosed: environmentPage.creating = false
+                onEnrollRequested: listView.picking = true
             }
         }
     }

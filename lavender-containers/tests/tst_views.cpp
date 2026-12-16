@@ -1342,7 +1342,7 @@ esac
         delete form;
     }
 
-    void theManagerOffersCreateAndOpeningItCreatesOrEnrollsNothing()
+    void theManagerOffersNewEnvironmentAndOpeningItCreatesOrEnrollsNothing()
     {
         FakeDaemon daemon;
         ContainersController controller;
@@ -1360,37 +1360,185 @@ esac
 
         auto *open = allItems(page, QStringLiteral("createEnvironment")).value(0);
         QVERIFY(open);
-        QVERIFY(open->isVisible());
-        QVERIFY(open->isEnabled());
-        // Before it is opened, the forms do not exist and the host's VM capabilities are not asked for.
-        QVERIFY(allItems(page, QStringLiteral("createContainerTab")).isEmpty());
+        QVERIFY(open->isVisible() && open->isEnabled());
+        QCOMPARE(open->property("text").toString(), QStringLiteral("+ New environment"));
+        // Before it is opened, the page does not exist and the host's VM capabilities are not asked for.
+        QVERIFY(allItems(page, QStringLiteral("startNew")).isEmpty());
         QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")));
 
         QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
-        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("createContainerTab")).isEmpty(); }));
-        QVERIFY(!allItems(page, QStringLiteral("createVmTab")).isEmpty());
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("startNew")).isEmpty(); }));
+        QVERIFY(allItems(page, QStringLiteral("startNew")).first()->isVisible());
+        QVERIFY(allItems(page, QStringLiteral("startExisting")).first()->isVisible());
         QVERIFY(!allItems(page, QStringLiteral("createBack")).isEmpty());
-        // The container form is the first thing shown and cannot be submitted empty.
-        auto *createButton = allItems(page, QStringLiteral("createButton")).value(0);
-        QVERIFY(createButton);
-        QVERIFY(!createButton->isEnabled());
+        // No step is shown until the person says they want to create something.
+        QVERIFY(!allItems(page, QStringLiteral("stepPane")).first()->isVisible());
 
-        // The VM tab brings the VM form and reads what the host can run.
-        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createVmTab")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("vmNameField")).isEmpty(); }));
-
-        // Opening and switching only observed: nothing was created, enrolled, started or stopped.
+        // Opening only observed: nothing was created, enrolled, started or stopped, and no VM capabilities were read.
         const QString log = daemon.requests.join('\n');
-        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")}) {
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop"), QStringLiteral("host-capabilities")}) {
             QVERIFY2(!log.contains(verb), qPrintable(verb));
         }
         QVERIFY(!controller.creating());
 
         // Back returns to the list, and the list still has its enrollment route.
         QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createBack")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("createContainerTab")).isEmpty(); }));
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("startNew")).isEmpty(); }));
         QVERIFY(!allItems(page, QStringLiteral("addExisting")).isEmpty());
         delete page;
+    }
+
+    void aContainerWalksTheStepsToAReviewThatSaysWhatItCanReach()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateEnvironmentPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(flow);
+        host(window, flow);
+        QTest::qWait(100);
+        auto item = [&](const char *name) { return allItems(flow, QString::fromLatin1(name)).value(0); };
+        auto click = [&](const char *name) {
+            QVERIFY2(waitFor([&] { auto *i = item(name); return i && i->isVisible() && i->isEnabled(); }), name);
+            QVERIFY(QMetaObject::invokeMethod(item(name), "clicked"));
+            QTest::qWait(30);
+        };
+
+        QCOMPARE(flow->property("mode").toString(), QStringLiteral("start"));
+        click("startNew");
+        QCOMPARE(flow->property("mode").toString(), QStringLiteral("steps"));
+        // The kind has to be chosen before the first step can be left, and neither kind is the default.
+        QVERIFY(!item("stepNext")->isEnabled());
+        QVERIFY(!item("chooseContainer")->property("checked").toBool());
+        QVERIFY(!item("chooseVm")->property("checked").toBool());
+        click("chooseContainer");
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("base"));
+        // A step cannot be left empty: the image is needed first.
+        QVERIFY(!item("stepNext")->isEnabled());
+        QObject *engineObject = qvariant_cast<QObject *>(flow->property("engine"));
+        QVERIFY(engineObject);
+        engineObject->setProperty("imageText", QStringLiteral("registry.example/tools:latest"));
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("name"));
+        QVERIFY(!item("stepNext")->isEnabled());
+        engineObject->setProperty("nameText", QStringLiteral("dev"));
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("resources"));
+        click("presetLight");
+        QCOMPARE(engineObject->property("memoryText").toString(), QStringLiteral("1024"));
+        QCOMPARE(engineObject->property("cpusText").toString(), QStringLiteral("1"));
+        click("presetNone");
+        QCOMPARE(engineObject->property("memoryText").toString(), QString());
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("network"));
+        click("netNone");
+        QCOMPARE(engineObject->property("networkIndex").toInt(), 2);
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("storage"));
+        click("homeRead");
+        QCOMPARE(engineObject->property("homeIndex").toInt(), 1);
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("review"));
+
+        // The review says what will be made and what it can reach, and that the reach is not yet verified.
+        QVERIFY(waitFor([&] { return !allItems(flow, QStringLiteral("summaryLine")).isEmpty(); }));
+        QStringList lines;
+        for (QQuickItem *line : allItems(flow, QStringLiteral("summaryLine"))) lines << line->property("text").toString();
+        QVERIFY(lines.contains(QStringLiteral("Name: dev")));
+        QVERIFY(lines.contains(QStringLiteral("Kind: Container")));
+        QVERIFY(lines.contains(QStringLiteral("Network: No network")));
+        const QString reach = item("reachLine")->property("text").toString();
+        QVERIFY2(reach.contains(QStringLiteral("home folder (read only)")) && reach.contains(QStringLiteral("no network")), qPrintable(reach));
+        // The same spec the form always built goes to the daemon.
+        const QVariantMap spec = toMap(engineObject->property("spec"));
+        QCOMPARE(spec.value(QStringLiteral("name")).toString(), QStringLiteral("dev"));
+        QCOMPARE(spec.value(QStringLiteral("image")).toString(), QStringLiteral("registry.example/tools:latest"));
+        QCOMPARE(spec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_ONLY"));
+        QCOMPARE(spec.value(QStringLiteral("network")).toString(), QStringLiteral("NONE"));
+        QVERIFY(item("createNow")->isEnabled());
+        QVERIFY(item("customize")->isVisible());
+        // Nothing has been made by reaching the review.
+        QVERIFY(!controller.creating());
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("integrated-create")));
+
+        // Customize shows the full form, and Back returns to the same review.
+        click("customize");
+        QCOMPARE(flow->property("mode").toString(), QStringLiteral("custom"));
+        QVERIFY(item("customPane")->isVisible());
+        click("customBack");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("review"));
+
+        // Creating moves to the build view and, with no agent to run, ends in a failure that says what happened and offers a retry.
+        click("createNow");
+        QVERIFY(waitFor([&] { return flow->property("mode").toString() == QStringLiteral("progress"); }));
+        QVERIFY(item("progressPane")->isVisible());
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(waitFor([&] { auto *t = item("failTitle"); auto *d = item("doneTitle"); return (t && t->isVisible()) || (d && d->isVisible()); }));
+        if (item("failTitle")->isVisible()) {
+            QVERIFY(item("failTitle")->property("text").toString().contains(QStringLiteral("dev")));
+            QVERIFY(item("tryAgain")->isVisible());
+            QVERIFY(item("copyDetails")->isVisible());
+            click("tryAgain");
+            QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("review"));
+        }
+        delete flow;
+    }
+
+    void theVirtualMachineKindReadsTheHostOnlyWhenItIsChosen()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateEnvironmentPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(flow);
+        host(window, flow);
+        QTest::qWait(100);
+        auto item = [&](const char *name) { return allItems(flow, QString::fromLatin1(name)).value(0); };
+        auto click = [&](const char *name) {
+            QVERIFY2(waitFor([&] { auto *i = item(name); return i && i->isVisible() && i->isEnabled(); }), name);
+            QVERIFY(QMetaObject::invokeMethod(item(name), "clicked"));
+            QTest::qWait(30);
+        };
+        click("startNew");
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")));
+        click("chooseContainer");
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")));
+        click("chooseVm");
+        QVERIFY(waitFor([&] { return daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")); }));
+        click("stepNext");
+        QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("base"));
+        // A virtual machine can start from a blank disk, so the installer is optional; it offers no image field.
+        QVERIFY(item("mediaField")->isVisible());
+        QVERIFY(!item("imageField")->isVisible());
+        QVERIFY(item("stepNext")->isEnabled());
+        click("stepNext");
+        QObject *engineObject = qvariant_cast<QObject *>(flow->property("engine"));
+        QVERIFY(engineObject);
+        engineObject->setProperty("nameText", QStringLiteral("lab"));
+        click("stepNext");
+        click("presetHeavy");
+        QCOMPARE(engineObject->property("cpusText").toString(), QStringLiteral("4"));
+        QCOMPARE(engineObject->property("memoryText").toString(), QStringLiteral("8192"));
+        QCOMPARE(engineObject->property("diskText").toString(), QStringLiteral("64"));
+        // The network step offers only what a virtual machine can do.
+        click("stepNext");
+        QVERIFY(item("netInternet")->isVisible());
+        QVERIFY(!item("netHost")->isVisible());
+        QVERIFY(item("netNone")->isVisible());
+        delete flow;
     }
 };
 

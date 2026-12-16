@@ -43,6 +43,19 @@ Rectangle {
     readonly property bool valid: nameField.text.length > 0 && imageField.text.length > 0
     signal submitted(var spec)
 
+    // The Create stepper fills this form in step by step and reads its spec, so the spec and its rules stay in one place.
+    property alias nameText: nameField.text
+    property alias imageText: imageField.text
+    property alias pullChecked: pullCheck.checked
+    property alias homeIndex: homeBox.currentIndex
+    property alias networkIndex: networkBox.currentIndex
+    property alias memoryText: memoryField.text
+    property alias cpusText: cpusField.text
+    property alias foldersText: foldersArea.text
+    property alias writableChecked: writableCheck.checked
+    property alias displayChecked: displayCheck.checked
+    property alias audioChecked: audioCheck.checked
+
     implicitWidth: 360
     implicitHeight: column.implicitHeight + 2 * LavenderPalette.spacing
     color: LavenderPalette.surface

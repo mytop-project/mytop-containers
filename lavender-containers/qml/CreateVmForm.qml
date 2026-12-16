@@ -161,6 +161,19 @@ Rectangle {
     readonly property bool valid: nameField.text.length > 0 && spec.cpus > 0 && spec.memoryMiB > 0 && spec.disks[0].createSizeGiB > 0 && problems.length === 0
     signal submitted(var spec)
 
+    // The Create stepper fills this form in step by step and reads its spec, so the spec and its rules stay in one place.
+    property alias nameText: nameField.text
+    property alias guestIndex: guestBox.currentIndex
+    property alias cpusText: cpusField.text
+    property alias memoryText: memoryField.text
+    property alias diskText: diskField.text
+    property alias mediaText: mediaField.text
+    property alias networkIndex: networkBox.currentIndex
+    property alias foldersText: foldersArea.text
+    property alias writableChecked: writableCheck.checked
+    property alias audioChecked: audioCheck.checked
+    function browseMedia() { browse(mediaField) }
+
     function applyWindowsDefaults() {
         if ((parseInt(diskField.text) || 0) < 64) diskField.text = "64"
         if ((parseInt(memoryField.text) || 0) < 4096) memoryField.text = "4096"
