@@ -247,7 +247,7 @@ jobs:
         with:
           name: manager-install-inputs
           path: out
-      - name: Install on clean Fedora 45 with the shipped 75.1 tools and daemon
+      - name: Install on clean Fedora 45 with the shipped 104.1 tools and daemon
         shell: bash
         run: |
           set -euo pipefail
@@ -255,8 +255,8 @@ jobs:
           (cd out && sha256sum -c SHA256SUMS)
           grep -Fx "mytop-containers $GITHUB_SHA" out/revisions.txt
           cat > proof/baseline.sha256 <<'EOF'
-          e14fd57f8fb12674eb0be0c9a7d7820fab9657b9723cd25bdb3d577326365aa5  rainbow-environment-tools-0.1-75.1.unstable.fc45.x86_64.rpm
-          35c20ca5f7ed68b281397643e1580ed59f41f1223ae1d56bbf0380395fe3946f  rainbow-virtd-0.2-75.1.unstable.fc45.noarch.rpm
+          7800847f5049955c8a339a1231d68fa1d5b45994ada30b3f9b7dd58d411aad5e  rainbow-environment-tools-0.1-104.1.unstable.fc45.x86_64.rpm
+          a9c4fbecb2d10a5d4bcf7d78be93db79c9ceb1385492f82a0e4c1d000d4ffb6b  rainbow-virtd-0.2-104.1.unstable.fc45.noarch.rpm
           EOF
           while read -r hash file; do
             curl --retry 3 -fsSLO "https://mytop-project.github.io/carabiner/unstable/45/x86_64/$file"
