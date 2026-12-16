@@ -32,3 +32,15 @@ Everything below was NOT exercised; the tests use a fake daemon that reproduces 
 - Viewer launch (`mytop-view-compartment`), exported launcher entries, window-origin badges in Carabiner, desktop notifications on screen,
   the QML plugin load path (`import Lavender.Containers` from an installed module), icons, translations, accessibility, dark/light themes.
 - Creation, editing and removal: the settings page only stages and validates specs today.
+
+
+### First run
+
+An empty daemon inventory is not a search result. **Find containers** and
+**Find virtual machines** perform read-only discovery of this user's rootless
+Podman and `qemu:///session` environments without requiring a separate enrollment
+screen first. The results distinguish no unenrolled workloads from a failed
+provider lookup; a failed inventory connection offers retry instead. One can
+then explicitly enroll a listed environment without starting or changing its
+runtime. This is not Distrobox-specific detection or support for creating,
+entering, exporting, or starting an unenrolled workload.

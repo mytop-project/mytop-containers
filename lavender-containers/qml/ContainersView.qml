@@ -9,6 +9,12 @@ Rectangle {
     property bool allowEnrollment: false
     property bool picking: false
     readonly property var enrollment: controller ? controller.enrollment : ({})
+    readonly property bool firstRun: allowEnrollment && !!controller && controller.connected
+                                     && controller.model.count === 0 && !picking
+    function findEnvironments(backend) {
+        picking = true
+        controller.discoverExisting(backend)
+    }
     onEnrollmentChanged: if (enrollment.stage === "done") picking = false
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
@@ -81,11 +87,37 @@ Rectangle {
         }
         Label {
             objectName: "emptyLabel"
-            visible: !!view.controller && view.controller.connected && view.controller.model.count === 0
+            visible: view.firstRun || (!view.allowEnrollment && !!view.controller && view.controller.connected && view.controller.model.count === 0)
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted
-            text: view.allowEnrollment ? "No environments enrolled yet." : "No containers or virtual machines yet. Add one in Settings."
+            text: view.allowEnrollment ? "Find your environments" : "No containers or virtual machines yet. Add one in Settings."
+            font.bold: view.allowEnrollment
+            font.pixelSize: view.allowEnrollment ? LavenderPalette.fontSizeTitle : LavenderPalette.fontSizeSmall
+        }
+        Label {
+            objectName: "firstRunHelp"
+            visible: view.firstRun
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.textMuted
+            text: "Nothing is enrolled yet. Search this user’s rootless Podman containers or libvirt user virtual machines. Searching won’t start, change, or enroll anything."
+        }
+        Flow {
+            visible: view.firstRun
+            width: parent.width
+            spacing: LavenderPalette.spacing / 2
+            enabled: !view.enrollment.busy
+            Button {
+                objectName: "findFirstPodman"
+                text: "Find containers"
+                onClicked: view.findEnvironments("ROOTLESS_PODMAN")
+            }
+            Button {
+                objectName: "findFirstSession"
+                text: "Find virtual machines"
+                onClicked: view.findEnvironments("LIBVIRT_QEMU_SESSION")
+            }
         }
         Button {
             objectName: "retryConnection"
@@ -95,9 +127,9 @@ Rectangle {
         }
         Button {
             objectName: "addExisting"
-            visible: view.allowEnrollment && !!view.controller && view.controller.connected
+            visible: view.allowEnrollment && !!view.controller && view.controller.connected && !view.firstRun
             enabled: !view.enrollment.busy
-            text: view.picking ? "Back to environments" : "Enroll existing environment…"
+            text: view.picking ? "Back to environments" : "Find existing environments…"
             onClicked: view.picking = !view.picking
         }
         ScrollView {

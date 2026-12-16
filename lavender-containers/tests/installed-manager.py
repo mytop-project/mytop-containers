@@ -85,8 +85,6 @@ assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainer
 assert "/usr/lib/lavender/lib64/liblavendercontainers.so" in maps
 xdo("windowfocus", "--sync", window)
 xdo("key", "Tab", "space")
-capture("02-providers")
-xdo("key", "Tab", "space")
 capture("03-discovery")
 assert calls.read_text().splitlines() == [f"discover {kind}"]
 xdo("key", "Tab", "Tab", "Tab", "space")
