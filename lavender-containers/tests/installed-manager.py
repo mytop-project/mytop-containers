@@ -84,7 +84,8 @@ maps = Path(f"/proc/{pid}/maps").read_text()
 assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainersplugin.so" in maps
 assert "/usr/lib/lavender/lib64/liblavendercontainers.so" in maps
 xdo("windowfocus", "--sync", window)
-xdo("key", "Tab", "space")
+# The page opens on Create environment; the enrollment route is the next control.
+xdo("key", "Tab", "Tab", "space")
 capture("02-providers")
 xdo("key", "Tab", "space")
 capture("03-discovery")
