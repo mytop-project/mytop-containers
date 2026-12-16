@@ -72,7 +72,7 @@ jobs:
   # The same sources on Fedora with the KDE Frameworks, so the System Settings plugin compiles and the tests also run on a second Qt.
   desktop-kcm:
     runs-on: ubuntu-24.04
-    container: fedora:44
+    container: registry.fedoraproject.org/fedora:44
     steps:
       - name: Install build tools
         run: |
@@ -99,7 +99,7 @@ jobs:
   # restart is done by systemd's file trigger at transaction end, which needs a running user manager that a container does not have.
   rpm-upgrade:
     runs-on: ubuntu-24.04
-    container: fedora:44
+    container: registry.fedoraproject.org/fedora:44
     steps:
       - name: Install build tools
         run: dnf install -y rpm-build systemd-rpm-macros systemd tar gzip
@@ -198,7 +198,7 @@ jobs:
   manager-review:
     if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/review/native-manager-launcher' || github.ref == 'refs/heads/develop')
     runs-on: ubuntu-24.04
-    container: fedora:45
+    container: registry.fedoraproject.org/fedora:45
     steps:
       - run: dnf -y install git rpm-build findutils
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -238,7 +238,7 @@ jobs:
   installed-manager:
     needs: manager-review
     runs-on: ubuntu-24.04
-    container: fedora:45
+    container: registry.fedoraproject.org/fedora:45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
