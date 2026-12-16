@@ -69,6 +69,7 @@ ListView {
                 Label {
                     objectName: "nameLabel"
                     text: row.name
+                    textFormat: Text.PlainText
                     color: LavenderPalette.textPrimary
                     font.pixelSize: LavenderPalette.fontSizeTitle
                     font.bold: true

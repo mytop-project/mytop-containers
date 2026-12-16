@@ -6,6 +6,10 @@ Rectangle {
     id: view
 
     property var controller
+    property bool allowEnrollment: false
+    property bool picking: false
+    readonly property var enrollment: controller ? controller.enrollment : ({})
+    onEnrollmentChanged: if (enrollment.stage === "done") picking = false
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
 
@@ -25,7 +29,7 @@ Rectangle {
             wrapMode: Text.Wrap
             color: LavenderPalette.caution
             text: view.controller
-                  ? (view.controller.serviceDown
+                  ? (view.controller.error.length === 0 ? "Loading environments…" : view.controller.serviceDown
                      ? view.controller.error
                      : "Showing the last known state. " + (view.controller.error.length > 0 ? view.controller.error : "Waiting for the container service."))
                   : ""
@@ -81,9 +85,91 @@ Rectangle {
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted
-            text: "No containers or virtual machines yet. Add one in Settings."
+            text: view.allowEnrollment ? "No environments enrolled yet." : "No containers or virtual machines yet. Add one in Settings."
+        }
+        Button {
+            objectName: "retryConnection"
+            visible: view.allowEnrollment && !!view.controller && !view.controller.connected && view.controller.error.length > 0
+            text: "Retry connection"
+            onClicked: view.controller.refresh()
+        }
+        Button {
+            objectName: "addExisting"
+            visible: view.allowEnrollment && !!view.controller && view.controller.connected
+            enabled: !view.enrollment.busy
+            text: view.picking ? "Back to environments" : "Enroll existing environment…"
+            onClicked: view.picking = !view.picking
+        }
+        ScrollView {
+            id: picker
+            visible: view.picking && !!view.controller && view.controller.connected
+            width: parent.width
+            height: Math.max(0, parent.height - y)
+            clip: true
+            contentWidth: availableWidth
+            Column {
+                width: picker.availableWidth
+                spacing: LavenderPalette.spacing
+                Flow {
+                    width: parent.width
+                    spacing: LavenderPalette.spacing
+                    visible: view.enrollment.stage !== "reloadFailed"
+                    enabled: !view.enrollment.busy
+                    Button {
+                        objectName: "discoverPodman"
+                        text: "Rootless Podman"
+                        onClicked: view.controller.discoverExisting("ROOTLESS_PODMAN")
+                    }
+                    Button {
+                        objectName: "discoverSession"
+                        text: "Libvirt user session"
+                        onClicked: view.controller.discoverExisting("LIBVIRT_QEMU_SESSION")
+                    }
+                }
+                Label {
+                    objectName: "discoveryMessage"
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    color: LavenderPalette.textPrimary
+                    text: !view.enrollment.backend || view.enrollment.stage === "done"
+                          ? "Choose a provider for this user. System virtual machines are unsupported."
+                          : (view.enrollment.backend === "ROOTLESS_PODMAN" ? "Rootless Podman · shared host kernel" : "Libvirt · qemu:///session")
+                            + "\n" + view.enrollment.message
+                }
+                Button {
+                    objectName: "retryDiscovery"
+                    visible: ["error", "ready", "reloadFailed"].includes(view.enrollment.stage)
+                    text: view.enrollment.stage === "reloadFailed" ? "Retry inventory reload" : "Search again"
+                    onClicked: {
+                        if (view.enrollment.stage === "reloadFailed") view.controller.retryInventoryReload()
+                        else view.controller.discoverExisting(view.enrollment.backend)
+                    }
+                }
+                Repeater {
+                    model: view.enrollment.choices || []
+                    Column {
+                        required property var modelData
+                        width: parent.width
+                        Label {
+                            width: parent.width
+                            wrapMode: Text.WrapAnywhere
+                            textFormat: Text.PlainText
+                            color: LavenderPalette.textPrimary
+                            text: parent.modelData.name + "\n" + parent.modelData.instance + "\nInventory ID  " + parent.modelData.id
+                        }
+                        Button {
+                            objectName: "enrollExisting"
+                            text: "Enroll"
+                            enabled: !!view.controller && !view.controller.creating && !view.enrollment.busy
+                            onClicked: view.controller.enrollExisting(parent.modelData.instance)
+                        }
+                    }
+                }
+            }
         }
         WorkloadList {
+            visible: !view.picking
             width: parent.width
             height: parent.height - y
             controller: view.controller

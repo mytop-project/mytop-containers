@@ -40,7 +40,12 @@ class ContainersController : public QObject
     Q_PROPERTY(QString agentCommand READ agentCommand WRITE setAgentCommand NOTIFY agentCommandChanged)
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
     Q_PROPERTY(QVariantMap validation READ validation NOTIFY validationChanged)
+    Q_PROPERTY(QVariantMap enrollment READ enrollment NOTIFY enrollmentChanged)
 public:
+    QVariantMap enrollment() const { return m_enrollment; }
+    Q_INVOKABLE void discoverExisting(const QString &backend);
+    Q_INVOKABLE void enrollExisting(const QString &instance);
+    Q_INVOKABLE void retryInventoryReload();
     explicit ContainersController(QObject *parent = nullptr);
 
     WorkloadModel *model() const;
@@ -117,6 +122,7 @@ public:
     Q_INVOKABLE bool validateSpec(const QString &kind, const QString &name, const QString &specJson);
 
 Q_SIGNALS:
+    void enrollmentChanged();
     void connectedChanged();
     void errorChanged();
     void runningCountChanged();
@@ -160,6 +166,12 @@ private:
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();
 
+    bool listed(const QString &instance) const;
+    void showEnrollment(const QString &stage, const QString &message, const QVariantList &choices = {});
+    QVariantMap m_enrollment;
+    QString m_backend;
+    QString m_pendingId;
+    QString m_pendingInstance;
     DaemonClient m_client;
     WorkloadModel m_model;
     QTimer m_timer;

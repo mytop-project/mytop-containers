@@ -1,6 +1,7 @@
 #include "ContainersController.h"
 
 #include <QDir>
+#include <QSet>
 #include <QFile>
 #include <QJsonArray>
 #include <QFileInfo>
@@ -197,6 +198,10 @@ void ContainersController::refresh()
     }
     m_client.request(command, [this](const QJsonObject &reply, const QString &error) {
         m_refreshing = false;
+        if (error.isEmpty() && !reply.value(QStringLiteral("workloads")).isArray()) {
+            setConnected(false, QStringLiteral("The service did not return an environment list."));
+            return;
+        }
         if (!error.isEmpty()) {
             // Keep what was last shown; say that it may be stale.
             setConnected(false, error);
@@ -570,7 +575,17 @@ void ContainersController::runAgent(const QStringList &arguments, AgentDone done
         // The tool prints the daemon's own reply as its last line of output; failures go to stderr.
         const QList<QByteArray> lines = process->readAllStandardOutput().trimmed().split('\n');
         const QJsonObject reply = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
-        const QString errorText = plainClause(QString::fromUtf8(process->readAllStandardError()));
+        const QString diagnostic = QString::fromUtf8(process->readAllStandardError());
+        QString errorText = plainClause(diagnostic);
+        if (process->arguments().value(0) == QLatin1String("discover") || process->arguments().value(0) == QLatin1String("enroll")) {
+            // Provider stderr can include a traceback before the agent's generic failure.
+            if (diagnostic.contains(QRegularExpression(QStringLiteral("permission denied|access denied|not authorized|authentication failed"),
+                                                       QRegularExpression::CaseInsensitiveOption))) {
+                errorText = QStringLiteral("Permission denied. Check access for your user session.");
+            } else if (diagnostic.contains(QStringLiteral("Could not launch the")) || diagnostic.contains(QStringLiteral("No module named"))) {
+                errorText = QStringLiteral("Provider unavailable. Check that the provider is installed for this session.");
+            }
+        }
         process->deleteLater();
         done(reply, errorText, exitCode == 0 && status == QProcess::NormalExit);
     });
@@ -1159,6 +1174,123 @@ void ContainersController::deleteVm(const QString &id, bool deleteDisks, const Q
         } else {
             setResult(QStringLiteral("Couldn't delete %1: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
         }
+        refresh();
+    });
+}
+
+bool ContainersController::listed(const QString &instance) const
+{
+    // Integrated containers and ordinary Podman entries can refer to the same runtime.
+    for (int row = 0; row < m_model.count(); ++row) {
+        if (m_model.data(m_model.index(row), WorkloadModel::InstanceIdRole).toString() == instance)
+            return true;
+    }
+    return false;
+}
+
+void ContainersController::showEnrollment(const QString &stage, const QString &message, const QVariantList &choices)
+{
+    m_enrollment = {{QStringLiteral("stage"), stage}, {QStringLiteral("message"), message},
+                    {QStringLiteral("backend"), m_backend}, {QStringLiteral("choices"), choices},
+                    {QStringLiteral("busy"), stage == "loading" || stage == "saving" || stage == "reloading"}};
+    Q_EMIT enrollmentChanged();
+}
+
+void ContainersController::discoverExisting(const QString &backend)
+{
+    if (!connected() || m_enrollment.value("busy").toBool() || !m_pendingInstance.isEmpty())
+        return;
+    m_backend = backend;
+    const bool podman = backend == "ROOTLESS_PODMAN";
+    if (!podman && backend != "LIBVIRT_QEMU_SESSION") {
+        showEnrollment("error", QStringLiteral("Unsupported provider. Choose rootless Podman or a libvirt user session."));
+        return;
+    }
+    showEnrollment("loading", QStringLiteral("Looking for existing environments…"));
+    runAgent({"discover", backend}, [this, backend, podman](const QJsonObject &reply, const QString &error, bool ok) {
+        if (!ok) {
+            showEnrollment("error", QStringLiteral("Discovery failed. ") + (error.isEmpty() ? QStringLiteral("Check provider availability and access.") : error));
+            return;
+        }
+        if (reply.value("backend").toString() != backend || !reply.value("workloads").isArray()) {
+            showEnrollment("error", QStringLiteral("The agent returned an incompatible discovery result."));
+            return;
+        }
+        const QRegularExpression valid(podman ? QStringLiteral("^[a-f0-9]{64}$")
+                                             : QStringLiteral("^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"));
+        QVariantList choices;
+        QSet<QString> seen;
+        for (const auto &value : reply.value("workloads").toArray()) {
+            const auto item = value.toObject();
+            const auto instance = item.value("instanceId").toString();
+            const auto name = item.value("name").toString();
+            if (!valid.match(instance).hasMatch() || name.trimmed().isEmpty() || name.size() > 128) {
+                showEnrollment("error", QStringLiteral("The provider returned an invalid environment."));
+                return;
+            }
+            if (!item.value("enrolledCompartmentId").toString().isEmpty() || listed(instance) || seen.contains(instance))
+                continue;
+            seen.insert(instance);
+            const auto base = compartmentIdFor(name);
+            QString id = base;
+            for (int n = 2; !m_model.workload(id).isEmpty(); ++n)
+                id = base.left(52) + "-" + QString::number(n);
+            choices.append(QVariantMap{{"name", name}, {"instance", instance}, {"id", id}});
+        }
+        QString message = choices.isEmpty() ? QStringLiteral("No unenrolled environments found.")
+                                            : QStringLiteral("Enrollment adds an inventory entry and leaves the runtime unchanged.");
+        if (reply.value("truncated").toBool())
+            message += QStringLiteral(" Only the first 128 results were checked.");
+        showEnrollment("ready", message, choices);
+    });
+}
+
+void ContainersController::enrollExisting(const QString &instance)
+{
+    if (!connected() || m_enrollment.value("stage").toString() != "ready" || m_creating)
+        return;
+    const auto choices = m_enrollment.value("choices").toList();
+    for (const auto &choice : choices) {
+        const auto item = choice.toMap();
+        if (item.value("instance").toString() != instance)
+            continue;
+        const auto id = item.value("id").toString();
+        if (listed(instance) || !m_model.workload(id).isEmpty()) {
+            showEnrollment("error", QStringLiteral("The inventory changed. Search again before enrolling."));
+            return;
+        }
+        showEnrollment("saving", QStringLiteral("Verifying and enrolling…"));
+        runAgent({"enroll", id, item.value("name").toString(), m_backend, instance},
+                 [this, id, instance](const QJsonObject &reply, const QString &error, bool ok) {
+            if (!ok) {
+                showEnrollment("error", QStringLiteral("Enrollment failed. Search again. ") + error);
+                return;
+            }
+            m_pendingId = id;
+            m_pendingInstance = instance;
+            if (reply.value("compartmentId").toString() != id || reply.value("instanceId").toString() != instance) {
+                showEnrollment("reloadFailed", QStringLiteral("Enrollment unconfirmed. Reload to check the inventory."));
+                return;
+            }
+            retryInventoryReload();
+        });
+        return;
+    }
+}
+
+void ContainersController::retryInventoryReload()
+{
+    if (m_pendingInstance.isEmpty() || m_enrollment.value("stage").toString() == "reloading")
+        return;
+    showEnrollment("reloading", QStringLiteral("Reloading the inventory…"));
+    reloadAndVerify(m_pendingId, m_pendingInstance, [this](const QString &status, const QString &reason) {
+        if (status != "ok") {
+            showEnrollment("reloadFailed", QStringLiteral("Could not verify the inventory. ") + reason);
+            return;
+        }
+        m_pendingInstance.clear();
+        setResult(QStringLiteral("Enrolled %1.").arg(m_pendingId), false);
+        showEnrollment("done", {});
         refresh();
     });
 }

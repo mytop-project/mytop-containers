@@ -86,4 +86,4 @@ foreach(style Basic Fusion org.kde.desktop)
     set_tests_properties(tst_render_${style} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=${style}" TIMEOUT 120)
 endforeach()
 # The specs the forms build are compared with this file, which the daemon's own tests decode with the real VmSpec and IntegratedSpec.
-target_compile_definitions(tst_views PRIVATE SPEC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/spec-fixtures.json")
+target_compile_definitions(tst_views PRIVATE KCM_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/kcm/contents/ui/main.qml" SPEC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/spec-fixtures.json")

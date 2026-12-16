@@ -153,6 +153,108 @@ private Q_SLOTS:
     void initTestCase()
     {
         LavenderContainers::registerTypes();
+        // Exercise the real settings page with a stand-in for KDE's outer item on the Qt-only runner.
+        qmlRegisterType<QQuickItem>("org.kde.kcmutils", 1, 0, "AbstractKCM");
+    }
+
+    void firstRun_data()
+    {
+        QTest::addColumn<bool>("vm");
+        QTest::newRow("container") << false;
+        QTest::newRow("vm") << true;
+    }
+
+    void firstRun()
+    {
+        QFETCH(bool, vm);
+        const QString backend = vm ? "LIBVIRT_QEMU_SESSION" : "ROOTLESS_PODMAN";
+        const QString instance = vm ? QString("01234567-1234-1234-1234-123456789abc") : QString(64, 'c');
+        const QString state = vm ? "shutoff" : "exited";
+        FakeDaemon daemon;
+        daemon.removeWorkload("web");
+        daemon.removeWorkload("dev");
+        daemon.removeWorkload("win");
+        QTemporaryDir dir;
+        QFile agent(dir.filePath("agent"));
+        QVERIFY(agent.open(QIODevice::WriteOnly));
+        agent.write(QString(R"sh(#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+echo "$@" >> calls
+case "$1" in
+discover)
+    [ "$2" = "%1" ] || exit 1
+    if [ ! -f available ]; then echo "Provider unavailable" >&2; exit 1; fi
+    if [ ! -f allowed ]; then echo "Permission denied" >&2; exit 1; fi
+    echo '{"backend":"%1","workloads":[{"name":"Demo","instanceId":"%2","enrolledCompartmentId":null},{"name":"Demo","instanceId":"%2"},{"name":"Other","instanceId":"%3","enrolledCompartmentId":"other"}],"truncated":false}' ;;
+enroll)
+    [ "$*" = "enroll demo Demo %1 %2" ] || exit 1
+    echo '{"compartmentId":"demo","instanceId":"%2","restartRequired":true}' ;;
+*) exit 1 ;;
+esac
+)sh").arg(backend, instance, vm ? QString("aaaaaaaa-1234-1234-1234-123456789abc") : QString(64, 'd')).toUtf8());
+        agent.close();
+        QVERIFY(agent.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        QQmlComponent page(&engine, QUrl::fromLocalFile(QStringLiteral(KCM_PAGE)));
+        QVERIFY2(page.isReady(), qPrintable(page.errorString()));
+        QScopedPointer<QQuickItem> root(qobject_cast<QQuickItem *>(page.beginCreate(engine.rootContext())));
+        QVERIFY(root);
+        auto *controller = root->findChild<ContainersController *>();
+        QVERIFY(controller);
+        controller->setSocketPath(daemon.socketPath());
+        controller->setAgentCommand(agent.fileName());
+        page.completeCreate();
+        host(window, root.data());
+        QVERIFY(waitFor([&] { return controller->connected(); }));
+        controller->stopPolling();
+        auto items = [&](const QString &name) { return allItems(root.data(), name); };
+        auto click = [&](const QString &name) {
+            QVERIFY2(waitFor([&] {
+                auto *item = items(name).value(0);
+                return item && item->isVisible() && item->isEnabled() && item->width() > 0;
+            }), qPrintable(name));
+            QTest::qWait(50);
+            auto *item = items(name).first();
+            QTest::mouseClick(&window, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        auto message = [&] { return items("discoveryMessage").first()->property("text").toString(); };
+        const QString button = vm ? "discoverSession" : "discoverPodman";
+        QVERIFY(items("emptyLabel").first()->isVisible());
+        click("addExisting");
+        QVERIFY(message().contains("unsupported"));
+        controller->discoverExisting("LIBVIRT_QEMU_SYSTEM");
+        QVERIFY(!QFile::exists(dir.filePath("calls")));
+        click(button);
+        QVERIFY(waitFor([&] { return message().contains("unavailable"); }));
+        QVERIFY(QFile(dir.filePath("available")).open(QIODevice::WriteOnly));
+        click("retryDiscovery");
+        QVERIFY(waitFor([&] { return message().contains("Permission denied"); }));
+        QVERIFY(QFile(dir.filePath("allowed")).open(QIODevice::WriteOnly));
+        click("retryDiscovery");
+        QVERIFY(waitFor([&] { return items("enrollExisting").size() == 1; }));
+        daemon.reloadRejects = "Inventory busy";
+        click("enrollExisting");
+        controller->enrollExisting(instance);
+        QVERIFY(waitFor([&] { return message().contains("Inventory busy"); }));
+        QCOMPARE(controller->model()->count(), 0);
+        daemon.reloadRejects.clear();
+        daemon.enroll("demo", instance);
+        daemon.addWorkload(daemon.workload("demo", "Demo", backend, instance, state));
+        click("retryDiscovery");
+        QVERIFY(waitFor([&] { return !items("detailLabel").isEmpty(); }));
+        QVERIFY(items("detailLabel").first()->property("text").toString().contains(state, Qt::CaseInsensitive));
+        click("addExisting");
+        click(button);
+        QVERIFY(waitFor([&] { return message().contains("No unenrolled"); }));
+        QVERIFY(items("enrollExisting").isEmpty());
+        QFile calls(dir.filePath("calls"));
+        QVERIFY(calls.open(QIODevice::ReadOnly));
+        const auto log = calls.readAll();
+        QCOMPARE(log.count("enroll "), 1);
+        QVERIFY(!log.contains("start"));
+        QVERIFY(!daemon.requests.join('\n').contains("compartment-start"));
     }
 
     void theListShowsEachWorkloadWithOnlyItsOfferedButtons()

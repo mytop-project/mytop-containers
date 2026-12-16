@@ -34,6 +34,7 @@ KCM.AbstractKCM {
 
             ColumnLayout {
                 ContainersView {
+                    allowEnrollment: true
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     controller: containers
