@@ -1428,7 +1428,7 @@ esac
         click("stepNext");
         QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("name"));
         QVERIFY(!item("stepNext")->isEnabled());
-        engineObject->setProperty("nameText", QStringLiteral("dev"));
+        engineObject->setProperty("nameText", QStringLiteral("fresh-box"));
         click("stepNext");
         QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("resources"));
         click("presetLight");
@@ -1451,14 +1451,14 @@ esac
         QVERIFY(waitFor([&] { return !allItems(flow, QStringLiteral("summaryLine")).isEmpty(); }));
         QStringList lines;
         for (QQuickItem *line : allItems(flow, QStringLiteral("summaryLine"))) lines << line->property("text").toString();
-        QVERIFY(lines.contains(QStringLiteral("Name: dev")));
+        QVERIFY(lines.contains(QStringLiteral("Name: fresh-box")));
         QVERIFY(lines.contains(QStringLiteral("Kind: Container")));
         QVERIFY(lines.contains(QStringLiteral("Network: No network")));
         const QString reach = item("reachLine")->property("text").toString();
         QVERIFY2(reach.contains(QStringLiteral("home folder (read only)")) && reach.contains(QStringLiteral("no network")), qPrintable(reach));
         // The same spec the form always built goes to the daemon.
         const QVariantMap spec = toMap(engineObject->property("spec"));
-        QCOMPARE(spec.value(QStringLiteral("name")).toString(), QStringLiteral("dev"));
+        QCOMPARE(spec.value(QStringLiteral("name")).toString(), QStringLiteral("fresh-box"));
         QCOMPARE(spec.value(QStringLiteral("image")).toString(), QStringLiteral("registry.example/tools:latest"));
         QCOMPARE(spec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_ONLY"));
         QCOMPARE(spec.value(QStringLiteral("network")).toString(), QStringLiteral("NONE"));
@@ -1482,7 +1482,7 @@ esac
         QVERIFY(waitFor([&] { return !controller.creating(); }));
         QVERIFY(waitFor([&] { auto *t = item("failTitle"); auto *d = item("doneTitle"); return (t && t->isVisible()) || (d && d->isVisible()); }));
         if (item("failTitle")->isVisible()) {
-            QVERIFY(item("failTitle")->property("text").toString().contains(QStringLiteral("dev")));
+            QVERIFY(item("failTitle")->property("text").toString().contains(QStringLiteral("fresh-box")));
             QVERIFY(item("tryAgain")->isVisible());
             QVERIFY(item("copyDetails")->isVisible());
             click("tryAgain");
