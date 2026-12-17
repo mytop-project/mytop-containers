@@ -1,6 +1,7 @@
 #include "Register.h"
 
 #include "ContainersController.h"
+#include "WorkloadFilter.h"
 #include "WorkloadModel.h"
 
 #include <QQmlEngine>
@@ -16,6 +17,7 @@ void LavenderContainers::registerTypes()
     const char *uri = "Lavender.Containers";
     qmlRegisterType<ContainersController>(uri, 1, 0, "ContainersController");
     qmlRegisterUncreatableType<WorkloadModel>(uri, 1, 0, "WorkloadModel", QStringLiteral("Owned by ContainersController"));
+    qmlRegisterType<WorkloadFilter>(uri, 1, 0, "WorkloadFilter");
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/Lavender/Containers/LavenderPalette.qml")), uri, 1, 0, "LavenderPalette");
     const char *views[] = {"EnvironmentsPage", "CreateEnvironmentPage", "ContainersView", "WorkloadList", "IsolationView", "CreateContainerForm", "CreateVmForm", "CreationStatus", "LavenderCheckBox", "PlainComboBox"};
     for (const char *view : views) {

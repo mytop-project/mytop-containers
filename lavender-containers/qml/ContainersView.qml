@@ -168,7 +168,39 @@ Rectangle {
                 }
             }
         }
+        // Find and arrange environments once there are enough to need it (the manager window, not the applet).
+        Row {
+            objectName: "listTools"
+            visible: view.allowEnrollment && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            spacing: LavenderPalette.spacing
+            TextField {
+                id: searchField
+                objectName: "searchField"
+                width: parent.width - groupChoice.width - parent.spacing
+                placeholderText: "Search environments"
+                Accessible.name: "Search environments"
+                onTextChanged: workloads.query = text
+            }
+            ComboBox {
+                id: groupChoice
+                objectName: "groupChoice"
+                width: 190
+                Accessible.name: "Group by"
+                model: ["No grouping", "Group by group", "Group by kind", "Group by status"]
+                onActivated: workloads.groupBy = ["none", "group", "kind", "state"][currentIndex]
+            }
+        }
+        Label {
+            objectName: "noMatchLabel"
+            visible: !view.picking && searchField.text.trim().length > 0 && workloads.count === 0 && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.textMuted
+            text: "No environment matches \u201c" + searchField.text.trim() + "\u201d."
+        }
         WorkloadList {
+            id: workloads
             visible: !view.picking
             width: parent.width
             height: parent.height - y

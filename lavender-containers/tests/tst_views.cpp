@@ -288,6 +288,55 @@ esac
         delete view;
     }
 
+    void theListSearchesAndGroupsWithoutChangingWhatTheDaemonReported()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *view = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nContainersView { allowEnrollment: true }", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(view);
+        host(window, view);
+        QTest::qWait(100);
+        QVERIFY(waitFor([&] { auto *t = allItems(view, QStringLiteral("listTools")).value(0); return t && t->isVisible(); }));
+        QCOMPARE(allItems(view, QStringLiteral("nameLabel")).size(), 3);
+
+        auto *search = allItems(view, QStringLiteral("searchField")).first();
+        search->setProperty("text", QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return allItems(view, QStringLiteral("nameLabel")).size() == 1; }));
+        QCOMPARE(allItems(view, QStringLiteral("nameLabel")).first()->property("text").toString(), QStringLiteral("Windows"));
+        search->setProperty("text", QStringLiteral("zzz-nothing"));
+        QVERIFY(waitFor([&] { return allItems(view, QStringLiteral("nameLabel")).isEmpty() && allItems(view, QStringLiteral("noMatchLabel")).first()->isVisible(); }));
+        search->setProperty("text", QString());
+        QVERIFY(waitFor([&] { return allItems(view, QStringLiteral("nameLabel")).size() == 3; }));
+        QVERIFY(!allItems(view, QStringLiteral("noMatchLabel")).first()->isVisible());
+
+        // Grouping keeps the same three environments and adds section headers; it never changes what the daemon holds.
+        QVERIFY(allItems(view, QStringLiteral("sectionHeader")).isEmpty());
+        auto *choice = allItems(view, QStringLiteral("groupChoice")).first();
+        choice->setProperty("currentIndex", 3);
+        QVERIFY(QMetaObject::invokeMethod(choice, "activated", Q_ARG(int, 3)));
+        QVERIFY(waitFor([&] { return !allItems(view, QStringLiteral("sectionHeader")).isEmpty(); }));
+        QCOMPARE(allItems(view, QStringLiteral("nameLabel")).size(), 3);
+        QCOMPARE(controller.model()->count(), 3);
+        delete view;
+    }
+
+    void theSurfacesFollowTheSystemColorScheme()
+    {
+        QQmlEngine engine;
+        auto *probe = create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nItem { SystemPalette { id: sys } property color surface: LavenderPalette.surface; property color expected: sys.window; property color text: LavenderPalette.textPrimary; property color expectedText: sys.windowText }", {});
+        QVERIFY(probe);
+        QCOMPARE(probe->property("surface").value<QColor>(), probe->property("expected").value<QColor>());
+        QCOMPARE(probe->property("text").value<QColor>(), probe->property("expectedText").value<QColor>());
+        delete probe;
+    }
+
     void clickingStartAsksTheDaemonAndTheRowFollows()
     {
         FakeDaemon daemon;

@@ -9,10 +9,36 @@ ListView {
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
 
+    /// Narrow to what matches, and keep like with like together: "none", "group", "kind" or "state".
+    property string query: ""
+    property string groupBy: "none"
+    readonly property alias filter: workloadFilter
+
     objectName: "workloadList"
-    model: controller ? controller.model : null
+    model: workloadFilter
     spacing: LavenderPalette.spacing
     clip: true
+
+    WorkloadFilter {
+        id: workloadFilter
+        sourceModel: list.controller ? list.controller.model : null
+        query: list.query
+        groupBy: list.groupBy
+    }
+
+    section.property: list.groupBy === "none" ? "" : "sectionLabel"
+    section.criteria: ViewSection.FullString
+    section.delegate: Label {
+        required property string section
+        objectName: "sectionHeader"
+        width: list.width
+        topPadding: LavenderPalette.spacing / 2
+        text: section
+        color: LavenderPalette.textMuted
+        font.pixelSize: LavenderPalette.fontSizeSmall
+        font.bold: true
+        font.capitalization: Font.AllUppercase
+    }
 
     delegate: Rectangle {
         id: row

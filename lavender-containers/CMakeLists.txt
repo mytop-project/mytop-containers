@@ -14,6 +14,7 @@ set(LAVENDER_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QU
 add_library(lavendercontainers SHARED
     src/DaemonClient.cpp
     src/WorkloadModel.cpp
+    src/WorkloadFilter.cpp
     src/ContainersController.cpp
     src/Register.cpp
 )
