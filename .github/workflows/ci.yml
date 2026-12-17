@@ -247,19 +247,34 @@ jobs:
         with:
           name: manager-install-inputs
           path: out
-      - name: Install on clean Fedora 45 with the shipped 104.1 tools and daemon
+      - name: Install on clean Fedora 45 with the published tools and daemon
         shell: bash
         run: |
           set -euo pipefail
           mkdir proof
           (cd out && sha256sum -c SHA256SUMS)
           grep -Fx "mytop-containers $GITHUB_SHA" out/revisions.txt
-          cat > proof/baseline.sha256 <<'EOF'
-          7800847f5049955c8a339a1231d68fa1d5b45994ada30b3f9b7dd58d411aad5e  rainbow-environment-tools-0.1-104.1.unstable.fc45.x86_64.rpm
-          a9c4fbecb2d10a5d4bcf7d78be93db79c9ceb1385492f82a0e4c1d000d4ffb6b  rainbow-virtd-0.2-104.1.unstable.fc45.noarch.rpm
-          EOF
+          # The repository keeps only its newest build, so a fixed pin goes stale. Resolve the published tools and
+          # daemon from the repository's own metadata and check each download against the hash it lists.
+          dnf -y install zstd python3
+          base=https://mytop-project.github.io/carabiner/unstable/45/x86_64
+          primary=$(curl --retry 3 -fsSL "$base/repodata/repomd.xml" | grep -o 'repodata/[^"]*primary.xml[^"]*' | head -1)
+          curl --retry 3 -fsSL "$base/$primary" | zstd -dc > proof/primary.xml
+          python3 -I - > proof/baseline.sha256 <<'PY'
+          import re
+          x = open("proof/primary.xml").read()
+          want = {"rainbow-environment-tools", "rainbow-virtd"}
+          for m in re.finditer(r'<package type="rpm">(.*?)</package>', x, re.S):
+              b = m.group(1)
+              n = re.search(r"<name>(.*?)</name>", b).group(1)
+              if n in want:
+                  print(re.search(r'<checksum type="sha256"[^>]*>(.*?)</', b).group(1) + "  " + re.search(r'href="(.*?)"', b).group(1))
+                  want.discard(n)
+          assert not want, want
+          PY
+          cat proof/baseline.sha256
           while read -r hash file; do
-            curl --retry 3 -fsSLO "https://mytop-project.github.io/carabiner/unstable/45/x86_64/$file"
+            curl --retry 3 -fsSLO "$base/$file"
           done < proof/baseline.sha256
           sha256sum -c proof/baseline.sha256
           if rpm -q systemd-standalone-tmpfiles; then dnf -y swap systemd-standalone-tmpfiles systemd; fi
