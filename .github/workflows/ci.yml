@@ -32,9 +32,13 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          # develop is not the default branch, so by default it would only read a cache nobody fills. Let it fill it:
+          # Maven Central rate-limits the shared runners and the downloads are what fail.
+          cache-read-only: false
 
       - name: Test every module
-        run: ./gradlew test --stacktrace
+        run: ./gradlew test --stacktrace || { sleep 90; ./gradlew test --stacktrace; }
 
   installed-launcher:
     runs-on: ubuntu-24.04
