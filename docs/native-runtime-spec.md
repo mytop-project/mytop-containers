@@ -67,8 +67,8 @@ Android lacks a provider, `create-options` omits that provider; the UI never sho
 `rainbow-virtd` / `virtd-vm` split was modelled on the Android one and has not been reconciled with it; that
 reconciliation is a separate, later piece of work.
 
-## Open questions
+## Decisions
 
-1. Where the C and Rust code lives: a new repository, or beside the Kotlin daemon until it is removed.
-2. Whether OniiDroid's runtime (also Kotlin today) is replaced by the same core or adapts it.
-3. How the Rust components are packaged for Fedora and for the NDK.
+1. The C and Rust code lives in a new repository, with a checked-in API spec, because OniiDroid uses it too.
+2. OniiDroid's Kotlin runtime is replaced by this same core, not adapted.
+3. Packaging the Rust parts for Fedora and the NDK is being handled by Mech.
