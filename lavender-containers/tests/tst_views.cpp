@@ -1489,6 +1489,16 @@ esac
         QVERIFY(waitFor([&] { return controller.connected(); }));
         controller.stopPolling();
 
+        // A stand-in for Podman that holds two images, so the list can show what is already here.
+        QTemporaryDir podmanDir;
+        const QString podman = podmanDir.path() + QStringLiteral("/podman.sh");
+        QFile podmanFile(podman);
+        QVERIFY(podmanFile.open(QIODevice::WriteOnly));
+        podmanFile.write("#!/bin/sh\necho '[{\"Id\":\"a\",\"Names\":[\"localhost/mine:1\",\"quay.io/own/thing:2\"],\"Size\":5}]'\n");
+        podmanFile.close();
+        podmanFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        controller.setImageCommand(podman);
+
         QQuickWindow window;
         QQmlEngine engine;
         auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateEnvironmentPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
@@ -1516,8 +1526,11 @@ esac
         QVERIFY(!item("stepNext")->isEnabled());
         QObject *engineObject = qvariant_cast<QObject *>(flow->property("engine"));
         QVERIFY(engineObject);
-        // The base step offers a searchable list: it narrows as the person types, and choosing one fills the image.
+        // The base step offers a searchable list: images already here first, then suggestions. It narrows as the person
+        // types, and choosing one fills the image.
         QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() >= 6; }));
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("localImageChoice")).size() == 2; }));
+        QVERIFY(item("localHeader")->isVisible());
         engineObject->setProperty("imageText", QStringLiteral("arch"));
         QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() == 1; }));
         click("imageChoice");

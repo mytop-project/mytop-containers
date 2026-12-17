@@ -48,11 +48,12 @@ Rectangle {
         { name: "Alpine", note: "Very small, musl based", ref: "docker.io/library/alpine:latest" },
         { name: "Debian", note: "Plain Debian stable", ref: "docker.io/library/debian:stable-slim" }
     ]
-    readonly property var imageMatches: {
-        const q = (engine && !isVm ? engine.imageText : "").trim().toLowerCase()
-        if (q.length === 0) return imageCatalog
-        return imageCatalog.filter(e => e.name.toLowerCase().indexOf(q) >= 0 || e.ref.toLowerCase().indexOf(q) >= 0 || e.note.toLowerCase().indexOf(q) >= 0)
-    }
+    readonly property string imageQuery: (engine && !isVm ? engine.imageText : "").trim().toLowerCase()
+    /// What this computer's Podman already holds, narrowed by what was typed.
+    readonly property var localMatches: (manager.localImages || []).filter(e => imageQuery.length === 0 || e.reference.toLowerCase().indexOf(imageQuery) >= 0)
+    readonly property var catalogMatches: imageQuery.length === 0 ? imageCatalog
+        : imageCatalog.filter(e => e.name.toLowerCase().indexOf(imageQuery) >= 0 || e.ref.toLowerCase().indexOf(imageQuery) >= 0 || e.note.toLowerCase().indexOf(imageQuery) >= 0)
+    readonly property int imageMatchCount: localMatches.length + catalogMatches.length
     readonly property bool narrow: compact || width < 520
     readonly property var engine: provider === "vm" ? vmLoader.item : (provider === "container" && containerLoader.item ? containerLoader.item.form : null)
     readonly property bool isVm: provider === "vm"
@@ -77,6 +78,7 @@ Rectangle {
 
     function choose(kind) {
         provider = kind
+        if (kind === "container") manager.loadLocalImages()
         preset = ""
         exactValues = false
     }
@@ -308,8 +310,23 @@ Rectangle {
                                 text: flow.engine && !flow.isVm ? flow.engine.imageText : ""
                                 onTextEdited: if (flow.engine && !flow.isVm) flow.engine.imageText = text
                             }
+                            Label { objectName: "localHeader"; visible: !flow.isVm && flow.localMatches.length > 0; width: parent.width; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; font.bold: true; text: "ON THIS COMPUTER" }
                             Repeater {
-                                model: !flow.isVm ? flow.imageMatches : []
+                                model: !flow.isVm ? flow.localMatches : []
+                                Button {
+                                    required property var modelData
+                                    objectName: "localImageChoice"
+                                    width: parent.width
+                                    checkable: true
+                                    autoExclusive: true
+                                    checked: !!flow.engine && flow.engine.imageText === modelData.reference
+                                    text: modelData.reference + "\nAlready here: nothing is downloaded"
+                                    onClicked: if (flow.engine) { flow.engine.imageText = modelData.reference; flow.engine.pullChecked = false }
+                                }
+                            }
+                            Label { objectName: "catalogHeader"; visible: !flow.isVm && flow.catalogMatches.length > 0; width: parent.width; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; font.bold: true; text: "SUGGESTED" }
+                            Repeater {
+                                model: !flow.isVm ? flow.catalogMatches : []
                                 Button {
                                     required property var modelData
                                     objectName: "imageChoice"
@@ -317,17 +334,17 @@ Rectangle {
                                     checkable: true
                                     autoExclusive: true
                                     checked: !!flow.engine && flow.engine.imageText === modelData.ref
-                                    text: modelData.name + "\n" + modelData.note + " (" + modelData.ref + ")"
-                                    onClicked: if (flow.engine) flow.engine.imageText = modelData.ref
+                                    text: modelData.name + "\n" + modelData.note + " (" + modelData.ref + "). Downloaded when created."
+                                    onClicked: if (flow.engine) { flow.engine.imageText = modelData.ref; flow.engine.pullChecked = true }
                                 }
                             }
                             Label {
                                 objectName: "noImageMatch"
-                                visible: !flow.isVm && flow.imageMatches.length === 0
+                                visible: !flow.isVm && flow.imageMatchCount === 0
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 color: LavenderPalette.textMuted
-                                text: "Nothing in the list matches. What you typed is used as the image reference."
+                                text: "No image matches \u201c" + (flow.engine ? flow.engine.imageText.trim() : "") + "\u201d. It is used as the image address you typed."
                             }
                             LavenderCheckBox {
                                 objectName: "pullToggle"

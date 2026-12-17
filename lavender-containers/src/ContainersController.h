@@ -42,6 +42,10 @@ class ContainersController : public QObject
     Q_PROPERTY(bool creating READ creating NOTIFY creatingChanged)
     Q_PROPERTY(QString agentCommand READ agentCommand WRITE setAgentCommand NOTIFY agentCommandChanged)
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
+    /// Images already on this computer, as {reference, size}: what the person's own Podman holds. Read only.
+    Q_PROPERTY(QVariantList localImages READ localImages NOTIFY localImagesChanged)
+    /// The Podman command to ask; empty means the one on the path. Settable so a test can stand in for it.
+    Q_PROPERTY(QString imageCommand READ imageCommand WRITE setImageCommand NOTIFY imageCommandChanged)
     Q_PROPERTY(QVariantMap validation READ validation NOTIFY validationChanged)
     Q_PROPERTY(QVariantMap enrollment READ enrollment NOTIFY enrollmentChanged)
 public:
@@ -122,10 +126,17 @@ public:
     /// Whether a workload with this name, or the compartment ID made from it, is already in the list.
     Q_INVOKABLE bool nameTaken(const QString &name) const;
     Q_INVOKABLE void loadIsolation(const QString &id);
+    /// Reads the images in the user's rootless Podman (`podman images`). It only reads; with no Podman the list stays empty.
+    Q_INVOKABLE void loadLocalImages();
+    QVariantList localImages() const { return m_localImages; }
+    QString imageCommand() const { return m_imageCommand; }
+    void setImageCommand(const QString &command);
     /// Writes the spec where the daemon reads staged specs, then asks the daemon to validate it. kind is vm or container.
     Q_INVOKABLE bool validateSpec(const QString &kind, const QString &name, const QString &specJson);
 
 Q_SIGNALS:
+    void localImagesChanged();
+    void imageCommandChanged();
     void enrollmentChanged();
     void connectedChanged();
     void errorChanged();
@@ -180,6 +191,8 @@ private:
     WorkloadModel m_model;
     WorkloadFilter m_filter;
     QString m_isolationFor;
+    QVariantList m_localImages;
+    QString m_imageCommand;
     QTimer m_timer;
     bool m_connected = false;
     bool m_refreshing = false;

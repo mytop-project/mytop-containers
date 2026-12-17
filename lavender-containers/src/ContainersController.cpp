@@ -388,6 +388,58 @@ void ContainersController::loadIsolation(const QString &id)
                      });
 }
 
+void ContainersController::setImageCommand(const QString &command)
+{
+    if (command != m_imageCommand) {
+        m_imageCommand = command;
+        Q_EMIT imageCommandChanged();
+    }
+}
+
+void ContainersController::loadLocalImages()
+{
+    const QString podman = m_imageCommand.isEmpty() ? QStandardPaths::findExecutable(QStringLiteral("podman")) : m_imageCommand;
+    if (podman.isEmpty()) {
+        return;
+    }
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::errorOccurred, this, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            process->deleteLater();
+        }
+    });
+    connect(process, &QProcess::finished, this, [this, process](int exitCode, QProcess::ExitStatus status) {
+        const QByteArray out = process->readAllStandardOutput();
+        process->deleteLater();
+        if (exitCode != 0 || status != QProcess::NormalExit) {
+            return;
+        }
+        QVariantList images;
+        QSet<QString> seen;
+        for (const QJsonValue &value : QJsonDocument::fromJson(out).array()) {
+            const QJsonObject item = value.toObject();
+            QJsonArray names = item.value(QStringLiteral("Names")).toArray();
+            if (names.isEmpty()) {
+                names = item.value(QStringLiteral("RepoTags")).toArray();
+            }
+            for (const QJsonValue &name : names) {
+                const QString reference = name.toString();
+                if (reference.isEmpty() || reference.startsWith(QLatin1Char('<')) || seen.contains(reference)) {
+                    continue;
+                }
+                seen.insert(reference);
+                images.append(QVariantMap{{QStringLiteral("reference"), reference}, {QStringLiteral("size"), item.value(QStringLiteral("Size")).toDouble()}});
+            }
+        }
+        std::sort(images.begin(), images.end(), [](const QVariant &a, const QVariant &b) {
+            return a.toMap().value(QStringLiteral("reference")).toString().compare(b.toMap().value(QStringLiteral("reference")).toString(), Qt::CaseInsensitive) < 0;
+        });
+        m_localImages = images;
+        Q_EMIT localImagesChanged();
+    });
+    process->start(podman, {QStringLiteral("images"), QStringLiteral("--format"), QStringLiteral("json")});
+}
+
 QString ContainersController::stagingDirectory()
 {
     return QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + QStringLiteral("/rainbow-virtd/specs");

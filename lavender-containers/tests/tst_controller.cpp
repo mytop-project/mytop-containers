@@ -207,6 +207,25 @@ private Q_SLOTS:
         QCOMPARE(controller.isolation().value(QStringLiteral("claims")).toList().size(), 3);
     }
 
+    void localImagesAreReadFromPodmanAndNothingElse()
+    {
+        QTemporaryDir dir;
+        const QString script = dir.path() + QStringLiteral("/podman.sh");
+        QFile file(script);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\n[ \"$1\" = images ] && [ \"$2\" = --format ] && [ \"$3\" = json ] || exit 9\n"
+                   "echo '[{\"Id\":\"a\",\"Names\":[\"quay.io/toolbx/arch-toolbox:latest\",\"localhost/mine:1\"],\"Size\":123456},{\"Id\":\"b\",\"Names\":null,\"RepoTags\":[\"<none>:<none>\"],\"Size\":1}]'\n");
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        ContainersController controller;
+        controller.setImageCommand(script);
+        QVERIFY(controller.localImages().isEmpty());
+        controller.loadLocalImages();
+        QVERIFY(waitFor([&] { return controller.localImages().size() == 2; }));
+        QCOMPARE(controller.localImages().at(0).toMap().value(QStringLiteral("reference")).toString(), QStringLiteral("localhost/mine:1"));
+        QCOMPARE(controller.localImages().at(1).toMap().value(QStringLiteral("reference")).toString(), QStringLiteral("quay.io/toolbx/arch-toolbox:latest"));
+    }
+
     // A stand-in for mytop-view-compartment: answers --available, otherwise records its arguments.
     static QString viewerScript(QTemporaryDir &dir, int availableExit)
     {
