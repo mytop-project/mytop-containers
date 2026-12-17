@@ -36,6 +36,23 @@ Rectangle {
         { key: "review", title: "Review" }
     ]
     readonly property string stepKey: steps[stepIndex].key
+    /// Well-known base images, searchable in the base step. Anything else can still be typed in. Images already on this
+    /// computer are not listed: the daemon has no operation for them yet.
+    readonly property var imageCatalog: [
+        { name: "Fedora Toolbox", note: "Fedora with the usual development tools", ref: "registry.fedoraproject.org/fedora-toolbox:44" },
+        { name: "Fedora", note: "Plain Fedora", ref: "registry.fedoraproject.org/fedora:44" },
+        { name: "Ubuntu Toolbox", note: "Ubuntu 24.04 LTS for toolbox-style use", ref: "quay.io/toolbx/ubuntu-toolbox:24.04" },
+        { name: "Debian Toolbox", note: "Debian 12 for toolbox-style use", ref: "quay.io/toolbx-images/debian-toolbox:12" },
+        { name: "Arch Linux Toolbox", note: "Rolling Arch Linux", ref: "quay.io/toolbx/arch-toolbox:latest" },
+        { name: "openSUSE Tumbleweed", note: "Rolling openSUSE", ref: "registry.opensuse.org/opensuse/tumbleweed:latest" },
+        { name: "Alpine", note: "Very small, musl based", ref: "docker.io/library/alpine:latest" },
+        { name: "Debian", note: "Plain Debian stable", ref: "docker.io/library/debian:stable-slim" }
+    ]
+    readonly property var imageMatches: {
+        const q = (engine && !isVm ? engine.imageText : "").trim().toLowerCase()
+        if (q.length === 0) return imageCatalog
+        return imageCatalog.filter(e => e.name.toLowerCase().indexOf(q) >= 0 || e.ref.toLowerCase().indexOf(q) >= 0 || e.note.toLowerCase().indexOf(q) >= 0)
+    }
     readonly property bool narrow: compact || width < 520
     readonly property var engine: provider === "vm" ? vmLoader.item : (provider === "container" && containerLoader.item ? containerLoader.item.form : null)
     readonly property bool isVm: provider === "vm"
@@ -287,9 +304,30 @@ Rectangle {
                                 objectName: "imageField"
                                 width: parent.width
                                 visible: !flow.isVm
-                                placeholderText: "Image, such as registry.fedoraproject.org/fedora-toolbox:latest"
+                                placeholderText: "Search the list, or type any image reference"
                                 text: flow.engine && !flow.isVm ? flow.engine.imageText : ""
                                 onTextEdited: if (flow.engine && !flow.isVm) flow.engine.imageText = text
+                            }
+                            Repeater {
+                                model: !flow.isVm ? flow.imageMatches : []
+                                Button {
+                                    required property var modelData
+                                    objectName: "imageChoice"
+                                    width: parent.width
+                                    checkable: true
+                                    autoExclusive: true
+                                    checked: !!flow.engine && flow.engine.imageText === modelData.ref
+                                    text: modelData.name + "\n" + modelData.note + " (" + modelData.ref + ")"
+                                    onClicked: if (flow.engine) flow.engine.imageText = modelData.ref
+                                }
+                            }
+                            Label {
+                                objectName: "noImageMatch"
+                                visible: !flow.isVm && flow.imageMatches.length === 0
+                                width: parent.width
+                                wrapMode: Text.Wrap
+                                color: LavenderPalette.textMuted
+                                text: "Nothing in the list matches. What you typed is used as the image reference."
                             }
                             LavenderCheckBox {
                                 objectName: "pullToggle"

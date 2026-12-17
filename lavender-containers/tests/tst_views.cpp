@@ -1424,6 +1424,15 @@ esac
         QVERIFY(!item("stepNext")->isEnabled());
         QObject *engineObject = qvariant_cast<QObject *>(flow->property("engine"));
         QVERIFY(engineObject);
+        // The base step offers a searchable list: it narrows as the person types, and choosing one fills the image.
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() >= 6; }));
+        engineObject->setProperty("imageText", QStringLiteral("arch"));
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() == 1; }));
+        click("imageChoice");
+        QCOMPARE(engineObject->property("imageText").toString(), QStringLiteral("quay.io/toolbx/arch-toolbox:latest"));
+        engineObject->setProperty("imageText", QStringLiteral("zzz-nothing"));
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).isEmpty() && item("noImageMatch")->isVisible(); }));
+        QVERIFY(item("stepNext")->isEnabled());
         engineObject->setProperty("imageText", QStringLiteral("registry.example/tools:latest"));
         click("stepNext");
         QCOMPARE(flow->property("stepKey").toString(), QStringLiteral("name"));
