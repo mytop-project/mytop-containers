@@ -1605,6 +1605,47 @@ esac
         delete flow;
     }
 
+    void anIntentRecommendsAKindAndItsDefaults()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+        controller.setImageCommand(QStringLiteral("/bin/false"));
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateEnvironmentPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(flow);
+        host(window, flow);
+        QTest::qWait(100);
+        auto item = [&](const char *name) { return allItems(flow, QString::fromLatin1(name)).value(0); };
+        QVERIFY(QMetaObject::invokeMethod(item("startNew"), "clicked"));
+        QTest::qWait(30);
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("intent")).size() == 6; }));
+        // Nothing is chosen until the person chooses.
+        QVERIFY(!item("stepNext")->isEnabled());
+        // "A desktop app in a container" recommends a container that shows windows and plays sound.
+        QVERIFY(QMetaObject::invokeMethod(allItems(flow, QStringLiteral("intent")).at(1), "clicked"));
+        QVERIFY(waitFor([&] { return flow->property("provider").toString() == QStringLiteral("container"); }));
+        QObject *engineObject = qvariant_cast<QObject *>(flow->property("engine"));
+        QVERIFY(engineObject);
+        QVERIFY(waitFor([&] { return engineObject->property("displayChecked").toBool() && engineObject->property("audioChecked").toBool(); }));
+        QVERIFY(item("stepNext")->isEnabled());
+        // Windows 11 recommends a virtual machine with the Windows guest.
+        QVERIFY(QMetaObject::invokeMethod(allItems(flow, QStringLiteral("intent")).at(4), "clicked"));
+        QVERIFY(waitFor([&] { return flow->property("provider").toString() == QStringLiteral("vm"); }));
+        QObject *vm = qvariant_cast<QObject *>(flow->property("engine"));
+        QVERIFY(waitFor([&] { return vm && vm->property("guestIndex").toInt() == 1; }));
+        // The kind can still be chosen directly, with no intent.
+        QVERIFY(QMetaObject::invokeMethod(item("chooseContainer"), "clicked"));
+        QCOMPARE(flow->property("intent").toString(), QString());
+        QCOMPARE(flow->property("provider").toString(), QStringLiteral("container"));
+        delete flow;
+    }
+
     void theVirtualMachineKindReadsTheHostOnlyWhenItIsChosen()
     {
         FakeDaemon daemon;

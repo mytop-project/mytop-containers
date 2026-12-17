@@ -27,7 +27,7 @@ Rectangle {
     signal enrollRequested()
 
     readonly property var steps: [
-        { key: "provider", title: "What to make" },
+        { key: "provider", title: "What for" },
         { key: "base", title: "What it starts from" },
         { key: "name", title: "Name" },
         { key: "resources", title: "Size" },
@@ -35,6 +35,17 @@ Rectangle {
         { key: "storage", title: "Storage and folders" },
         { key: "review", title: "Review" }
     ]
+    /// What the person wants to run. Each recommends a kind and sets the defaults that fit; the kind can still be chosen
+    /// directly below, and everything stays editable in the later steps.
+    readonly property var intents: [
+        { id: "tool", title: "A command-line tool box", note: "A container for development and everyday tools.", kind: "container", display: false, audio: false },
+        { id: "desktop-app", title: "A desktop app in a container", note: "A container that shows its windows and plays sound on this desktop.", kind: "container", display: true, audio: true },
+        { id: "service", title: "A background service", note: "A container with no windows.", kind: "container", display: false, audio: false },
+        { id: "linux-desktop", title: "A Linux desktop", note: "A whole Linux computer in a virtual machine.", kind: "vm", guest: 0, audio: true },
+        { id: "windows", title: "Windows 11", note: "A virtual machine. You bring your own Windows installer.", kind: "vm", guest: 1, audio: true },
+        { id: "other", title: "Another kind of computer", note: "A virtual machine for Android, an appliance or something else.", kind: "vm", guest: 0, audio: false }
+    ]
+    property string intent: ""
     readonly property string stepKey: steps[stepIndex].key
     /// Well-known base images, searchable in the base step. Anything else can still be typed in. Images already on this
     /// computer are not listed: the daemon has no operation for them yet.
@@ -74,6 +85,21 @@ Rectangle {
         const m = Math.floor(seconds / 60)
         const s = seconds % 60
         return m + ":" + (s < 10 ? "0" : "") + s
+    }
+
+    function chooseIntent(it) {
+        intent = it.id
+        choose(it.kind)
+        Qt.callLater(function() {
+            if (!flow.engine) return
+            if (it.kind === "container") {
+                flow.engine.displayChecked = it.display
+                flow.engine.audioChecked = it.audio
+            } else {
+                flow.engine.guestIndex = it.guest
+                flow.engine.audioChecked = it.audio
+            }
+        })
     }
 
     function choose(kind) {
@@ -274,7 +300,21 @@ Rectangle {
                             width: parent.width
                             visible: flow.stepKey === "provider"
                             spacing: LavenderPalette.spacing
-                            Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; text: "Both are equal choices; they differ in what they are good for." }
+                            Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textPrimary; text: "What do you want to run?" }
+                            Repeater {
+                                model: flow.intents
+                                Button {
+                                    required property var modelData
+                                    objectName: "intent"
+                                    width: parent.width
+                                    checkable: true
+                                    autoExclusive: true
+                                    checked: flow.intent === modelData.id
+                                    text: modelData.title + "\n" + modelData.note + " (" + (modelData.kind === "vm" ? "virtual machine" : "container") + ")"
+                                    onClicked: flow.chooseIntent(modelData)
+                                }
+                            }
+                            Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; topPadding: LavenderPalette.spacing; text: "Or choose the kind directly. Both are equal choices; they differ in what they are good for." }
                             Button {
                                 objectName: "chooseContainer"
                                 width: parent.width
@@ -282,7 +322,7 @@ Rectangle {
                                 autoExclusive: true
                                 checked: flow.provider === "container"
                                 text: "Container\nStarts quickly and shares this computer's core. Good for tools and everyday apps."
-                                onClicked: flow.choose("container")
+                                onClicked: { flow.intent = ""; flow.choose("container") }
                             }
                             Button {
                                 objectName: "chooseVm"
@@ -291,7 +331,7 @@ Rectangle {
                                 autoExclusive: true
                                 checked: flow.provider === "vm"
                                 text: "Virtual machine\nA whole computer of its own, installed from an image. Good for another operating system."
-                                onClicked: flow.choose("vm")
+                                onClicked: { flow.intent = ""; flow.choose("vm") }
                             }
                             Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; text: "Details: a container runs under your user in rootless Podman; a virtual machine runs in your libvirt user session. Neither needs administrator rights." }
                         }
