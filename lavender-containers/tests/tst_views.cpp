@@ -1335,7 +1335,7 @@ esac
         delete view;
 
         controller.loadIsolation(QStringLiteral("win"));
-        QVERIFY(waitFor([&] { return spy.count() == 2; }));
+        QVERIFY(waitFor([&] { return controller.isolation().value(QStringLiteral("type")).toString() == QStringLiteral("panel") && controller.isolation().value(QStringLiteral("claims")).toList().size() > 0; }));
         auto *vm = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nIsolationView {}", {{QStringLiteral("panel"), controller.isolation()}}));
         QVERIFY(vm);
         host(window, vm);
