@@ -157,7 +157,7 @@ private Q_SLOTS:
         QQuickWindow window;
         QQmlEngine engine;
         auto *bad = create(engine, "import QtQuick\nimport QtQuick.Controls\nimport Lavender.Containers 1.0\n"
-                                   "Rectangle { color: LavenderPalette.surface; Column { padding: 8; CheckBox { text: \"Advanced\" } } }");
+                                   "Rectangle { color: \"#1F1C36\"; Column { padding: 8; CheckBox { text: \"Advanced\" } } }");
         QVERIFY(bad);
         host(window, bad, QSizeF(300, 80));
         int checked = 0;
