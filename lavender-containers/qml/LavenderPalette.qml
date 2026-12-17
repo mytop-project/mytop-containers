@@ -17,8 +17,8 @@ QtObject {
     readonly property color surface: system.window
     readonly property color surfaceRaised: system.button
     readonly property color textPrimary: system.windowText
-    // Inactive text: the window text moved toward the window, still above 4.5:1 on Breeze Light and Dark.
-    readonly property color textMuted: Qt.tint(system.windowText, Qt.rgba(system.window.r, system.window.g, system.window.b, dark ? 0.32 : 0.28))
+    // Inactive text: the window text moved toward the window, kept above 4.5:1 on Breeze Light and Dark.
+    readonly property color textMuted: Qt.tint(system.windowText, Qt.rgba(system.window.r, system.window.g, system.window.b, dark ? 0.30 : 0.14))
     readonly property color textOnAccent: system.highlightedText
     readonly property color ok: dark ? "#4CD28A" : "#1B7A43"
     readonly property color caution: dark ? "#F5A25A" : "#A84D00"
