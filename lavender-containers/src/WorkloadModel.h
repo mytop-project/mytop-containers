@@ -46,6 +46,8 @@ public:
     /// Feedback belongs to one instance of one workload. It is shown only while that instance is the current one.
     void setFeedback(const QString &id, const QString &instanceId, const QString &text);
     bool allows(const QString &id, const QString &action) const;
+    /// One workload as the list sees it (every role by name), or an empty map when the id is unknown.
+    Q_INVOKABLE QVariantMap get(const QString &id) const;
 
 Q_SIGNALS:
     void countChanged();

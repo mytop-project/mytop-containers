@@ -8,6 +8,7 @@ ListView {
     property var controller
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
+    signal detailsRequested(string workloadId)
 
     /// Narrow to what matches, and keep like with like together: "none", "group", "kind" or "state".
     property string query: ""
@@ -76,16 +77,17 @@ ListView {
 
             Row {
                 spacing: LavenderPalette.spacing
-                Rectangle {
+                // Status is a shape and a word, never color alone; the word is in the line below.
+                Label {
                     objectName: "stateDot"
-                    width: 10
-                    height: 10
-                    radius: 5
                     anchors.verticalCenter: parent.verticalCenter
+                    text: row.workloadState === "running" ? "\u25cf" : row.workloadState === "paused" || row.workloadState === "suspended" ? "\u25d0"
+                          : row.workloadState === "crashed" ? "\u2715" : "\u25cb"
                     color: row.workloadState === "running" ? LavenderPalette.ok
                          : row.workloadState === "paused" || row.workloadState === "suspended" ? LavenderPalette.caution
                          : row.workloadState === "crashed" ? LavenderPalette.danger
                          : LavenderPalette.textMuted
+                    Accessible.ignored: true
                 }
                 Label {
                     objectName: "nameLabel"
@@ -132,6 +134,7 @@ ListView {
                 Button { objectName: "resumeButton"; text: "Resume"; visible: row.canResume; onClicked: list.controller.perform(row.workloadId, "resume") }
                 Button { objectName: "displayButton"; text: "Display"; visible: row.canDisplay; onClicked: list.viewerRequested(row.workloadId, "display") }
                 Button { objectName: "consoleButton"; text: "Console"; visible: row.canConsole; onClicked: list.viewerRequested(row.workloadId, "console") }
+                Button { objectName: "detailsButton"; text: "Details"; onClicked: list.detailsRequested(row.workloadId) }
                 Button { objectName: "moreButton"; text: row.more ? "Fewer" : "More"; onClicked: row.more = !row.more }
             }
             Flow {

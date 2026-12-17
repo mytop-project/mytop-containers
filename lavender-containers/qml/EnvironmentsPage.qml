@@ -11,6 +11,8 @@ ColumnLayout {
     property bool creating: false
     /// Open the create page on the build's progress or result instead of its first step.
     property bool showBuild: false
+    /// The environment whose page is open; empty while the list shows.
+    property string detailId: ""
     readonly property var creation: manager.creation
     /// A build is running, or finished and not yet looked at.
     readonly property bool buildNotice: manager.creating || (!!creation && creation.define !== undefined && !creating)
@@ -18,7 +20,7 @@ ColumnLayout {
     StackLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        currentIndex: environmentPage.creating ? 1 : 0
+        currentIndex: environmentPage.detailId.length > 0 ? 2 : (environmentPage.creating ? 1 : 0)
 
         ColumnLayout {
             RowLayout {
@@ -66,6 +68,7 @@ ColumnLayout {
                 Layout.fillHeight: true
                 controller: environmentPage.manager
                 onIsolationRequested: workloadId => { environmentPage.manager.loadIsolation(workloadId) }
+                onDetailsRequested: workloadId => { environmentPage.detailId = workloadId }
             }
             ScrollView {
                 Layout.fillWidth: true
@@ -90,6 +93,16 @@ ColumnLayout {
                 Component.onCompleted: if (environmentPage.showBuild) mode = "progress"
                 onClosed: environmentPage.creating = false
                 onEnrollRequested: listView.picking = true
+            }
+        }
+
+        // One environment; built only while it is open.
+        Loader {
+            active: environmentPage.detailId.length > 0
+            sourceComponent: EnvironmentDetailsPage {
+                manager: environmentPage.manager
+                workloadId: environmentPage.detailId
+                onClosed: environmentPage.detailId = ""
             }
         }
     }

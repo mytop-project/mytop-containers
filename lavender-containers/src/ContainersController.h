@@ -179,6 +179,7 @@ private:
     DaemonClient m_client;
     WorkloadModel m_model;
     WorkloadFilter m_filter;
+    QString m_isolationFor;
     QTimer m_timer;
     bool m_connected = false;
     bool m_refreshing = false;

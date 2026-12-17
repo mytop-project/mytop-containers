@@ -212,6 +212,23 @@ QJsonObject WorkloadModel::workload(const QString &id) const
     return {};
 }
 
+QVariantMap WorkloadModel::get(const QString &id) const
+{
+    QVariantMap map;
+    for (int row = 0; row < rowCount(); ++row) {
+        const QModelIndex idx = index(row, 0);
+        if (data(idx, WorkloadIdRole).toString() != id) {
+            continue;
+        }
+        const QHash<int, QByteArray> names = roleNames();
+        for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+            map.insert(QString::fromLatin1(it.value()), data(idx, it.key()));
+        }
+        break;
+    }
+    return map;
+}
+
 bool WorkloadModel::allows(const QString &id, const QString &action) const
 {
     const QJsonObject item = workload(id);

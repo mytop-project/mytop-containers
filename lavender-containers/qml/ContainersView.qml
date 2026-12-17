@@ -12,6 +12,7 @@ Rectangle {
     onEnrollmentChanged: if (enrollment.stage === "done") picking = false
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
+    signal detailsRequested(string workloadId)
 
     implicitWidth: 360
     implicitHeight: 420
@@ -206,6 +207,7 @@ Rectangle {
             height: parent.height - y
             controller: view.controller
             onIsolationRequested: workloadId => view.isolationRequested(workloadId)
+            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
             onViewerRequested: (workloadId, which) => {
                 view.controller.openViewer(workloadId, which)
                 view.viewerRequested(workloadId, which)

@@ -373,8 +373,15 @@ void ContainersController::loadIsolation(const QString &id)
     if (item.isEmpty()) {
         return;
     }
+    // The panel belongs to one environment: drop the old one now, and ignore a late answer for another.
+    m_isolationFor = id;
+    m_isolation = {};
+    Q_EMIT isolationChanged();
     m_client.request(QStringLiteral("desktop-isolation %1 %2").arg(id, item.value(QStringLiteral("instanceId")).toString()),
-                     [this](const QJsonObject &reply, const QString &error) {
+                     [this, id](const QJsonObject &reply, const QString &error) {
+                         if (m_isolationFor != id) {
+                             return;
+                         }
                          m_isolation = error.isEmpty() ? reply.toVariantMap()
                                                        : QVariantMap{{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), error}};
                          Q_EMIT isolationChanged();

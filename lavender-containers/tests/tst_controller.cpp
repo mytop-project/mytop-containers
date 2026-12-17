@@ -200,8 +200,10 @@ private Q_SLOTS:
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         QSignalSpy spy(&controller, &ContainersController::isolationChanged);
         controller.loadIsolation(QStringLiteral("web"));
-        QVERIFY(waitFor([&] { return spy.count() == 1; }));
-        QCOMPARE(controller.isolation().value(QStringLiteral("type")).toString(), QStringLiteral("panel"));
+        // The old panel is dropped as soon as the next is asked for, so it can never sit under another environment.
+        QVERIFY(controller.isolation().isEmpty());
+        QVERIFY(waitFor([&] { return controller.isolation().value(QStringLiteral("type")).toString() == QStringLiteral("panel"); }));
+        QVERIFY(spy.count() >= 2);
         QCOMPARE(controller.isolation().value(QStringLiteral("claims")).toList().size(), 3);
     }
 

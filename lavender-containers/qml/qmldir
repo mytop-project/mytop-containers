@@ -9,3 +9,4 @@ PlainComboBox 1.0 PlainComboBox.qml
 LavenderCheckBox 1.0 LavenderCheckBox.qml
 EnvironmentsPage 1.0 EnvironmentsPage.qml
 CreateEnvironmentPage 1.0 CreateEnvironmentPage.qml
+EnvironmentDetailsPage 1.0 EnvironmentDetailsPage.qml

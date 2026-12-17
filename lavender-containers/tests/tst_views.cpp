@@ -327,6 +327,48 @@ esac
         delete view;
     }
 
+    void anEnvironmentOpensItsOwnPageWithItsStatusAndWhatItCanReach()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+
+        // Status is a shape and a word on every row.
+        const auto dots = allItems(page, QStringLiteral("stateDot"));
+        QCOMPARE(dots.size(), 3);
+        for (QQuickItem *dot : dots) QVERIFY(!dot->property("text").toString().isEmpty());
+
+        auto details = allItems(page, QStringLiteral("detailsButton"));
+        QCOMPARE(details.size(), 3);
+        QVERIFY(QMetaObject::invokeMethod(details.first(), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("detailsTitle")).isEmpty(); }));
+        QCOMPARE(allItems(page, QStringLiteral("detailsTitle")).first()->property("text").toString(), QStringLiteral("Web"));
+        const QString status = allItems(page, QStringLiteral("detailsStatus")).first()->property("text").toString();
+        QVERIFY2(status.contains(QStringLiteral("Running")), qPrintable(status));
+        QVERIFY(!allItems(page, QStringLiteral("overviewLine")).isEmpty());
+        // Only the actions the daemon offered for this state.
+        QVERIFY(allItems(page, QStringLiteral("detailStop")).first()->isVisible());
+        QVERIFY(!allItems(page, QStringLiteral("detailStart")).first()->isVisible());
+
+        // The reach tab shows the daemon's own panel for this environment, loaded on opening.
+        QVERIFY(waitFor([&] { return controller.isolation().value(QStringLiteral("type")).toString() == QStringLiteral("panel"); }));
+        QVERIFY(!allItems(page, QStringLiteral("reachTab")).isEmpty());
+
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("detailsBack")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("detailsTitle")).isEmpty(); }));
+        delete page;
+    }
+
     void theSurfacesFollowTheSystemColorScheme()
     {
         QQmlEngine engine;
