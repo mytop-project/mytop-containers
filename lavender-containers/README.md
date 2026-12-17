@@ -7,7 +7,11 @@ over one Qt 6 client library. Design: `../docs/lavender-containers-desktop-desig
 
 - `src/`: `DaemonClient` (the daemon's line protocol, `@proto=2`), `WorkloadModel`, `ContainersController`, plugin and registration.
 - `qml/`: the views (`ContainersView`, `WorkloadList`, `IsolationView`, `CreateContainerForm`) and `LavenderPalette.qml`, the only
-  place colors, spacing and type sizes live (swap point for the shared token package).
+  place colors, spacing and type sizes live (swap point for the shared token package). Its colors are system color roles (Breeze
+  Light and Dark, accent included), read live; the tests check readability under both. The manager's pages: the list (search,
+  group by group, kind or status), the environment page (overview, what it can reach), and Create, which asks what to run, then
+  base (images already on this computer first), name, size, network, storage and a review. `WorkloadFilter` only narrows and
+  orders what the daemon reported. Images on this computer come from the user's own `podman images`, read only.
 - `plasmoid/`, `kcm/`: thin wrappers (panel applet `org.lavender.containers`, settings module `kcm_lavender_containers`).
 - `tests/`: `FakeDaemon` and two QtTest suites.
 
