@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DaemonClient.h"
+#include "WorkloadFilter.h"
 #include "WorkloadModel.h"
 
 #include <QObject>
@@ -17,6 +18,8 @@ class ContainersController : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(WorkloadModel *model READ model CONSTANT)
+    /// The same workloads, narrowed by a search and arranged in groups; the list shows this.
+    Q_PROPERTY(WorkloadFilter *filteredModel READ filteredModel CONSTANT)
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(int runningCount READ runningCount NOTIFY runningCountChanged)
@@ -49,6 +52,7 @@ public:
     explicit ContainersController(QObject *parent = nullptr);
 
     WorkloadModel *model() const;
+    WorkloadFilter *filteredModel() const;
     bool connected() const;
     QString error() const;
     int runningCount() const;
@@ -174,6 +178,7 @@ private:
     QString m_pendingInstance;
     DaemonClient m_client;
     WorkloadModel m_model;
+    WorkloadFilter m_filter;
     QTimer m_timer;
     bool m_connected = false;
     bool m_refreshing = false;

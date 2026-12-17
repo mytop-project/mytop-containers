@@ -14,6 +14,7 @@
 ContainersController::ContainersController(QObject *parent)
     : QObject(parent)
 {
+    m_filter.setSourceModel(&m_model);
     m_timer.setInterval(3000);
     connect(&m_timer, &QTimer::timeout, this, &ContainersController::refresh);
     // A VM that was defined but not finished enrolling survives closing Settings: reopening shows its UUID and the retry.
@@ -21,6 +22,11 @@ ContainersController::ContainersController(QObject *parent)
     if (pending.open(QIODevice::ReadOnly)) {
         m_creation = QJsonDocument::fromJson(pending.readAll()).object().toVariantMap();
     }
+}
+
+WorkloadFilter *ContainersController::filteredModel() const
+{
+    return const_cast<WorkloadFilter *>(&m_filter);
 }
 
 WorkloadModel *ContainersController::model() const

@@ -12,19 +12,14 @@ ListView {
     /// Narrow to what matches, and keep like with like together: "none", "group", "kind" or "state".
     property string query: ""
     property string groupBy: "none"
-    readonly property alias filter: workloadFilter
 
     objectName: "workloadList"
-    model: workloadFilter
+    model: controller ? controller.filteredModel : null
     spacing: LavenderPalette.spacing
     clip: true
 
-    WorkloadFilter {
-        id: workloadFilter
-        sourceModel: list.controller ? list.controller.model : null
-        query: list.query
-        groupBy: list.groupBy
-    }
+    Binding { target: list.controller ? list.controller.filteredModel : null; property: "query"; value: list.query }
+    Binding { target: list.controller ? list.controller.filteredModel : null; property: "groupBy"; value: list.groupBy }
 
     section.property: list.groupBy === "none" ? "" : "sectionLabel"
     section.criteria: ViewSection.FullString
