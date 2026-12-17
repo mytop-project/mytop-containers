@@ -3,6 +3,8 @@
 #include "Register.h"
 
 #include <QDir>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QFile>
 #include <QImage>
 #include <QQmlComponent>
@@ -166,8 +168,36 @@ private Q_SLOTS:
         delete bad;
     }
 
+    // The surfaces follow the system color scheme, so every label must stay readable under Breeze Light (the platform
+    // default here) and Breeze Dark, whose role values are in docs/ENVIRONMENT-MANAGER-UI-REFERENCES.md.
+    void everyLabelOfTheFormsAndTheListIsReadableInThePixels_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
     void everyLabelOfTheFormsAndTheListIsReadableInThePixels()
     {
+        QFETCH(bool, dark);
+        struct Restore {
+            QPalette original = QGuiApplication::palette();
+            ~Restore() { QGuiApplication::setPalette(original); }
+        } restore;
+        if (dark) {
+            QPalette palette;
+            palette.setColor(QPalette::Window, QColor("#202326"));
+            palette.setColor(QPalette::WindowText, QColor("#FCFCFC"));
+            palette.setColor(QPalette::Base, QColor("#141618"));
+            palette.setColor(QPalette::AlternateBase, QColor("#1D1F22"));
+            palette.setColor(QPalette::Text, QColor("#FCFCFC"));
+            palette.setColor(QPalette::Button, QColor("#292C30"));
+            palette.setColor(QPalette::ButtonText, QColor("#FCFCFC"));
+            palette.setColor(QPalette::Highlight, QColor("#3DAEE9"));
+            palette.setColor(QPalette::HighlightedText, QColor("#FCFCFC"));
+            palette.setColor(QPalette::PlaceholderText, QColor("#A1A9B1"));
+            QGuiApplication::setPalette(palette);
+        }
         FakeDaemon daemon;
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
