@@ -17,6 +17,23 @@ ColumnLayout {
     /// A build is running, or finished and not yet looked at.
     readonly property bool buildNotice: manager.creating || (!!creation && creation.define !== undefined && !creating)
 
+    // The keys of a KDE list-and-detail app: Ctrl+N new, Ctrl+F search, Esc back.
+    Shortcut {
+        sequence: StandardKey.New
+        enabled: environmentPage.manager.connected && !environmentPage.creating && environmentPage.detailId.length === 0
+        onActivated: { environmentPage.showBuild = false; environmentPage.creating = true }
+    }
+    Shortcut {
+        sequence: StandardKey.Find
+        enabled: !environmentPage.creating && environmentPage.detailId.length === 0
+        onActivated: listView.focusSearch()
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: environmentPage.creating || environmentPage.detailId.length > 0
+        onActivated: { environmentPage.creating = false; environmentPage.detailId = "" }
+    }
+
     StackLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true

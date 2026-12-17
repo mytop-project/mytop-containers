@@ -14,6 +14,11 @@ Rectangle {
     signal viewerRequested(string workloadId, string which)
     signal detailsRequested(string workloadId)
 
+    /// Puts the cursor in the search field (Ctrl+F in the manager).
+    function focusSearch() {
+        if (searchField.visible) searchField.forceActiveFocus()
+    }
+
     implicitWidth: 360
     implicitHeight: 420
     color: LavenderPalette.surface
