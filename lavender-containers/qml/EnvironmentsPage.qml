@@ -105,7 +105,8 @@ ColumnLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: LavenderPalette.spacing
                 Layout.rightMargin: LavenderPalette.spacing
-                visible: environmentPage.manager.connected
+                // With nothing enrolled there is nothing to count, and the first-run page keeps its short keyboard path.
+                visible: environmentPage.manager.connected && environmentPage.manager.model.count > 0
                 Label {
                     objectName: "statusSummary"
                     Layout.fillWidth: true
