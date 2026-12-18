@@ -11,6 +11,9 @@ class WorkloadFilter : public QSortFilterProxyModel
     // "none", "group", "kind" or "state".
     Q_PROPERTY(QString groupBy READ groupBy WRITE setGroupBy NOTIFY groupByChanged)
     Q_PROPERTY(int matchCount READ matchCount NOTIFY matchCountChanged)
+    // The table's column order: "none" (the daemon's own order), "name", "state", "kind" or "group"; ties fall back to the name.
+    Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY sortByChanged)
+    Q_PROPERTY(bool sortDescending READ sortDescending WRITE setSortDescending NOTIFY sortByChanged)
 
 public:
     explicit WorkloadFilter(QObject *parent = nullptr);
@@ -20,6 +23,10 @@ public:
     QString groupBy() const;
     void setGroupBy(const QString &groupBy);
     int matchCount() const;
+    QString sortBy() const;
+    void setSortBy(const QString &sortBy);
+    bool sortDescending() const;
+    void setSortDescending(bool descending);
 
     void setSourceModel(QAbstractItemModel *model) override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -29,6 +36,7 @@ Q_SIGNALS:
     void queryChanged();
     void groupByChanged();
     void matchCountChanged();
+    void sortByChanged();
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
@@ -40,6 +48,8 @@ private:
 
     QString m_query;
     QString m_groupBy = QStringLiteral("none");
+    QString m_sortBy = QStringLiteral("none");
+    bool m_sortDescending = false;
     int m_lastCount = -1;
     int m_sectionRole = 0;
 };

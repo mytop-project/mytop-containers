@@ -1,6 +1,8 @@
 singleton LavenderPalette 1.0 LavenderPalette.qml
 ContainersView 1.0 ContainersView.qml
 WorkloadList 1.0 WorkloadList.qml
+EnvironmentTable 1.0 EnvironmentTable.qml
+EnvironmentToolbar 1.0 EnvironmentToolbar.qml
 IsolationView 1.0 IsolationView.qml
 CreateContainerForm 1.0 CreateContainerForm.qml
 CreateVmForm 1.0 CreateVmForm.qml

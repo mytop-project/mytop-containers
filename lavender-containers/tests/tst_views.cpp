@@ -1,6 +1,8 @@
 #include "ContainersController.h"
 #include "FakeDaemon.h"
 #include "Register.h"
+#include "WorkloadFilter.h"
+#include "WorkloadModel.h"
 
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -349,9 +351,25 @@ esac
         QCOMPARE(dots.size(), 3);
         for (QQuickItem *dot : dots) QVERIFY(!dot->property("text").toString().isEmpty());
 
-        auto details = allItems(page, QStringLiteral("detailsButton"));
-        QCOMPARE(details.size(), 3);
-        QVERIFY(QMetaObject::invokeMethod(details.first(), "clicked"));
+        // Nothing is selected yet: the toolbar's actions are disabled and say why, never hidden.
+        QVERIFY(!allItems(page, QStringLiteral("toolbarDetails")).isEmpty());
+        QVERIFY(!allItems(page, QStringLiteral("toolbarDetails")).first()->isEnabled());
+        QVERIFY(!allItems(page, QStringLiteral("toolbarStart")).first()->isEnabled());
+
+        // Selecting a row enables what that environment offers; the toolbar's Settings opens its page.
+        const auto rows = allItems(page, QStringLiteral("tableRow"));
+        QCOMPARE(rows.size(), 3);
+        QQuickItem *webRow = nullptr;
+        for (QQuickItem *row : rows) {
+            if (row->property("name").toString() == QStringLiteral("Web")) webRow = row;
+        }
+        QVERIFY(webRow);
+        QVERIFY(QMetaObject::invokeMethod(webRow, "clicked"));
+        auto *settings = allItems(page, QStringLiteral("toolbarDetails")).first();
+        QVERIFY(waitFor([&] { return settings->isEnabled(); }));
+        QVERIFY(allItems(page, QStringLiteral("toolbarStop")).first()->isEnabled());
+        QVERIFY(!allItems(page, QStringLiteral("toolbarStart")).first()->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(settings, "clicked"));
         QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("detailsTitle")).isEmpty(); }));
         QCOMPARE(allItems(page, QStringLiteral("detailsTitle")).first()->property("text").toString(), QStringLiteral("Web"));
         const QString status = allItems(page, QStringLiteral("detailsStatus")).first()->property("text").toString();
@@ -1432,6 +1450,46 @@ esac
         QVERIFY(QMetaObject::invokeMethod(allItems(form, QStringLiteral("createButton")).first(), "clicked"));
         QCOMPARE(submitted.count(), 1);
         delete form;
+    }
+
+    void theColumnHeadersSortTheTableAndTheToolbarAsksBeforeAnythingRisky()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+
+        const auto firstName = [&] { return controller.filteredModel()->data(controller.filteredModel()->index(0, 0), WorkloadModel::NameRole).toString(); };
+        // By name, A to Z, to begin with; the same header again turns it around.
+        QCOMPARE(firstName(), QStringLiteral("Dev"));
+        auto *byName = allItems(page, QStringLiteral("header_name")).value(0);
+        QVERIFY(byName);
+        QVERIFY(QMetaObject::invokeMethod(byName, "clicked"));
+        QVERIFY(waitFor([&] { return firstName() == QStringLiteral("Windows"); }));
+
+        // Force stop is asked as a question first, Cancel on the left, and nothing is sent until it is confirmed.
+        for (QQuickItem *row : allItems(page, QStringLiteral("tableRow"))) {
+            if (row->property("name").toString() == QStringLiteral("Web")) QVERIFY(QMetaObject::invokeMethod(row, "clicked"));
+        }
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("toolbarDetails")).first()->isEnabled(); }));
+        QVERIFY(!allItems(page, QStringLiteral("confirmBar")).first()->isVisible());
+        const int before = daemon.requests.size();
+        QVERIFY(allItems(page, QStringLiteral("environmentToolbar")).first()->setProperty("confirming", QStringLiteral("force")));
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("confirmBar")).first()->isVisible(); }));
+        QCOMPARE(daemon.requests.size(), before);
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("cancelButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("confirmBar")).first()->isVisible(); }));
+        QCOMPARE(daemon.requests.size(), before);
+        delete page;
     }
 
     void theManagerOffersNewEnvironmentAndOpeningItCreatesOrEnrollsNothing()

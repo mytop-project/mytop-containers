@@ -2,6 +2,8 @@
 
 #include "WorkloadModel.h"
 
+#include <QStringList>
+
 WorkloadFilter::WorkloadFilter(QObject *parent)
     : QSortFilterProxyModel(parent)
 {
@@ -45,6 +47,38 @@ void WorkloadFilter::setGroupBy(const QString &groupBy)
     Q_EMIT groupByChanged();
 }
 
+QString WorkloadFilter::sortBy() const
+{
+    return m_sortBy;
+}
+
+void WorkloadFilter::setSortBy(const QString &sortBy)
+{
+    static const QStringList known{QStringLiteral("name"), QStringLiteral("state"), QStringLiteral("kind"), QStringLiteral("group")};
+    const QString value = known.contains(sortBy) ? sortBy : QStringLiteral("none");
+    if (m_sortBy == value) {
+        return;
+    }
+    m_sortBy = value;
+    reorder();
+    Q_EMIT sortByChanged();
+}
+
+bool WorkloadFilter::sortDescending() const
+{
+    return m_sortDescending;
+}
+
+void WorkloadFilter::setSortDescending(bool descending)
+{
+    if (m_sortDescending == descending) {
+        return;
+    }
+    m_sortDescending = descending;
+    reorder();
+    Q_EMIT sortByChanged();
+}
+
 int WorkloadFilter::matchCount() const
 {
     return rowCount();
@@ -58,8 +92,8 @@ void WorkloadFilter::setSourceModel(QAbstractItemModel *model)
 
 void WorkloadFilter::reorder()
 {
-    // Without grouping the daemon's own order stays; with it, sections are kept together and sorted by name inside.
-    if (m_groupBy == QLatin1String("none")) {
+    // Without grouping or a chosen column the daemon's own order stays; with them, sections are kept together and sorted inside.
+    if (m_groupBy == QLatin1String("none") && m_sortBy == QLatin1String("none")) {
         sort(-1);
     } else {
         sort(0);
@@ -122,5 +156,18 @@ bool WorkloadFilter::lessThan(const QModelIndex &left, const QModelIndex &right)
     if (bySection != 0) {
         return bySection < 0;
     }
-    return QString::compare(sourceModel()->data(left, WorkloadModel::NameRole).toString(), sourceModel()->data(right, WorkloadModel::NameRole).toString(), Qt::CaseInsensitive) < 0;
+    const auto text = [this](const QModelIndex &i, int role) { return sourceModel()->data(i, role).toString(); };
+    int role = WorkloadModel::NameRole;
+    if (m_sortBy == QLatin1String("state")) {
+        role = WorkloadModel::StateLabelRole;
+    } else if (m_sortBy == QLatin1String("kind")) {
+        role = WorkloadModel::KindLabelRole;
+    } else if (m_sortBy == QLatin1String("group")) {
+        role = WorkloadModel::GroupRole;
+    }
+    int byColumn = QString::compare(text(left, role), text(right, role), Qt::CaseInsensitive);
+    if (byColumn == 0 && role != WorkloadModel::NameRole) {
+        return QString::compare(text(left, WorkloadModel::NameRole), text(right, WorkloadModel::NameRole), Qt::CaseInsensitive) < 0;
+    }
+    return m_sortDescending ? byColumn > 0 : byColumn < 0;
 }

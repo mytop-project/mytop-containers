@@ -31,6 +31,8 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/EnvironmentDetailsPage.qml
         qml/ContainersView.qml
         qml/WorkloadList.qml
+        qml/EnvironmentTable.qml
+        qml/EnvironmentToolbar.qml
         qml/IsolationView.qml
         qml/CreateContainerForm.qml
         qml/CreateVmForm.qml

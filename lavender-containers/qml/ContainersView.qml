@@ -8,6 +8,8 @@ Rectangle {
     property var controller
     property bool allowEnrollment: false
     property bool picking: false
+    /// The manager window's layout: a table with a toolbar acting on the selection, instead of one card per environment.
+    property bool managerLayout: false
     readonly property var enrollment: controller ? controller.enrollment : ({})
     onEnrollmentChanged: if (enrollment.stage === "done") picking = false
     signal isolationRequested(string workloadId)
@@ -194,7 +196,8 @@ Rectangle {
                 width: 190
                 Accessible.name: "Group by"
                 model: ["No grouping", "Group by group", "Group by kind", "Group by status"]
-                onActivated: workloads.groupBy = ["none", "group", "kind", "state"][currentIndex]
+                readonly property string groupKey: ["none", "group", "kind", "state"][currentIndex]
+                onActivated: workloads.groupBy = groupKey
             }
         }
         Label {
@@ -205,9 +208,30 @@ Rectangle {
             color: LavenderPalette.textMuted
             text: "No environment matches \u201c" + searchField.text.trim() + "\u201d."
         }
+        EnvironmentToolbar {
+            id: toolbar
+            objectName: "environmentToolbar"
+            visible: view.managerLayout && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            controller: view.controller
+            selectedId: envTable.selectedId
+            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
+            onIsolationRequested: workloadId => view.isolationRequested(workloadId)
+        }
+        EnvironmentTable {
+            id: envTable
+            visible: view.managerLayout && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            height: parent.height - y
+            controller: view.controller
+            query: searchField.text
+            groupBy: view.managerLayout ? groupChoice.groupKey : "none"
+            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
+            onActionMenuRequested: toolbar.openMenu()
+        }
         WorkloadList {
             id: workloads
-            visible: !view.picking
+            visible: !view.picking && !view.managerLayout
             width: parent.width
             height: parent.height - y
             controller: view.controller

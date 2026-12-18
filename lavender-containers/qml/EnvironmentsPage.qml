@@ -81,6 +81,7 @@ ColumnLayout {
             ContainersView {
                 id: listView
                 allowEnrollment: true
+                managerLayout: true
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 controller: environmentPage.manager
