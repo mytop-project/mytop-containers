@@ -245,8 +245,8 @@ esac
         daemon.enroll("demo", instance);
         daemon.addWorkload(daemon.workload("demo", "Demo", backend, instance, state));
         click("retryDiscovery");
-        QVERIFY(waitFor([&] { return !items("detailLabel").isEmpty(); }));
-        QVERIFY(items("detailLabel").first()->property("text").toString().contains(state, Qt::CaseInsensitive));
+        QVERIFY(waitFor([&] { return !items("stateLabel").isEmpty(); }));
+        QVERIFY(items("stateLabel").first()->property("text").toString().contains(state, Qt::CaseInsensitive));
         click("addExisting");
         click(button);
         QVERIFY(waitFor([&] { return message().contains("No unenrolled"); }));
