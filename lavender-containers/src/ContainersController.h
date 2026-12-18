@@ -36,6 +36,10 @@ class ContainersController : public QObject
     /// The workload whose Force stop question the list should open (set from the result line's button).
     Q_PROPERTY(QString forceStopAsked READ forceStopAsked NOTIFY forceStopAskedChanged)
     Q_PROPERTY(QString viewerCommand READ viewerCommand WRITE setViewerCommand NOTIFY viewerCommandChanged)
+    /// The terminal program to open a container shell with. Empty means the first of konsole, foot, kitty, alacritty, xterm found.
+    Q_PROPERTY(QString terminalCommand READ terminalCommand WRITE setTerminalCommand NOTIFY terminalCommandChanged)
+    /// Folders searched for exported application entries. Empty means the desktop's own application folders.
+    Q_PROPERTY(QStringList applicationDirs READ applicationDirs WRITE setApplicationDirs NOTIFY applicationDirsChanged)
     Q_PROPERTY(QVariantMap creation READ creation NOTIFY creationChanged)
     Q_PROPERTY(int shutdownTimeoutMs READ shutdownTimeoutMs WRITE setShutdownTimeoutMs NOTIFY shutdownTimeoutChanged)
     Q_PROPERTY(QVariantMap capabilities READ capabilities NOTIFY capabilitiesChanged)
@@ -76,6 +80,14 @@ public:
     /// The viewer helper to run. Empty means `mytop-view-compartment` from PATH.
     QString viewerCommand() const;
     void setViewerCommand(const QString &command);
+    QString terminalCommand() const { return m_terminalCommand; }
+    void setTerminalCommand(const QString &command);
+    QStringList applicationDirs() const { return m_applicationDirs; }
+    void setApplicationDirs(const QStringList &dirs);
+    /// Open a shell in a running container, in a terminal window of its own.
+    Q_INVOKABLE void openTerminal(const QString &id);
+    /// Applications `distrobox-export` put in the desktop menu for this container: a list of {name, file}.
+    Q_INVOKABLE QVariantList exportedAppsFor(const QString &id) const;
     QVariantMap creation() const;
     int shutdownTimeoutMs() const;
     void setShutdownTimeoutMs(int timeout);
@@ -159,6 +171,8 @@ Q_SIGNALS:
     void shutdownTimeoutChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
+    void terminalCommandChanged();
+    void applicationDirsChanged();
     void validationChanged();
     void notification(const QString &title, const QString &body, bool isError);
 
@@ -215,6 +229,8 @@ private:
     QString m_lastDetail;
     QString m_forceStopAsked;
     QString m_viewerCommand;
+    QString m_terminalCommand;
+    QStringList m_applicationDirs;
     QString m_agentCommand;
     bool m_creating = false;
     QVariantMap m_creation;

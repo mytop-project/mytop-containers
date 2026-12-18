@@ -50,6 +50,7 @@ ColumnLayout {
         MenuSeparator {}
         MenuItem { text: "Display"; enabled: bar.has && bar.env.canDisplay; onTriggered: bar.controller.openViewer(bar.selectedId, "display") }
         MenuItem { text: "Console"; enabled: bar.has && bar.env.canConsole; onTriggered: bar.controller.openViewer(bar.selectedId, "console") }
+        MenuItem { text: "Terminal"; enabled: bar.has && bar.env.canTerminal; onTriggered: bar.controller.openTerminal(bar.selectedId) }
         MenuItem { text: "Settings"; onTriggered: bar.detailsRequested(bar.selectedId) }
         MenuSeparator {}
         MenuItem { text: "What it can reach"; onTriggered: bar.isolationRequested(bar.selectedId) }
@@ -108,6 +109,14 @@ ColumnLayout {
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.why(bar.has && bar.env.canConsole, "It has no console to open now.")
             onClicked: bar.controller.openViewer(bar.selectedId, "console")
+        }
+        ToolButton {
+            objectName: "toolbarTerminal"
+            text: "Terminal"
+            enabled: bar.has && bar.env.canTerminal
+            ToolTip.visible: hovered && !enabled
+            ToolTip.text: bar.why(bar.has && bar.env.canTerminal, "A terminal opens in a running container.")
+            onClicked: bar.controller.openTerminal(bar.selectedId)
         }
         ToolSeparator {}
         ToolButton {

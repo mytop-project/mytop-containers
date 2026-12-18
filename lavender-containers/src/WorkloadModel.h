@@ -27,6 +27,7 @@ public:
         CanResumeRole,
         CanDisplayRole,
         CanConsoleRole,
+        CanTerminalRole,
         ExportableRole,
         FeedbackRole,
         CanForceStopRole,

@@ -106,6 +106,125 @@ void ContainersController::setViewerCommand(const QString &command)
     }
 }
 
+void ContainersController::setTerminalCommand(const QString &command)
+{
+    if (command != m_terminalCommand) {
+        m_terminalCommand = command;
+        Q_EMIT terminalCommandChanged();
+    }
+}
+
+void ContainersController::setApplicationDirs(const QStringList &dirs)
+{
+    if (dirs != m_applicationDirs) {
+        m_applicationDirs = dirs;
+        Q_EMIT applicationDirsChanged();
+    }
+}
+
+void ContainersController::openTerminal(const QString &id)
+{
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString(id);
+    const QString kind = item.value(QStringLiteral("kind")).toString();
+    const bool container = kind == QLatin1String("ROOTLESS_PODMAN") || kind == QLatin1String("INTEGRATED_CONTAINER");
+    if (!container) {
+        setResult(QStringLiteral("%1 has no terminal. A virtual machine has a console and a display instead.").arg(name), true);
+        return;
+    }
+    if (item.value(QStringLiteral("state")).toString() != QLatin1String("running")) {
+        setResult(QStringLiteral("%1 is not running. Start it to open a terminal.").arg(name), true);
+        return;
+    }
+    const QString podman = QStandardPaths::findExecutable(QStringLiteral("podman"));
+    if (podman.isEmpty()) {
+        setResult(QStringLiteral("Podman is not installed, so a terminal cannot be opened in %1.").arg(name), true);
+        return;
+    }
+    // The terminal program and the argument that precedes the command it runs.
+    QString terminal = m_terminalCommand;
+    QString separator;
+    if (terminal.isEmpty()) {
+        static const struct { const char *program; const char *separator; } known[] = {
+            {"konsole", "-e"}, {"foot", ""}, {"kitty", ""}, {"alacritty", "-e"}, {"xterm", "-e"},
+        };
+        for (const auto &candidate : known) {
+            terminal = QStandardPaths::findExecutable(QString::fromLatin1(candidate.program));
+            if (!terminal.isEmpty()) {
+                separator = QString::fromLatin1(candidate.separator);
+                break;
+            }
+        }
+    }
+    if (terminal.isEmpty()) {
+        setResult(QStringLiteral("No terminal program was found (konsole, foot, kitty, alacritty or xterm)."), true);
+        return;
+    }
+    // The shell is the container's own and runs as the same user; nothing here widens what the container can reach.
+    QStringList arguments;
+    if (!separator.isEmpty()) {
+        arguments << separator;
+    }
+    arguments << podman << QStringLiteral("exec") << QStringLiteral("-it") << QStringLiteral("--")
+              << item.value(QStringLiteral("instanceId")).toString() << QStringLiteral("sh") << QStringLiteral("-c")
+              << QStringLiteral("command -v bash >/dev/null 2>&1 && exec bash -l || exec sh");
+    if (QProcess::startDetached(terminal, arguments)) {
+        setResult(QStringLiteral("Opened a terminal in %1.").arg(name), false);
+    } else {
+        setResult(QStringLiteral("%1: the terminal could not be started.").arg(name), true);
+    }
+}
+
+QVariantList ContainersController::exportedAppsFor(const QString &id) const
+{
+    QVariantList apps;
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString();
+    if (name.isEmpty()) {
+        return apps;
+    }
+    QStringList dirs = m_applicationDirs;
+    if (dirs.isEmpty()) {
+        dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    }
+    // distrobox-export writes: Exec=/usr/bin/distrobox-enter  -n NAME --  APP
+    const QRegularExpression enter(QStringLiteral("distrobox-enter\\s+(?:\\S+\\s+)*?(?:-n|--name)\\s+\"?%1\"?(?:\\s|$)").arg(QRegularExpression::escape(name)));
+    QSet<QString> seen;
+    for (const QString &dirPath : std::as_const(dirs)) {
+        const QStringList files = QDir(dirPath).entryList({QStringLiteral("*.desktop")}, QDir::Files, QDir::Name);
+        for (const QString &fileName : files) {
+            if (apps.size() >= 200 || seen.contains(fileName)) {
+                continue;
+            }
+            QFile file(QDir(dirPath).filePath(fileName));
+            if (file.size() > 65536 || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                continue;
+            }
+            QString appName;
+            bool matches = false;
+            bool hidden = false;
+            bool inEntry = false;
+            while (!file.atEnd()) {
+                const QString line = QString::fromUtf8(file.readLine()).trimmed();
+                if (line.startsWith(QLatin1Char('['))) {
+                    inEntry = line == QLatin1String("[Desktop Entry]");
+                } else if (inEntry && line.startsWith(QLatin1String("Name=")) && appName.isEmpty()) {
+                    appName = line.mid(5);
+                } else if (inEntry && line.startsWith(QLatin1String("Exec=")) && enter.match(line).hasMatch()) {
+                    matches = true;
+                } else if (inEntry && (line == QLatin1String("NoDisplay=true") || line == QLatin1String("Hidden=true"))) {
+                    hidden = true;
+                }
+            }
+            if (matches && !hidden) {
+                seen.insert(fileName);
+                apps.append(QVariantMap{{QStringLiteral("name"), appName.isEmpty() ? fileName : appName}, {QStringLiteral("file"), fileName}});
+            }
+        }
+    }
+    return apps;
+}
+
 void ContainersController::setResult(const QString &text, bool isError)
 {
     m_lastResult = text;

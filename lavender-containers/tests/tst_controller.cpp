@@ -281,6 +281,75 @@ private Q_SLOTS:
         QVERIFY(controller.lastResult().contains(QStringLiteral("running virtual machine")));
     }
 
+    void aRunningContainerOpensAShellAndOthersSayWhyNot()
+    {
+        FakeDaemon daemon;
+        QTemporaryDir dir;
+        const QString out = dir.path() + QStringLiteral("/out.txt");
+        qputenv("LAVENDER_TEST_OUT", out.toUtf8());
+        // A stand-in podman on PATH, and a stand-in terminal that records what it was asked to run.
+        const QString bin = dir.path() + QStringLiteral("/bin");
+        QVERIFY(QDir().mkpath(bin));
+        QFile podman(bin + QStringLiteral("/podman"));
+        QVERIFY(podman.open(QIODevice::WriteOnly));
+        podman.write("#!/bin/sh\nexit 0\n");
+        podman.close();
+        podman.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        qputenv("PATH", (bin + QLatin1Char(':') + QString::fromLocal8Bit(qgetenv("PATH"))).toLocal8Bit());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setTerminalCommand(viewerScript(dir, 0));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QVERIFY(controller.model()->get(QStringLiteral("web")).value(QStringLiteral("canTerminal")).toBool());
+        QVERIFY(!controller.model()->get(QStringLiteral("dev")).value(QStringLiteral("canTerminal")).toBool());
+        QVERIFY(!controller.model()->get(QStringLiteral("win")).value(QStringLiteral("canTerminal")).toBool());
+        controller.openTerminal(QStringLiteral("web"));
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        QTest::qWait(100);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString line = QString::fromUtf8(file.readAll()).trimmed();
+        QVERIFY2(line.startsWith(bin + QStringLiteral("/podman exec -it -- ")), qPrintable(line));
+        QVERIFY(line.contains(QString(64, QLatin1Char('a'))) || line.contains(QStringLiteral(" sh -c ")));
+        QVERIFY(!controller.lastResultIsError());
+        controller.openTerminal(QStringLiteral("dev"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("not running")));
+        controller.openTerminal(QStringLiteral("win"));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY(controller.lastResult().contains(QStringLiteral("console")));
+    }
+
+    void exportedApplicationsAreThoseDistroboxEnterRunsForThisContainer()
+    {
+        FakeDaemon daemon;
+        QTemporaryDir dir;
+        auto write = [&](const QString &name, const QByteArray &body) {
+            QFile f(dir.path() + QLatin1Char('/') + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(body);
+        };
+        write(QStringLiteral("web-firefox.desktop"), "[Desktop Entry]\nName=Firefox (on Web)\nExec=/usr/bin/distrobox-enter  -n Web --  /usr/bin/firefox %U\n");
+        write(QStringLiteral("web-quoted.desktop"), "[Desktop Entry]\nName=Editor\nExec=/usr/bin/distrobox-enter --name \"Web\" -- edit\n");
+        write(QStringLiteral("webby.desktop"), "[Desktop Entry]\nName=Other container\nExec=/usr/bin/distrobox-enter -n Webby -- app\n");
+        write(QStringLiteral("hidden.desktop"), "[Desktop Entry]\nName=Hidden\nNoDisplay=true\nExec=/usr/bin/distrobox-enter -n Web -- x\n");
+        write(QStringLiteral("plain.desktop"), "[Desktop Entry]\nName=Plain\nExec=/usr/bin/gedit\n");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setApplicationDirs({dir.path()});
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        QStringList names;
+        for (const QVariant &app : controller.exportedAppsFor(QStringLiteral("web"))) {
+            names << app.toMap().value(QStringLiteral("name")).toString();
+        }
+        names.sort();
+        QCOMPARE(names, (QStringList{QStringLiteral("Editor"), QStringLiteral("Firefox (on Web)")}));
+        QVERIFY(controller.exportedAppsFor(QStringLiteral("dev")).isEmpty());
+        QVERIFY(controller.exportedAppsFor(QStringLiteral("nothing")).isEmpty());
+    }
+
     void aMissingOrBrokenViewerIsReportedNotHidden()
     {
         FakeDaemon daemon;

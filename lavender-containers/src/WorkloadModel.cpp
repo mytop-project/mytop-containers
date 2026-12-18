@@ -11,7 +11,7 @@ QString kindLabel(const QString &kind)
         return QStringLiteral("Container");
     }
     if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
-        return QStringLiteral("Integrated container");
+        return QStringLiteral("Distrobox-style");
     }
     if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
         return QStringLiteral("Virtual machine");
@@ -73,6 +73,7 @@ QHash<int, QByteArray> WorkloadModel::roleNames() const
         {CanResumeRole, "canResume"},
         {CanDisplayRole, "canDisplay"},
         {CanConsoleRole, "canConsole"},
+        {CanTerminalRole, "canTerminal"},
         {ExportableRole, "exportable"},
         {FeedbackRole, "feedback"},
         {CanForceStopRole, "canForceStop"},
@@ -114,6 +115,12 @@ QVariant WorkloadModel::data(const QModelIndex &index, int role) const
         return item.value(QStringLiteral("display")).toBool();
     case CanConsoleRole:
         return item.value(QStringLiteral("console")).toBool();
+    case CanTerminalRole: {
+        // A shell inside a running container. Virtual machines have a console instead.
+        const QString kind = item.value(QStringLiteral("kind")).toString();
+        return (kind == QLatin1String("ROOTLESS_PODMAN") || kind == QLatin1String("INTEGRATED_CONTAINER"))
+            && item.value(QStringLiteral("state")).toString() == QLatin1String("running");
+    }
     case ExportableRole:
         return item.value(QStringLiteral("exportable")).toBool();
     case CanForceStopRole:

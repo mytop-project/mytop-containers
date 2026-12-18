@@ -36,6 +36,13 @@ Rectangle {
     }
     Component.onCompleted: page.manager.loadIsolation(workloadId)
 
+    // The same plain-language reach lines the Network and reach tab shows, kept out of sight for the Overview to quote.
+    IsolationView {
+        id: sharing
+        visible: false
+        panel: page.manager.isolation
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: LavenderPalette.spacing
@@ -71,6 +78,7 @@ Rectangle {
             TabButton { objectName: "overviewTab"; text: "Overview" }
             TabButton { objectName: "reachTab"; text: "Network and reach" }
             TabButton { objectName: "activityTab"; text: "Activity" }
+            TabButton { objectName: "applicationsTab"; text: "Applications" }
         }
 
         StackLayout {
@@ -92,7 +100,7 @@ Rectangle {
                             ["Kind", page.detail.kindLabel],
                             ["Status", page.glyph + " " + page.stateWord],
                             ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
-                            ["Provider", page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Libvirt user session (qemu:///session)" : page.detail.kind === "INTEGRATED_CONTAINER" ? "Rootless Podman, integrated with this desktop" : "Rootless Podman"],
+                            ["Provider", page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Libvirt user session (qemu:///session)" : page.detail.kind === "INTEGRATED_CONTAINER" ? "Rootless Podman, Distrobox-style: integrated with this desktop" : "Rootless Podman"],
                             ["Identifier", page.detail.instanceId]
                         ] : []
                         Label {
@@ -104,6 +112,37 @@ Rectangle {
                             color: LavenderPalette.textPrimary
                             text: modelData[0] + ": " + modelData[1]
                         }
+                    }
+                    // A Distrobox-style container shares parts of this computer. Say which, from the daemon's own report.
+                    Label {
+                        objectName: "sharingTitle"
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textPrimary
+                        font.bold: true
+                        text: "Shares with this computer"
+                    }
+                    Repeater {
+                        model: page.known && page.detail.kind === "INTEGRATED_CONTAINER" ? sharing.reachLines : []
+                        Label {
+                            required property var modelData
+                            objectName: "sharingLine"
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            color: LavenderPalette.textPrimary
+                            text: modelData.kind + ": " + modelData.what
+                        }
+                    }
+                    Label {
+                        objectName: "sharingNote"
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textMuted
+                        font.pixelSize: LavenderPalette.fontSizeSmall
+                        text: "It runs on this computer's own kernel and is not a boundary like a virtual machine. Network and reach lists everything the daemon reports."
                     }
                     Label {
                         objectName: "feedbackLine"
@@ -122,6 +161,7 @@ Rectangle {
                         Button { objectName: "detailResume"; text: "Resume"; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
                         Button { objectName: "detailDisplay"; text: "Display"; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
                         Button { objectName: "detailConsole"; text: "Console"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
+                        Button { objectName: "detailTerminal"; text: "Terminal"; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
                     }
                     Label {
                         width: parent.width
@@ -175,6 +215,41 @@ Rectangle {
                         textFormat: Text.PlainText
                         color: modelData.isError ? LavenderPalette.danger : LavenderPalette.textPrimary
                         text: modelData.time + "  " + (modelData.isError ? "Needs attention: " : "") + modelData.text
+                    }
+                }
+            }
+
+            // Applications this container put in the desktop menu (Distrobox's export).
+            ColumnLayout {
+                id: applicationsPane
+                property bool isContainer: page.known && page.detail.kind !== "LIBVIRT_QEMU_SESSION"
+                property var apps: isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
+                onVisibleChanged: if (visible) apps = isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
+                Label {
+                    objectName: "applicationsEmpty"
+                    visible: applicationsPane.apps.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: LavenderPalette.textMuted
+                    text: applicationsPane.isContainer
+                          ? "No applications from this container are in the desktop menu. Inside it, distrobox-export --app NAME adds one."
+                          : "A virtual machine has its own desktop; applications are exported from containers."
+                }
+                ListView {
+                    objectName: "applicationsList"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: applicationsPane.apps
+                    spacing: LavenderPalette.spacing / 2
+                    delegate: Label {
+                        required property var modelData
+                        objectName: "applicationLine"
+                        width: ListView.view.width
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: LavenderPalette.textPrimary
+                        text: modelData.name
                     }
                 }
             }

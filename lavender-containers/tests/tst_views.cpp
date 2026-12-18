@@ -369,12 +369,18 @@ esac
         QVERIFY(waitFor([&] { return settings->isEnabled(); }));
         QVERIFY(allItems(page, QStringLiteral("toolbarStop")).first()->isEnabled());
         QVERIFY(!allItems(page, QStringLiteral("toolbarStart")).first()->isEnabled());
+        // A running container offers a terminal; the toolbar says so.
+        QVERIFY(allItems(page, QStringLiteral("toolbarTerminal")).first()->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(settings, "clicked"));
         QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("detailsTitle")).isEmpty(); }));
         QCOMPARE(allItems(page, QStringLiteral("detailsTitle")).first()->property("text").toString(), QStringLiteral("Web"));
         const QString status = allItems(page, QStringLiteral("detailsStatus")).first()->property("text").toString();
         QVERIFY2(status.contains(QStringLiteral("Running")), qPrintable(status));
         QVERIFY(!allItems(page, QStringLiteral("overviewLine")).isEmpty());
+        QVERIFY(!allItems(page, QStringLiteral("applicationsTab")).isEmpty());
+        QVERIFY(allItems(page, QStringLiteral("detailTerminal")).first()->isVisible());
+        // Only a Distrobox-style container lists what it shares on the Overview.
+        QVERIFY(!allItems(page, QStringLiteral("sharingTitle")).first()->isVisible());
         // Only the actions the daemon offered for this state.
         QVERIFY(allItems(page, QStringLiteral("detailStop")).first()->isVisible());
         QVERIFY(!allItems(page, QStringLiteral("detailStart")).first()->isVisible());
