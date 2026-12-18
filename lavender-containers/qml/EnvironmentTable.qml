@@ -87,7 +87,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: table.controller ? table.controller.filteredModel : null
+            model: table.controller && table.visible ? table.controller.filteredModel : null
             activeFocusOnTab: true
             keyNavigationEnabled: false
             Accessible.role: Accessible.List

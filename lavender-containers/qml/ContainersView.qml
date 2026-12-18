@@ -202,7 +202,7 @@ Rectangle {
         }
         Label {
             objectName: "noMatchLabel"
-            visible: !view.picking && searchField.text.trim().length > 0 && workloads.count === 0 && !!view.controller && view.controller.model.count > 0
+            visible: !view.picking && searchField.text.trim().length > 0 && (view.managerLayout ? envTable.count : workloads.count) === 0 && !!view.controller && view.controller.model.count > 0
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted

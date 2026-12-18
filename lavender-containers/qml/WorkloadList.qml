@@ -15,7 +15,8 @@ ListView {
     property string groupBy: "none"
 
     objectName: "workloadList"
-    model: controller ? controller.filteredModel : null
+    // A list that is not showing keeps no rows, so a hidden copy never answers for the one on screen.
+    model: controller && list.visible ? controller.filteredModel : null
     spacing: LavenderPalette.spacing
     clip: true
 
