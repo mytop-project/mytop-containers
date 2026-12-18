@@ -106,6 +106,12 @@ public:
     Q_INVOKABLE QString defaultDiskPath(const QString &name) const;
     /// What this host can run, from the daemon's own probes (host-capabilities and libvirt-capabilities), for the VM form.
     Q_INVOKABLE void loadCapabilities();
+    /// What was asked of one environment from this window and what came of it, newest first (kept for this run, at most 200 lines).
+    Q_INVOKABLE QVariantList activityFor(const QString &id) const;
+    /// One line for the status bar: how many environments there are and how many are in each state the daemon reported.
+    Q_INVOKABLE QString stateSummary() const;
+    /// How many environments each provider holds: a list of {kind, label, count}.
+    Q_INVOKABLE QVariantList providerSummary() const;
     /// Takes the workload out of the daemon's list. Never deletes the VM, its disks or the container.
     Q_INVOKABLE void unenroll(const QString &id);
     /// Powers a VM off without the guest's help. The caller confirms first; this is a separate action from Stop.
@@ -149,6 +155,7 @@ Q_SIGNALS:
     void creatingChanged();
     void creationChanged();
     void capabilitiesChanged();
+    void activityChanged();
     void shutdownTimeoutChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
@@ -156,6 +163,8 @@ Q_SIGNALS:
     void notification(const QString &title, const QString &body, bool isError);
 
 private:
+    void logActivity(const QString &id, const QString &text, bool isError);
+    void setResultFor(const QString &id, const QString &text, bool isError);
     void setConnected(bool connected, const QString &error);
     bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);
     using AgentDone = std::function<void(const QJsonObject &reply, const QString &errorText, bool ok)>;
@@ -211,6 +220,7 @@ private:
     QVariantMap m_creation;
     QString m_lastSpec;
     QVariantMap m_capabilities;
+    QVariantList m_activity;
     QVariantMap m_hostCaps;
     QVariantMap m_libvirtCaps;
     int m_capsPending = 0;

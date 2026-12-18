@@ -70,6 +70,7 @@ Rectangle {
             Layout.fillWidth: true
             TabButton { objectName: "overviewTab"; text: "Overview" }
             TabButton { objectName: "reachTab"; text: "Network and reach" }
+            TabButton { objectName: "activityTab"; text: "Activity" }
         }
 
         StackLayout {
@@ -140,6 +141,41 @@ Rectangle {
                 IsolationView {
                     width: reachScroll.availableWidth
                     panel: page.manager.isolation
+                }
+            }
+
+            // Activity: what was asked of this environment from this window, when, and what came of it.
+            ColumnLayout {
+                id: activityPane
+                property var lines: page.manager.activityFor(page.workloadId)
+                Connections {
+                    target: page.manager
+                    function onActivityChanged() { activityPane.lines = page.manager.activityFor(page.workloadId) }
+                }
+                Label {
+                    objectName: "activityEmpty"
+                    visible: activityPane.lines.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: LavenderPalette.textMuted
+                    text: "Nothing has been asked of this environment from this window yet. Starts, stops and their results are listed here until the manager closes."
+                }
+                ListView {
+                    objectName: "activityList"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: activityPane.lines
+                    spacing: LavenderPalette.spacing / 2
+                    delegate: Label {
+                        required property var modelData
+                        objectName: "activityLine"
+                        width: ListView.view.width
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: modelData.isError ? LavenderPalette.danger : LavenderPalette.textPrimary
+                        text: modelData.time + "  " + (modelData.isError ? "Needs attention: " : "") + modelData.text
+                    }
                 }
             }
         }

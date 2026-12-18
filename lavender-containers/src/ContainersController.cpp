@@ -1,5 +1,8 @@
 #include "ContainersController.h"
 
+#include <QDateTime>
+#include <QMap>
+
 #include <QDir>
 #include <QSet>
 #include <QFile>
@@ -113,9 +116,77 @@ void ContainersController::setResult(const QString &text, bool isError)
     Q_EMIT lastResultChanged();
 }
 
+void ContainersController::logActivity(const QString &id, const QString &text, bool isError)
+{
+    if (id.isEmpty() || text.isEmpty()) {
+        return;
+    }
+    QVariantMap entry;
+    entry.insert(QStringLiteral("workloadId"), id);
+    entry.insert(QStringLiteral("time"), QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    entry.insert(QStringLiteral("text"), text);
+    entry.insert(QStringLiteral("isError"), isError);
+    m_activity.prepend(entry);
+    while (m_activity.size() > 200) {
+        m_activity.removeLast();
+    }
+    Q_EMIT activityChanged();
+}
+
+void ContainersController::setResultFor(const QString &id, const QString &text, bool isError)
+{
+    setResult(text, isError);
+    logActivity(id, text, isError);
+}
+
+QString ContainersController::stateSummary() const
+{
+    const int total = m_model.rowCount();
+    if (total == 0) {
+        return QStringLiteral("No environments");
+    }
+    QMap<QString, int> byState;
+    for (int row = 0; row < total; ++row) {
+        ++byState[m_model.data(m_model.index(row), WorkloadModel::StateLabelRole).toString()];
+    }
+    QStringList parts{total == 1 ? QStringLiteral("1 environment") : QStringLiteral("%1 environments").arg(total)};
+    for (auto it = byState.cbegin(); it != byState.cend(); ++it) {
+        parts << QStringLiteral("%1 %2").arg(it.value()).arg(it.key().toLower());
+    }
+    return parts.join(QStringLiteral(" \u00b7 "));
+}
+
+QVariantList ContainersController::providerSummary() const
+{
+    QMap<QString, QPair<QString, int>> byKind;
+    for (int row = 0; row < m_model.rowCount(); ++row) {
+        const QString kind = m_model.data(m_model.index(row), WorkloadModel::KindRole).toString();
+        auto &entry = byKind[kind];
+        entry.first = m_model.data(m_model.index(row), WorkloadModel::KindLabelRole).toString();
+        ++entry.second;
+    }
+    QVariantList list;
+    for (auto it = byKind.cbegin(); it != byKind.cend(); ++it) {
+        list.append(QVariantMap{{QStringLiteral("kind"), it.key()}, {QStringLiteral("label"), it.value().first}, {QStringLiteral("count"), it.value().second}});
+    }
+    return list;
+}
+
+QVariantList ContainersController::activityFor(const QString &id) const
+{
+    QVariantList mine;
+    for (const QVariant &entry : m_activity) {
+        if (entry.toMap().value(QStringLiteral("workloadId")).toString() == id) {
+            mine.append(entry);
+        }
+    }
+    return mine;
+}
+
 void ContainersController::setResultWithAction(const QString &text, const QString &detail, const QString &action, const QString &workload)
 {
     setResult(text, true);
+    logActivity(workload, text, true);
     m_lastDetail = detail;
     m_lastAction = action;
     m_lastWorkload = workload;
@@ -254,7 +325,7 @@ void ContainersController::perform(const QString &id, const QString &action)
     const QJsonObject item = m_model.workload(id);
     const QString name = item.value(QStringLiteral("name")).toString(id);
     if (!m_model.allows(id, verb)) {
-        setResult(QStringLiteral("Couldn't %1 %2: it is not available in the current state.").arg(verb, name), true);
+        setResultFor(id, QStringLiteral("Couldn't %1 %2: it is not available in the current state.").arg(verb, name), true);
         Q_EMIT notification(name, QStringLiteral("That action is not available in the current state."), true);
         return;
     }
@@ -267,11 +338,11 @@ void ContainersController::perform(const QString &id, const QString &action)
         {QStringLiteral("pause"), QStringLiteral("Pausing")},
         {QStringLiteral("resume"), QStringLiteral("Resuming")},
     };
-    setResult(QStringLiteral("%1 %2\u2026").arg(progressive.value(verb), name), false);
+    setResultFor(id, QStringLiteral("%1 %2\u2026").arg(progressive.value(verb), name), false);
     m_client.request(QStringLiteral("compartment-%1 %2 %3").arg(verb, id, instance), [this, id, name, verb, instance, isVm](const QJsonObject &reply, const QString &error) {
         const QString type = reply.value(QStringLiteral("type")).toString();
         if (!error.isEmpty()) {
-            setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, error), true);
+            setResultFor(id, QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, error), true);
             Q_EMIT notification(name, error, true);
         } else if (type == QLatin1String("completed") && verb == QLatin1String("stop") && isVm) {
             // The provider only accepted the request. A guest can ignore it, so nothing is "stopped" until it is observed shut off.
@@ -280,7 +351,7 @@ void ContainersController::perform(const QString &id, const QString &action)
             pending.name = name;
             pending.since.start();
             m_shutdowns.insert(id, pending);
-            setResult(QStringLiteral("%1: Shutdown requested").arg(name), false);
+            setResultFor(id, QStringLiteral("%1: Shutdown requested").arg(name), false);
             m_model.setFeedback(id, instance, QStringLiteral("Shutdown requested"));
         } else if (type == QLatin1String("completed")) {
             const QString state = reply.value(QStringLiteral("state")).toString();
@@ -293,7 +364,7 @@ void ContainersController::perform(const QString &id, const QString &action)
             };
             if (contradicting.value(verb).contains(state)) {
                 // The provider said yes and the state says otherwise: trust the state.
-                setResult(QStringLiteral("Couldn't %1 %2: it did not take effect (it is %3)").arg(verb, name, state), true);
+                setResultFor(id, QStringLiteral("Couldn't %1 %2: it did not take effect (it is %3)").arg(verb, name, state), true);
                 refresh();
                 return;
             }
@@ -302,7 +373,7 @@ void ContainersController::perform(const QString &id, const QString &action)
                 {QStringLiteral("start"), QStringLiteral("Started")}, {QStringLiteral("stop"), QStringLiteral("Stopped")},
                 {QStringLiteral("pause"), QStringLiteral("Paused")}, {QStringLiteral("resume"), QStringLiteral("Resumed")},
             };
-            setResult(QStringLiteral("%1 %2").arg(past.value(verb), name), false);
+            setResultFor(id, QStringLiteral("%1 %2").arg(past.value(verb), name), false);
         } else {
             // The daemon records failed and unavailable results as events; an invalid request it does not.
             const QString reason = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request."));
@@ -310,7 +381,7 @@ void ContainersController::perform(const QString &id, const QString &action)
                 // The guest ignored the request: say so, and offer the one thing that can help. The reason stays under Details.
                 setResultWithAction(QStringLiteral("Couldn't stop %1. It didn't shut down.").arg(name), reason, QStringLiteral("forceStop"), id);
             } else {
-                setResult(QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, reasonWithoutLead(reason)), true);
+                setResultFor(id, QStringLiteral("Couldn't %1 %2: %3").arg(verb, name, reasonWithoutLead(reason)), true);
             }
             if (type == QLatin1String("invalid")) {
                 Q_EMIT notification(name, reason, true);
@@ -1070,22 +1141,22 @@ void ContainersController::forceStop(const QString &id)
     const QJsonObject item = m_model.workload(id);
     const QString name = item.value(QStringLiteral("name")).toString(id);
     if (!m_model.allows(id, QStringLiteral("force_stop"))) {
-        setResult(QStringLiteral("Couldn't force stop %1: a forced power off is not available in the current state.").arg(name), true);
+        setResultFor(id, QStringLiteral("Couldn't force stop %1: a forced power off is not available in the current state.").arg(name), true);
         return;
     }
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
-    setResult(QStringLiteral("Powering off %1…").arg(name), false);
+    setResultFor(id, QStringLiteral("Powering off %1…").arg(name), false);
     // Bound to the execution the daemon reports now, so a VM that was restarted meanwhile is never powered off by mistake.
     m_client.request(QStringLiteral("compartment-capabilities %1 %2").arg(id, instance), [this, id, instance, name](const QJsonObject &caps, const QString &error) {
         const QString execution = caps.value(QStringLiteral("executionId")).toString();
         if (!error.isEmpty() || execution.isEmpty()) {
-            setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, error.isEmpty() ? QStringLiteral("the daemon could not confirm which run of the VM to power off.") : error), true);
+            setResultFor(id, QStringLiteral("Couldn't force stop %1: %2").arg(name, error.isEmpty() ? QStringLiteral("the daemon could not confirm which run of the VM to power off.") : error), true);
             return;
         }
         m_client.request(QStringLiteral("compartment-force-stop %1 %2 %3").arg(id, instance, execution), [this, id, instance, name](const QJsonObject &reply, const QString &err) {
             const QString type = reply.value(QStringLiteral("type")).toString();
             if (!err.isEmpty()) {
-                setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, err), true);
+                setResultFor(id, QStringLiteral("Couldn't force stop %1: %2").arg(name, err), true);
             } else if (type == QLatin1String("completed")) {
                 PendingShutdown pending;
                 pending.instanceId = instance;
@@ -1093,10 +1164,10 @@ void ContainersController::forceStop(const QString &id)
                 pending.forced = true;
                 pending.since.start();
                 m_shutdowns.insert(id, pending);
-                setResult(QStringLiteral("%1: Power off requested").arg(name), false);
+                setResultFor(id, QStringLiteral("%1: Power off requested").arg(name), false);
                 m_model.setFeedback(id, instance, QStringLiteral("Power off requested"));
             } else {
-                setResult(QStringLiteral("Couldn't force stop %1: %2").arg(name, reasonWithoutLead(reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request.")))), true);
+                setResultFor(id, QStringLiteral("Couldn't force stop %1: %2").arg(name, reasonWithoutLead(reply.value(QStringLiteral("reason")).toString(QStringLiteral("The daemon refused the request.")))), true);
             }
             refresh();
         }, 35000);

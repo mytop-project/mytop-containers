@@ -1492,6 +1492,51 @@ esac
         delete page;
     }
 
+    void theStatusBarCountsStatesAndTheActivityTabRemembersWhatWasAsked()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+
+        const QString summary = allItems(page, QStringLiteral("statusSummary")).first()->property("text").toString();
+        QVERIFY2(summary.startsWith(QStringLiteral("3 environments")), qPrintable(summary));
+        QVERIFY2(summary.contains(QStringLiteral("2 running")), qPrintable(summary));
+
+        // Providers: one line per kind the daemon reported, and the host's evidence once the panel is opened.
+        QVERIFY(!allItems(page, QStringLiteral("providersPanel")).first()->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("providersToggle")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("providersPanel")).first()->isVisible(); }));
+        QCOMPARE(allItems(page, QStringLiteral("providerLine")).size(), 3);
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("hostCapability")).isEmpty(); }));
+
+        // Nothing was asked yet; then a start is, and the result lands in that environment's activity, not another's.
+        QVERIFY(controller.activityFor(QStringLiteral("dev")).isEmpty());
+        controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
+        QVERIFY(waitFor([&] { return controller.activityFor(QStringLiteral("dev")).size() >= 2; }));
+        QVERIFY(controller.activityFor(QStringLiteral("web")).isEmpty());
+        const QVariantMap newest = controller.activityFor(QStringLiteral("dev")).first().toMap();
+        QVERIFY(!newest.value(QStringLiteral("time")).toString().isEmpty());
+
+        for (QQuickItem *row : allItems(page, QStringLiteral("tableRow"))) {
+            if (row->property("name").toString() == QStringLiteral("Dev")) QVERIFY(QMetaObject::invokeMethod(row, "clicked"));
+        }
+        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("toolbarDetails")).first()->isEnabled(); }));
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("toolbarDetails")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("activityTab")).isEmpty(); }));
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("activityLine")).isEmpty(); }));
+        delete page;
+    }
+
     void theManagerOffersNewEnvironmentAndOpeningItCreatesOrEnrollsNothing()
     {
         FakeDaemon daemon;

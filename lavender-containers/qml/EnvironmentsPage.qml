@@ -14,6 +14,18 @@ ColumnLayout {
     /// The environment whose page is open; empty while the list shows.
     property string detailId: ""
     readonly property var creation: manager.creation
+    /// Whether the providers panel under the list is open.
+    property bool providersOpen: false
+    property string summary: manager.stateSummary()
+    property var providers: manager.providerSummary()
+    Connections {
+        target: environmentPage.manager.model
+        function onDataChanged() { environmentPage.recount() }
+        function onModelReset() { environmentPage.recount() }
+        function onRowsInserted() { environmentPage.recount() }
+        function onRowsRemoved() { environmentPage.recount() }
+    }
+    function recount() { summary = manager.stateSummary(); providers = manager.providerSummary() }
     /// A build is running, or finished and not yet looked at.
     readonly property bool buildNotice: manager.creating || (!!creation && creation.define !== undefined && !creating)
 
@@ -87,6 +99,84 @@ ColumnLayout {
                 controller: environmentPage.manager
                 onIsolationRequested: workloadId => { environmentPage.manager.loadIsolation(workloadId) }
                 onDetailsRequested: workloadId => { environmentPage.detailId = workloadId }
+            }
+            // The status bar: how many environments, in which states, and the providers and host behind them.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: LavenderPalette.spacing
+                Layout.rightMargin: LavenderPalette.spacing
+                visible: environmentPage.manager.connected
+                Label {
+                    objectName: "statusSummary"
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    color: LavenderPalette.textMuted
+                    font.pixelSize: LavenderPalette.fontSizeSmall
+                    text: environmentPage.summary
+                }
+                Button {
+                    objectName: "providersToggle"
+                    flat: true
+                    text: environmentPage.providersOpen ? "Hide providers" : "Providers"
+                    onClicked: {
+                        environmentPage.providersOpen = !environmentPage.providersOpen
+                        if (environmentPage.providersOpen) environmentPage.manager.loadCapabilities()
+                    }
+                }
+            }
+            // Providers: what runs the environments here, how many each holds, and what this host can offer. Equal, never ranked.
+            Rectangle {
+                objectName: "providersPanel"
+                visible: environmentPage.providersOpen
+                Layout.fillWidth: true
+                Layout.margins: LavenderPalette.spacing
+                implicitHeight: providersColumn.implicitHeight + 2 * LavenderPalette.spacing
+                color: LavenderPalette.surfaceRaised
+                radius: LavenderPalette.radius
+                Column {
+                    id: providersColumn
+                    anchors.fill: parent
+                    anchors.margins: LavenderPalette.spacing
+                    spacing: LavenderPalette.spacing / 2
+                    Repeater {
+                        model: environmentPage.providers
+                        Label {
+                            required property var modelData
+                            objectName: "providerLine"
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            color: LavenderPalette.textPrimary
+                            text: modelData.label + ": " + modelData.count + (modelData.count === 1 ? " environment" : " environments")
+                        }
+                    }
+                    Label {
+                        objectName: "hostError"
+                        visible: !!environmentPage.manager.capabilities.hostError && environmentPage.manager.capabilities.hostError.length > 0
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.caution
+                        text: "The host probe says: " + environmentPage.manager.capabilities.hostError
+                    }
+                    Repeater {
+                        model: [
+                            ["KVM_DEVICE", "Hardware virtualization (KVM)"],
+                            ["LIBVIRT_SESSION", "Libvirt user session"],
+                            ["OVMF_UEFI", "UEFI firmware"],
+                            ["SWTPM", "TPM emulation"],
+                            ["VIRTIOFS", "Shared folders for VMs (virtiofs)"]
+                        ]
+                        Label {
+                            required property var modelData
+                            readonly property var cap: environmentPage.manager.capabilities.host ? environmentPage.manager.capabilities.host[modelData[0]] : undefined
+                            objectName: "hostCapability"
+                            visible: cap !== undefined
+                            width: parent.width
+                            wrapMode: Text.Wrap
+                            color: cap && cap.status === "AVAILABLE" ? LavenderPalette.ok : LavenderPalette.textMuted
+                            text: cap ? (cap.status === "AVAILABLE" ? "\u25cf " : "\u25cb ") + modelData[1] + ": " + (cap.status === "AVAILABLE" ? "available" : "not available") + (cap.detail ? " (" + cap.detail + ")" : "") : ""
+                        }
+                    }
+                }
             }
             ScrollView {
                 Layout.fillWidth: true
