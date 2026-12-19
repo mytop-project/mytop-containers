@@ -1490,7 +1490,9 @@ void ContainersController::discoverExisting(const QString &backend)
             QString id = base;
             for (int n = 2; !m_model.workload(id).isEmpty(); ++n)
                 id = base.left(52) + "-" + QString::number(n);
-            choices.append(QVariantMap{{"name", name}, {"instance", instance}, {"id", id}});
+            const auto kind = podman && item.value("manager").toString() == QStringLiteral("distrobox")
+                ? QStringLiteral("INTEGRATED_CONTAINER") : backend;
+            choices.append(QVariantMap{{"name", name}, {"instance", instance}, {"id", id}, {"backend", kind}});
         }
         QString message = choices.isEmpty() ? QStringLiteral("No unenrolled environments found.")
                                             : QStringLiteral("Enrollment adds an inventory entry and leaves the runtime unchanged.");
@@ -1515,7 +1517,7 @@ void ContainersController::enrollExisting(const QString &instance)
             return;
         }
         showEnrollment("saving", QStringLiteral("Verifying and enrolling…"));
-        runAgent({"enroll", id, item.value("name").toString(), m_backend, instance},
+        runAgent({"enroll", id, item.value("name").toString(), item.value("backend").toString(), instance},
                  [this, id, instance](const QJsonObject &reply, const QString &error, bool ok) {
             if (!ok) {
                 showEnrollment("error", QStringLiteral("Enrollment failed. Search again. ") + error);

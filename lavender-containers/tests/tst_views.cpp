@@ -162,13 +162,16 @@ private Q_SLOTS:
     void firstRun_data()
     {
         QTest::addColumn<bool>("vm");
-        QTest::newRow("container") << false;
-        QTest::newRow("vm") << true;
+        QTest::addColumn<bool>("distrobox");
+        QTest::newRow("container") << false << false;
+        QTest::newRow("distrobox") << false << true;
+        QTest::newRow("vm") << true << false;
     }
 
     void firstRun()
     {
         QFETCH(bool, vm);
+        QFETCH(bool, distrobox);
         const QString backend = vm ? "LIBVIRT_QEMU_SESSION" : "ROOTLESS_PODMAN";
         const QString instance = vm ? QString("01234567-1234-1234-1234-123456789abc") : QString(64, 'c');
         const QString state = vm ? "shutoff" : "exited";
@@ -187,13 +190,15 @@ discover)
     [ "$2" = "%1" ] || exit 1
     if [ ! -f available ]; then echo "Provider unavailable" >&2; exit 1; fi
     if [ ! -f allowed ]; then echo "Permission denied" >&2; exit 1; fi
-    echo '{"backend":"%1","workloads":[{"name":"Demo","instanceId":"%2","enrolledCompartmentId":null},{"name":"Demo","instanceId":"%2"},{"name":"Other","instanceId":"%3","enrolledCompartmentId":"other"}],"truncated":false}' ;;
+    echo '{"backend":"%1","workloads":[{"name":"Demo","instanceId":"%2","enrolledCompartmentId":null%4},{"name":"Demo","instanceId":"%2"},{"name":"Other","instanceId":"%3","enrolledCompartmentId":"other"}],"truncated":false}' ;;
 enroll)
-    [ "$*" = "enroll demo Demo %1 %2" ] || exit 1
+    [ "$*" = "enroll demo Demo %5 %2" ] || exit 1
     echo '{"compartmentId":"demo","instanceId":"%2","restartRequired":true}' ;;
 *) exit 1 ;;
 esac
-)sh").arg(backend, instance, vm ? QString("aaaaaaaa-1234-1234-1234-123456789abc") : QString(64, 'd')).toUtf8());
+)sh").arg(backend, instance, vm ? QString("aaaaaaaa-1234-1234-1234-123456789abc") : QString(64, 'd'),
+          distrobox ? QStringLiteral(R"(,"manager":"distrobox")") : QString(),
+          distrobox ? QStringLiteral("INTEGRATED_CONTAINER") : backend).toUtf8());
         agent.close();
         QVERIFY(agent.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
 

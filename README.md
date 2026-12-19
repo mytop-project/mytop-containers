@@ -109,7 +109,10 @@ Environment=MYTOP_COMPARTMENTS_FILE=%h/.config/mytop/custom-compartments.json
 Use `rainbow-virtd discover ROOTLESS_PODMAN` or
 `rainbow-virtd discover LIBVIRT_QEMU_SESSION` to look up local
 workloads. The read-only JSON result includes each workload's name and
-full runtime ID. `enrolledCompartmentId` is set for entries already in the
+full runtime ID. For Podman containers labeled `manager=distrobox`, discovery
+returns `"manager":"distrobox"` and the Environment Manager enrolls them as
+`INTEGRATED_CONTAINER`. Other workloads have no manager value.
+`enrolledCompartmentId` is set for entries already in the
 saved inventory. The list contains up to 128 records, including stopped
 workloads, and reports `truncated` if more were found. You can enter a
 runtime ID manually when discovery is unavailable or incomplete.

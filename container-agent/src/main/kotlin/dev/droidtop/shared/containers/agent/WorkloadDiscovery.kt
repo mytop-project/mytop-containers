@@ -26,17 +26,31 @@ internal data class DiscoveredWorkload(
     val instanceId: String,
     val name: String,
     val enrolledCompartmentId: String?,
+    val manager: String?,
 )
 
 internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Compartment>): WorkloadDiscovery {
     val process = when (backend) {
         CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER -> localPodmanCommand(
-            listOf("ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format", "{{.ID}} {{.Names}}"),
+            // Emit only the recognized value. Arbitrary label text can contain newlines.
+            listOf(
+                "ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format",
+                """{{.ID}} {{.Names}}{{if eq (index .Labels "manager") "distrobox"}} distrobox{{end}}""",
+            ),
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
-    val enrolled = inventory.associateBy(Compartment::runtime)
-    val records = readWorkloadProviderOutput(process, backend).lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
+    return parseWorkloads(backend, inventory, readWorkloadProviderOutput(process, backend))
+}
+
+internal fun parseWorkloads(
+    backend: CompartmentBackend,
+    inventory: List<Compartment>,
+    output: String,
+): WorkloadDiscovery {
+    val enrolled = inventory.filter { it.runtime.backend.isPodmanFamily == backend.isPodmanFamily }
+        .associateBy { it.runtime.instanceId }
+    val records = output.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
         val id = line.substringBefore(' ')
         val runtime = try {
             CompartmentRuntime(backend, id)
@@ -44,7 +58,10 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
             // A malformed provider row cannot be enrolled. Keep the valid rows.
             return@mapNotNull null
         }
-        val label = line.substringAfter(' ', "").map { character ->
+        val fields = line.substringAfter(' ', "")
+        val manager = if (backend.isPodmanFamily && fields.substringAfter(' ', "") == "distrobox") "distrobox" else null
+        val name = if (backend.isPodmanFamily) fields.substringBefore(' ') else fields
+        val label = name.map { character ->
             when {
                 character.isISOControl() -> ' '
                 Character.getType(character) == Character.FORMAT.toInt() -> ' '
@@ -52,7 +69,7 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
                 else -> character
             }
         }.joinToString("").take(128).trimEnd { Character.isHighSurrogate(it) }.trim().ifBlank { id }
-        DiscoveredWorkload(id, label, enrolled[runtime]?.id)
+        DiscoveredWorkload(id, label, enrolled[runtime.instanceId]?.id, manager)
     }.distinctBy(DiscoveredWorkload::instanceId).take(MAX_WORKLOADS + 1).toList()
 
     val sorted = records.take(MAX_WORKLOADS).sortedWith(compareBy<DiscoveredWorkload> { it.name.lowercase() }.thenBy { it.instanceId })
