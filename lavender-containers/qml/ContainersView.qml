@@ -15,6 +15,9 @@ Rectangle {
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
     signal detailsRequested(string workloadId)
+    /// The toolbar's New, and the This computer row's settings (the Defaults page), for the window to handle.
+    signal createRequested()
+    signal hostRequested()
 
     /// Puts the cursor in the search field (Ctrl+F in the manager).
     function focusSearch() {
@@ -185,7 +188,7 @@ Rectangle {
             TextField {
                 id: searchField
                 objectName: "searchField"
-                width: parent.width - groupChoice.width - parent.spacing
+                width: parent.width - groupChoice.width - (columnsButton.visible ? columnsButton.width + parent.spacing : 0) - parent.spacing
                 placeholderText: "Search environments"
                 Accessible.name: "Search environments"
                 onTextChanged: workloads.query = text
@@ -195,18 +198,72 @@ Rectangle {
                 objectName: "groupChoice"
                 width: 190
                 Accessible.name: "Group by"
-                model: ["No grouping", "Group by group", "Group by kind", "Group by status"]
-                readonly property string groupKey: ["none", "group", "kind", "state"][currentIndex]
+                model: ["No grouping", "Group by group", "Group by kind", "Group by status", "Group by provider", "Group by isolation"]
+                readonly property string groupKey: ["none", "group", view.managerLayout ? "environmentKind" : "kind", "state", "provider", "isolation"][currentIndex]
                 onActivated: workloads.groupBy = groupKey
+            }
+            Button {
+                id: columnsButton
+                objectName: "columnsButton"
+                visible: view.managerLayout
+                text: "Columns"
+                onClicked: envTable.openColumnsMenu()
+            }
+        }
+        // The filter chips (tracker #1008 6.2.2): one at a time, All by default.
+        Flow {
+            objectName: "filterChips"
+            visible: view.managerLayout && view.allowEnrollment && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            spacing: LavenderPalette.spacing / 2
+            Repeater {
+                model: [
+                    { key: "all", title: "All" },
+                    { key: "running", title: "Running" },
+                    { key: "template", title: "Templates" },
+                    { key: "disposable", title: "Disposables" },
+                    { key: "service", title: "Services" },
+                    { key: "attention", title: "Needs Attention" }
+                ]
+                Button {
+                    required property var modelData
+                    objectName: "chip_" + modelData.key
+                    readonly property var filter: view.controller ? view.controller.filteredModel : null
+                    readonly property bool active: !!filter && (modelData.key === "all" ? filter.stateFilter.length === 0 && filter.kindFilter.length === 0
+                                                               : modelData.key === "running" || modelData.key === "attention" ? filter.stateFilter === modelData.key
+                                                               : filter.kindFilter === modelData.key)
+                    checkable: true
+                    checked: active
+                    flat: !active
+                    text: modelData.title
+                    Accessible.name: "Show " + modelData.title.toLowerCase()
+                    onClicked: {
+                        if (!filter) return
+                        filter.stateFilter = modelData.key === "running" || modelData.key === "attention" ? modelData.key : ""
+                        filter.kindFilter = modelData.key === "template" || modelData.key === "disposable" || modelData.key === "service" ? modelData.key : ""
+                    }
+                }
             }
         }
         Label {
+            id: noMatch
             objectName: "noMatchLabel"
-            visible: !view.picking && searchField.text.trim().length > 0 && (view.managerLayout ? envTable.count : workloads.count) === 0 && !!view.controller && view.controller.model.count > 0
+            visible: !view.picking && (searchField.text.trim().length > 0 || (view.managerLayout && !!view.controller && (view.controller.filteredModel.stateFilter.length > 0 || view.controller.filteredModel.kindFilter.length > 0)))
+                     && (view.managerLayout ? envTable.count : workloads.count) === 0 && !!view.controller && view.controller.model.count > 0
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted
-            text: "No environment matches \u201c" + searchField.text.trim() + "\u201d."
+            text: searchField.text.trim().length > 0 ? "No environment matches \u201c" + searchField.text.trim() + "\u201d." : "No environments match."
+        }
+        Button {
+            objectName: "clearFilters"
+            visible: view.managerLayout && noMatch.visible
+            text: "Clear Filters"
+            onClicked: {
+                searchField.text = ""
+                view.controller.filteredModel.stateFilter = ""
+                view.controller.filteredModel.kindFilter = ""
+            }
         }
         EnvironmentToolbar {
             id: toolbar
@@ -215,6 +272,9 @@ Rectangle {
             width: parent.width
             controller: view.controller
             selectedId: envTable.selectedId
+            selectedIds: envTable.selectedIds
+            onCreateRequested: view.createRequested()
+            onEnrollRequested: view.picking = true
             onDetailsRequested: workloadId => view.detailsRequested(workloadId)
             onIsolationRequested: workloadId => view.isolationRequested(workloadId)
         }
@@ -228,6 +288,8 @@ Rectangle {
             groupBy: view.managerLayout ? groupChoice.groupKey : "none"
             onDetailsRequested: workloadId => view.detailsRequested(workloadId)
             onActionMenuRequested: toolbar.openMenu()
+            onDeleteRequested: toolbar.askDelete()
+            onHostRequested: view.hostRequested()
         }
         WorkloadList {
             id: workloads

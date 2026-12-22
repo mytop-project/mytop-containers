@@ -1,5 +1,8 @@
 #include "ContainersController.h"
 
+#include <QClipboard>
+#include <QGuiApplication>
+
 #include <QDateTime>
 #include <QMap>
 
@@ -301,6 +304,13 @@ QVariantList ContainersController::activity() const
         all.append(entry);
     }
     return all;
+}
+
+void ContainersController::copyText(const QString &text) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(text);
+    }
 }
 
 QVariantMap ContainersController::stateCounts() const

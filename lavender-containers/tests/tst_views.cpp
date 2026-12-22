@@ -1894,6 +1894,67 @@ esac
         delete frame;
     }
 
+    // Tracker #1008 6.2: filter chips, the columns, the pinned This computer row, and several environments selected at once.
+    void theEnvironmentsPageFiltersSelectsSeveralAndPinsThisComputer()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(frame);
+        window.resize(1180, 760);
+        frame->setParentItem(window.contentItem());
+        frame->setSize(QSizeF(1180, 760));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 3; }));
+
+        // The columns: isolation and provider in words, from the provider until the service reports evidence.
+        QStringList isolation, providers;
+        for (QQuickItem *cell : allItems(frame, QStringLiteral("isolationCell"))) isolation << cell->property("text").toString();
+        for (QQuickItem *cell : allItems(frame, QStringLiteral("providerCell"))) providers << cell->property("text").toString();
+        QVERIFY2(isolation.join(QLatin1Char('|')).contains(QStringLiteral("Separate computer")), qPrintable(isolation.join(QLatin1Char('|'))));
+        QVERIFY(isolation.join(QLatin1Char('|')).contains(QStringLiteral("Integrated")));
+        QVERIFY(providers.contains(QStringLiteral("Podman (you)")));
+        QVERIFY(providers.contains(QStringLiteral("libvirt (session)")));
+
+        // This computer is pinned on top while nothing narrows the list; double click opens Defaults.
+        QQuickItem *host = allItems(frame, QStringLiteral("hostRow")).first();
+        QVERIFY(host->isVisible());
+
+        // Chips: Running narrows to the two running environments and hides the host row; Templates matches nothing yet.
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("chip_running")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 2; }));
+        QVERIFY(!host->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("chip_template")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).isEmpty(); }));
+        QCOMPARE(controller.filteredModel()->stateFilter(), QString());
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("clearFilters")).first()->isVisible(); }));
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("clearFilters")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 3 && host->isVisible(); }));
+
+        // Several at once: the toolbar's Start acts on each selected one that can start; single-only actions say why not.
+        QQuickItem *table = allItems(frame, QStringLiteral("environmentTable")).first();
+        table->setProperty("selectedIds", QStringList{QStringLiteral("web"), QStringLiteral("dev")});
+        table->setProperty("selectedId", QStringLiteral("dev"));
+        QQuickItem *start = allItems(frame, QStringLiteral("toolbarStart")).first();
+        QVERIFY(waitFor([&] { return start->isEnabled(); }));
+        QVERIFY(!allItems(frame, QStringLiteral("toolbarDetails")).first()->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(start, "clicked"));
+        QVERIFY(waitFor([&] { return controller.runningCount() == 3; }));
+        QVERIFY(!daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-start web")));
+
+        QVERIFY(QMetaObject::invokeMethod(host, "doubleClicked"));
+        QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("defaults"); }));
+        delete frame;
+    }
+
     // The command line's --environment and --section open that environment on that section once the inventory has it.
     void theManagerWindowOpensTheEnvironmentAndSectionItWasAskedFor()
     {

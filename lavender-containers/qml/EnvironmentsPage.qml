@@ -11,6 +11,8 @@ ColumnLayout {
     property bool framed: false
     /// The environment page's first section when opened from the command line.
     property string startSection: ""
+    /// The table's "This computer" row asked for its settings: the window shows Defaults.
+    signal hostSettingsRequested()
     /// Whether the create page is showing instead of the list.
     property bool creating: false
     /// Open the create page on the build's progress or result instead of its first step.
@@ -59,6 +61,8 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.margins: LavenderPalette.spacing
+                // In the window, the table's toolbar has New once there is a table; this button stays for the first run.
+                visible: !environmentPage.framed || environmentPage.manager.model.count === 0
                 Button {
                     objectName: "createEnvironment"
                     // A daemon that is not answering cannot create anything; the list below says why.
@@ -122,6 +126,8 @@ ColumnLayout {
                 controller: environmentPage.manager
                 onIsolationRequested: workloadId => { environmentPage.manager.loadIsolation(workloadId) }
                 onDetailsRequested: workloadId => { environmentPage.detailId = workloadId }
+                onCreateRequested: { environmentPage.showBuild = false; environmentPage.creating = true }
+                onHostRequested: environmentPage.hostSettingsRequested()
             }
             // The status bar: how many environments, in which states, and the providers and host behind them.
             RowLayout {

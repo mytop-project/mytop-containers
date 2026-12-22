@@ -166,6 +166,7 @@ Item {
                 manager: frame.manager
                 framed: true
                 startSection: frame.startSection
+                onHostSettingsRequested: frame.showPage("defaults")
             }
             Loader { active: frame.currentPage === "templates"; sourceComponent: placeholder; property var page: frame.pages[1] }
             Loader { active: frame.currentPage === "services"; sourceComponent: placeholder; property var page: frame.pages[2] }

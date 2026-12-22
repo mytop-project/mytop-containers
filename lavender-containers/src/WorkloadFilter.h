@@ -8,7 +8,7 @@ class WorkloadFilter : public QSortFilterProxyModel
 {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
-    // "none", "group", "kind" or "state".
+    // "none", "group", "kind", "provider", "isolation" or "state".
     Q_PROPERTY(QString groupBy READ groupBy WRITE setGroupBy NOTIFY groupByChanged)
     Q_PROPERTY(int matchCount READ matchCount NOTIFY matchCountChanged)
     // The table's column order: "none" (the daemon's own order), "name", "state", "kind" or "group"; ties fall back to the name.
@@ -16,6 +16,8 @@ class WorkloadFilter : public QSortFilterProxyModel
     Q_PROPERTY(bool sortDescending READ sortDescending WRITE setSortDescending NOTIFY sortByChanged)
     // Only one status-bar count: "running", "paused", "stopped", "attention", or empty for every state (6.1.2).
     Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY stateFilterChanged)
+    // Only one kind of environment (the filter chips, 6.2.2): "template", "disposable", "service", or empty for all.
+    Q_PROPERTY(QString kindFilter READ kindFilter WRITE setKindFilter NOTIFY kindFilterChanged)
 
 public:
     explicit WorkloadFilter(QObject *parent = nullptr);
@@ -31,6 +33,8 @@ public:
     void setSortDescending(bool descending);
     QString stateFilter() const;
     void setStateFilter(const QString &filter);
+    QString kindFilter() const;
+    void setKindFilter(const QString &filter);
 
     void setSourceModel(QAbstractItemModel *model) override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -42,6 +46,7 @@ Q_SIGNALS:
     void matchCountChanged();
     void sortByChanged();
     void stateFilterChanged();
+    void kindFilterChanged();
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
@@ -53,6 +58,7 @@ private:
 
     QString m_query;
     QString m_stateFilter;
+    QString m_kindFilter;
     QString m_groupBy = QStringLiteral("none");
     QString m_sortBy = QStringLiteral("none");
     bool m_sortDescending = false;
