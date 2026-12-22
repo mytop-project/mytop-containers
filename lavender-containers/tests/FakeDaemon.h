@@ -35,6 +35,8 @@ public:
     /// Whether this daemon knows `compartment-enter` and `providers` (tracker #994 3.1 and 3.2); false is an older one.
     bool enterSupported = true;
     bool providersSupported = true;
+    /// The Distrobox record's status in the providers report.
+    QString distroboxStatus = QStringLiteral("NOT_INSTALLED");
     /// What libvirt's domain capabilities say, for the form's evidence: all true by default.
     bool arm64HasSpice = true;
     bool x86HasTpm = true;

@@ -196,8 +196,11 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             return r;
         };
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("providers"), QJsonArray{
-            record(QStringLiteral("distrobox"), QStringLiteral("Distrobox"), QStringLiteral("CONTAINER"), QStringLiteral("NOT_INSTALLED"), QStringLiteral("Integrated"), 0,
-                   {}, {QStringLiteral("No distrobox program in /usr/bin/distrobox")}, QStringLiteral("Distrobox is not installed."), QStringLiteral("sudo dnf install distrobox")),
+            distroboxStatus == QLatin1String("AVAILABLE")
+                ? record(QStringLiteral("distrobox"), QStringLiteral("Distrobox"), QStringLiteral("CONTAINER"), distroboxStatus, QStringLiteral("Integrated"), 1,
+                         {QStringLiteral("Create")}, {QStringLiteral("Found /usr/bin/distrobox")}, QString(), QString())
+                : record(QStringLiteral("distrobox"), QStringLiteral("Distrobox"), QStringLiteral("CONTAINER"), distroboxStatus, QStringLiteral("Integrated"), 0,
+                         {}, {QStringLiteral("No distrobox program in /usr/bin/distrobox")}, QStringLiteral("Distrobox is not installed."), QStringLiteral("sudo dnf install distrobox")),
             record(QStringLiteral("libvirt-session"), QStringLiteral("libvirt (session)"), QStringLiteral("VM"), QStringLiteral("AVAILABLE"), QStringLiteral("Separate computer"), 1,
                    {QStringLiteral("Create"), QStringLiteral("Snapshots")}, {QStringLiteral("session socket exists")}, QString(), QString()),
             record(QStringLiteral("libvirt-system"), QStringLiteral("libvirt (system)"), QStringLiteral("VM"), QStringLiteral("UNSUPPORTED_HERE"), QStringLiteral("Separate computer"), 0,

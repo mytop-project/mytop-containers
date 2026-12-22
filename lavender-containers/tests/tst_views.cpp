@@ -1976,6 +1976,32 @@ esac
         delete frame;
     }
 
+    // Create lists Distrobox as a third, equal choice only when the service's providers report says it can create boxes.
+    void createOffersDistroboxOnlyWhenTheServiceReportsIt()
+    {
+        for (const bool available : {false, true}) {
+            FakeDaemon daemon;
+            daemon.distroboxStatus = available ? QStringLiteral("AVAILABLE") : QStringLiteral("NOT_INSTALLED");
+            ContainersController controller;
+            controller.setSocketPath(daemon.socketPath());
+            controller.refresh();
+            QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+            controller.stopPolling();
+            QQuickWindow window;
+            QQmlEngine engine;
+            auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nCreateEnvironmentPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+            QVERIFY(flow);
+            host(window, flow);
+            QVERIFY(waitFor([&] { return controller.providers().value(QStringLiteral("loaded")).toBool(); }));
+            QTest::qWait(100);
+            const auto buttons = allItems(flow, QStringLiteral("chooseDistrobox"));
+            QCOMPARE(buttons.size(), 1);
+            QCOMPARE(buttons.first()->isVisible() || !flow->property("distroboxAvailable").toBool(), true);
+            QCOMPARE(flow->property("distroboxAvailable").toBool(), available);
+            delete flow;
+        }
+    }
+
     // The command line's --environment and --section open that environment on that section once the inventory has it.
     void theManagerWindowOpensTheEnvironmentAndSectionItWasAskedFor()
     {

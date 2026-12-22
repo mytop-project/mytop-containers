@@ -133,6 +133,9 @@ public:
     QVariantMap providers() const { return m_providers; }
     /// Asks the service for its providers report.
     Q_INVOKABLE void loadProviders();
+    /// Creates a Distrobox box with Distrobox itself through the service (`distrobox-create`, tracker #994 3.4) and enrols it.
+    /// It shares the person's home folder, as Distrobox does.
+    Q_INVOKABLE void createDistrobox(const QString &name, const QString &image);
     /// One line for the status bar: how many environments there are and how many are in each state the daemon reported.
     Q_INVOKABLE QString stateSummary() const;
     /// How many environments each provider holds: a list of {kind, label, count}.

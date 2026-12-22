@@ -14,6 +14,11 @@ Rectangle {
     property bool compact: false
     /// "start", "steps", "custom" or "progress".
     property string mode: "start"
+    /// Whether the container is made by Distrobox (the service's Distrobox provider, tracker #994) instead of plain Podman.
+    property bool viaDistrobox: false
+    /// The service's providers report says Distrobox can create boxes here.
+    readonly property bool distroboxAvailable: !!manager.providers.providers
+                                               && manager.providers.providers.some(p => p.id === "distrobox" && String(p.status).toUpperCase() === "AVAILABLE")
     /// "container" or "vm"; empty until chosen.
     property string provider: ""
     property int stepIndex: 0
@@ -89,6 +94,7 @@ Rectangle {
 
     function chooseIntent(it) {
         intent = it.id
+        viaDistrobox = false
         choose(it.kind)
         Qt.callLater(function() {
             if (!flow.engine) return
@@ -141,11 +147,13 @@ Rectangle {
         submittedName = spec.name
         mode = "progress"
         if (isVm) manager.createVm(spec.name, JSON.stringify(spec))
+        else if (viaDistrobox) manager.createDistrobox(spec.name, spec.image)
         else manager.createContainer(spec.name, JSON.stringify(spec))
     }
 
     function reachLine() {
         if (!engine) return ""
+        if (viaDistrobox && !isVm) return "Can reach: your home folder, this desktop's display and sound, and the network, as Distrobox sets it up. Distrobox uses only the name and image chosen here."
         const items = []
         if (isVm) {
             const folders = engine.foldersText.split("\n").map(l => l.trim()).filter(l => l.length > 0)
@@ -177,7 +185,7 @@ Rectangle {
         return lines
     }
 
-    Component.onCompleted: if (manager.creating) mode = "progress"
+    Component.onCompleted: { if (manager.creating) mode = "progress"; manager.loadProviders() }
 
     Connections {
         target: flow.manager
@@ -320,9 +328,20 @@ Rectangle {
                                 width: parent.width
                                 checkable: true
                                 autoExclusive: true
-                                checked: flow.provider === "container"
+                                checked: flow.provider === "container" && !flow.viaDistrobox
                                 text: "Container\nStarts quickly and shares this computer's core. Good for tools and everyday apps."
-                                onClicked: { flow.intent = ""; flow.choose("container") }
+                                onClicked: { flow.intent = ""; flow.viaDistrobox = false; flow.choose("container") }
+                            }
+                            // Shown only when the service says Distrobox can create boxes here. Providers are equal: listed, never ranked.
+                            Button {
+                                objectName: "chooseDistrobox"
+                                visible: flow.distroboxAvailable
+                                width: parent.width
+                                checkable: true
+                                autoExclusive: true
+                                checked: flow.provider === "container" && flow.viaDistrobox
+                                text: "Distrobox box (Integrated)\nA container made by Distrobox that shares your home folder and desktop. Good for tools from another Linux."
+                                onClicked: { flow.intent = ""; flow.viaDistrobox = true; flow.choose("container") }
                             }
                             Button {
                                 objectName: "chooseVm"
@@ -331,7 +350,7 @@ Rectangle {
                                 autoExclusive: true
                                 checked: flow.provider === "vm"
                                 text: "Virtual machine\nA whole computer of its own, installed from an image. Good for another operating system."
-                                onClicked: { flow.intent = ""; flow.choose("vm") }
+                                onClicked: { flow.intent = ""; flow.viaDistrobox = false; flow.choose("vm") }
                             }
                             Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; text: "Details: a container runs under your user in rootless Podman; a virtual machine runs in your libvirt user session. Neither needs administrator rights." }
                         }

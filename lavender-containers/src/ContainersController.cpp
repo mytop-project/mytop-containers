@@ -1038,6 +1038,64 @@ void ContainersController::createContainer(const QString &name, const QString &s
     });
 }
 
+void ContainersController::createDistrobox(const QString &name, const QString &image)
+{
+    if (m_creating) {
+        return;
+    }
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"));
+    if (!plain.match(name).hasMatch() || image.trimmed().isEmpty()) {
+        setResult(QStringLiteral("Use a plain name of letters, digits, dots, dashes or underscores, and an image."), true);
+        return;
+    }
+    const QString directory = stagingDirectory();
+    if (qgetenv("XDG_RUNTIME_DIR").isEmpty() || !QDir().mkpath(directory)) {
+        setResult(QStringLiteral("Cannot prepare the spec staging directory."), true);
+        return;
+    }
+    QFile::setPermissions(directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const QString staged = directory + QLatin1Char('/') + name + QStringLiteral(".distrobox.json");
+    QFile file(staged);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        setResult(QStringLiteral("Cannot write the staged spec."), true);
+        return;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    file.write(QJsonDocument(QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("image"), image.trimmed()}}).toJson(QJsonDocument::Compact));
+    file.close();
+
+    m_creating = true;
+    Q_EMIT creatingChanged();
+    setResult(QStringLiteral("Creating %1 with Distrobox…").arg(name), false);
+    auto finishCreate = [this](const QString &text, bool isError) {
+        m_creating = false;
+        Q_EMIT creatingChanged();
+        setResult(text, isError);
+        refresh();
+    };
+    runAgent({QStringLiteral("distrobox-create"), staged, compartmentIdFor(name)}, [this, name, finishCreate](const QJsonObject &reply, const QString &errorText, bool) {
+        if (!reply.contains(QStringLiteral("containerId"))) {
+            QStringList reasons;
+            for (const QJsonValue &value : reply.value(QStringLiteral("reasons")).toArray()) {
+                reasons << value.toString();
+            }
+            if (reasons.isEmpty()) {
+                reasons << reply.value(QStringLiteral("reason")).toString(errorText.isEmpty() ? QStringLiteral("The environment service did not report why.") : errorText);
+            }
+            finishCreate(QStringLiteral("%1 was not created: %2").arg(name, reasons.join(QLatin1Char(' '))), true);
+            return;
+        }
+        const QString instance = reply.value(QStringLiteral("containerId")).toString();
+        reloadAndVerify(compartmentIdFor(name), instance, [name, finishCreate](const QString &status, const QString &text) {
+            if (status == QLatin1String("ok")) {
+                finishCreate(QStringLiteral("Created %1 with Distrobox. It shares your home folder.").arg(name), false);
+            } else {
+                finishCreate(QStringLiteral("%1 exists but is not managed yet: the service did not take it into its list (%2).").arg(name, text), true);
+            }
+        });
+    });
+}
+
 void ContainersController::createVm(const QString &name, const QString &specJson)
 {
     if (m_creating) {
