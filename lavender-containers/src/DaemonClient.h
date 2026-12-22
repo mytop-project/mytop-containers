@@ -14,6 +14,8 @@ public:
     using Callback = std::function<void(const QJsonObject &reply, const QString &error)>;
 
     explicit DaemonClient(QObject *parent = nullptr);
+    /// Requests still open are dropped without calling back: their owner is going away too.
+    ~DaemonClient() override;
 
     QString socketPath() const;
     void setSocketPath(const QString &path);

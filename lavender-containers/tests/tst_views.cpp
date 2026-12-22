@@ -1873,7 +1873,7 @@ esac
 
         // Activity lists what was asked from this window, and a row opens that environment.
         controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
-        QVERIFY(waitFor([&] { return !controller.activity().isEmpty(); }));
+        QVERIFY(waitFor([&] { return controller.runningCount() == 3 && !controller.activity().isEmpty(); }));
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("activity"))));
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("activityRow")).isEmpty(); }));
         QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("activityRow")).first(), "clicked"));

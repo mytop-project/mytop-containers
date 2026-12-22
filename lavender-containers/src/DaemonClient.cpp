@@ -31,6 +31,15 @@ QString DaemonClient::defaultSocketPath()
     return current;
 }
 
+DaemonClient::~DaemonClient()
+{
+    // Destroying a connected socket aborts it, which would emit `disconnected` and run the request's callback inside the
+    // owner's destructor. Cut every child's connections first.
+    for (QObject *child : children()) {
+        child->disconnect();
+    }
+}
+
 QString DaemonClient::socketPath() const
 {
     return m_path;
