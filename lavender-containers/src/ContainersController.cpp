@@ -291,6 +291,37 @@ QVariantList ContainersController::providerSummary() const
     return list;
 }
 
+QVariantList ContainersController::activity() const
+{
+    QVariantList all;
+    for (const QVariant &value : m_activity) {
+        QVariantMap entry = value.toMap();
+        const QString name = m_model.workload(entry.value(QStringLiteral("workloadId")).toString()).value(QStringLiteral("name")).toString();
+        entry.insert(QStringLiteral("name"), name.isEmpty() ? entry.value(QStringLiteral("workloadId")).toString() : name);
+        all.append(entry);
+    }
+    return all;
+}
+
+QVariantMap ContainersController::stateCounts() const
+{
+    int running = 0, paused = 0, stopped = 0, attention = 0;
+    for (int row = 0; row < m_model.rowCount(); ++row) {
+        const QString bucket = WorkloadModel::stateBucket(m_model.data(m_model.index(row), WorkloadModel::WorkloadStateRole).toString());
+        if (bucket == QLatin1String("running")) {
+            ++running;
+        } else if (bucket == QLatin1String("paused")) {
+            ++paused;
+        } else if (bucket == QLatin1String("attention")) {
+            ++attention;
+        } else {
+            ++stopped;
+        }
+    }
+    return {{QStringLiteral("total"), m_model.rowCount()}, {QStringLiteral("running"), running}, {QStringLiteral("paused"), paused},
+            {QStringLiteral("stopped"), stopped}, {QStringLiteral("attention"), attention}};
+}
+
 QVariantList ContainersController::activityFor(const QString &id) const
 {
     QVariantList mine;

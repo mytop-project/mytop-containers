@@ -7,6 +7,10 @@ import QtQuick.Layouts
 ColumnLayout {
     id: environmentPage
     required property var manager
+    /// Inside the manager window: the window draws the status bar and has a Providers page, so this page leaves them out.
+    property bool framed: false
+    /// The environment page's first section when opened from the command line.
+    property string startSection: ""
     /// Whether the create page is showing instead of the list.
     property bool creating: false
     /// Open the create page on the build's progress or result instead of its first step.
@@ -90,6 +94,25 @@ ColumnLayout {
                     }
                 }
             }
+            // A status-bar count narrowed the table; say so, with the way back to every state.
+            RowLayout {
+                objectName: "stateFilterBar"
+                visible: environmentPage.manager.filteredModel.stateFilter.length > 0
+                Layout.fillWidth: true
+                Layout.leftMargin: LavenderPalette.spacing
+                Layout.rightMargin: LavenderPalette.spacing
+                Label {
+                    Layout.fillWidth: true
+                    color: LavenderPalette.textPrimary
+                    wrapMode: Text.Wrap
+                    text: "Showing only environments that are " + ({ running: "running", paused: "paused", stopped: "stopped", attention: "in need of attention" }[environmentPage.manager.filteredModel.stateFilter] || environmentPage.manager.filteredModel.stateFilter) + "."
+                }
+                Button {
+                    objectName: "clearStateFilter"
+                    text: "Show All"
+                    onClicked: environmentPage.manager.filteredModel.stateFilter = ""
+                }
+            }
             ContainersView {
                 id: listView
                 allowEnrollment: true
@@ -106,7 +129,7 @@ ColumnLayout {
                 Layout.leftMargin: LavenderPalette.spacing
                 Layout.rightMargin: LavenderPalette.spacing
                 // With nothing enrolled there is nothing to count, and the first-run page keeps its short keyboard path.
-                visible: environmentPage.manager.connected && environmentPage.manager.model.count > 0
+                visible: !environmentPage.framed && environmentPage.manager.connected && environmentPage.manager.model.count > 0
                 Label {
                     objectName: "statusSummary"
                     Layout.fillWidth: true
@@ -128,7 +151,7 @@ ColumnLayout {
             // Providers: what runs the environments here, how many each holds, and what this host can offer. Equal, never ranked.
             Rectangle {
                 objectName: "providersPanel"
-                visible: environmentPage.providersOpen
+                visible: environmentPage.providersOpen && !environmentPage.framed
                 Layout.fillWidth: true
                 Layout.margins: LavenderPalette.spacing
                 implicitHeight: providersColumn.implicitHeight + 2 * LavenderPalette.spacing
@@ -211,6 +234,7 @@ ColumnLayout {
             sourceComponent: EnvironmentDetailsPage {
                 manager: environmentPage.manager
                 workloadId: environmentPage.detailId
+                section: environmentPage.startSection
                 onClosed: environmentPage.detailId = ""
             }
         }

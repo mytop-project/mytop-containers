@@ -77,15 +77,16 @@ print(app.get_filename(), app.get_commandline(), flush=True)
 assert app.launch([], None)
 assert initial.wait(15), "The installed entry did not request the inventory"
 capture("01-empty")
-window = xdo("search", "--onlyvisible", "--name", "^Rainbow Environment Manager$").splitlines()[0]
+window = xdo("search", "--onlyvisible", "--name", "^Environments$").splitlines()[0]
 pid = xdo("getwindowpid", window)
 assert os.readlink(f"/proc/{pid}/exe") == app.get_executable()
 maps = Path(f"/proc/{pid}/maps").read_text()
 assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainersplugin.so" in maps
 assert "/usr/lib/lavender/lib64/liblavendercontainers.so" in maps
 xdo("windowfocus", "--sync", window)
-# The page opens on Create environment; the enrollment route is the next control.
-xdo("key", "Tab", "Tab", "space")
+# Focus goes sidebar, page header, then the page (tracker #1008 6.15). The page opens on Create environment; the enrollment
+# route is the next control.
+xdo("key", "Tab", "Tab", "Tab", "Tab", "space")
 capture("02-providers")
 xdo("key", "Tab", "space")
 capture("03-discovery")

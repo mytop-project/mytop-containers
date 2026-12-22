@@ -41,6 +41,22 @@ bool hasAction(const QJsonObject &item, const QString &action)
 }
 }
 
+QString WorkloadModel::stateBucket(const QString &state)
+{
+    const QString s = state.toLower();
+    if (s == QLatin1String("running")) {
+        return QStringLiteral("running");
+    }
+    if (s == QLatin1String("paused") || s == QLatin1String("suspended")) {
+        return QStringLiteral("paused");
+    }
+    if (s.isEmpty() || s == QLatin1String("unknown") || s == QLatin1String("error") || s == QLatin1String("failed") || s == QLatin1String("dead")
+        || s == QLatin1String("crashed")) {
+        return QStringLiteral("attention");
+    }
+    return QStringLiteral("stopped");
+}
+
 WorkloadModel::WorkloadModel(QObject *parent)
     : QAbstractListModel(parent)
 {

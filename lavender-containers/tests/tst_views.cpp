@@ -1809,6 +1809,117 @@ esac
         QVERIFY(item("netNone")->isVisible());
         delete flow;
     }
+    // Tracker #1008 6.1: one window, ten pages in five groups, a status bar whose counts filter the table, and a drawer when narrow.
+    void theManagerWindowHasTenPagesAStatusBarAndANarrowLayout()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(frame);
+        window.resize(1180, 760);
+        frame->setParentItem(window.contentItem());
+        frame->setSize(QSizeF(1180, 760));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTest::qWait(100);
+
+        // Ten pages, in the order 6.1 gives, under five headings.
+        const auto items = allItems(frame, QStringLiteral("sidebarItem"));
+        QCOMPARE(items.size(), 10);
+        const QStringList expected{QStringLiteral("environments"), QStringLiteral("templates"), QStringLiteral("services"), QStringLiteral("devices"),
+                                   QStringLiteral("policy"), QStringLiteral("defaults"), QStringLiteral("updates"), QStringLiteral("backups"),
+                                   QStringLiteral("activity"), QStringLiteral("providers")};
+        for (int i = 0; i < items.size(); ++i) QCOMPARE(items.at(i)->property("pageId").toString(), expected.at(i));
+        int headings = 0;
+        for (QQuickItem *heading : allItems(frame, QStringLiteral("sidebarHeading"))) headings += heading->isVisible() ? 1 : 0;
+        QCOMPARE(headings, 5);
+        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Environments"));
+
+        // The status bar counts what the daemon reported and says the service is connected.
+        QStringList counts;
+        for (QQuickItem *label : allItems(frame, QStringLiteral("statusCount"))) if (label->isVisible()) counts << label->property("text").toString();
+        QCOMPARE(counts, (QStringList{QStringLiteral("2 running"), QStringLiteral("1 stopped")}));
+        QVERIFY(allItems(frame, QStringLiteral("daemonState")).first()->property("text").toString().contains(QStringLiteral("Connected")));
+
+        // A count narrows the table to that state, says so, and Show All brings every environment back.
+        controller.filteredModel()->setStateFilter(QStringLiteral("stopped"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 1; }));
+        QVERIFY(allItems(frame, QStringLiteral("stateFilterBar")).first()->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("clearStateFilter")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 3; }));
+
+        // A page without a backend says what it will do and that this service version cannot do it yet.
+        QVERIFY(QMetaObject::invokeMethod(items.at(4), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("placeholderNotice")).isEmpty(); }));
+        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Policy"));
+        QCOMPARE(allItems(frame, QStringLiteral("placeholderTitle")).first()->property("text").toString(), QStringLiteral("Policy"));
+        QVERIFY(allItems(frame, QStringLiteral("placeholderNotice")).first()->property("text").toString().startsWith(QStringLiteral("Not available with this version")));
+
+        // Providers: the service first, then the providers alphabetically; the libvirt entry lists the host probe's answers.
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("providers"))));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerRow")).size() == 4; }));
+        const auto providers = allItems(frame, QStringLiteral("providerRow"));
+        QCOMPARE(providers.first()->property("providerId").toString(), QStringLiteral("service"));
+        QVERIFY(QMetaObject::invokeMethod(providers.at(2), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerCapability")).size() == 9; }));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerStatus")).first()->property("text").toString().contains(QStringLiteral("Available")); }));
+
+        // Activity lists what was asked from this window, and a row opens that environment.
+        controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
+        QVERIFY(waitFor([&] { return !controller.activity().isEmpty(); }));
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("activity"))));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("activityRow")).isEmpty(); }));
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("activityRow")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty(); }));
+        QCOMPARE(allItems(frame, QStringLiteral("detailsTitle")).first()->property("text").toString(), QStringLiteral("Dev"));
+
+        // Narrow (Lilac, a small window): no status bar, the sidebar becomes a drawer opened from the header.
+        window.resize(500, 760);
+        frame->setSize(QSizeF(500, 760));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("statusBar")).first()->isVisible(); }));
+        QQuickItem *sidebar = allItems(frame, QStringLiteral("sidebar")).first();
+        QVERIFY(!sidebar->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("sidebarButton")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return sidebar->isVisible(); }));
+        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("sidebarItem")).at(9), "clicked"));
+        QVERIFY(waitFor([&] { return !sidebar->isVisible(); }));
+        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Providers"));
+        delete frame;
+    }
+
+    // The command line's --environment and --section open that environment on that section once the inventory has it.
+    void theManagerWindowOpensTheEnvironmentAndSectionItWasAskedFor()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow {}",
+                                                        {{QStringLiteral("manager"), QVariant::fromValue(&controller)},
+                                                         {QStringLiteral("startEnvironment"), QStringLiteral("web")},
+                                                         {QStringLiteral("startSection"), QStringLiteral("activity")}}));
+        QVERIFY(frame);
+        window.resize(1180, 760);
+        frame->setParentItem(window.contentItem());
+        frame->setSize(QSizeF(1180, 760));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty()
+                                     && allItems(frame, QStringLiteral("detailsTitle")).first()->property("text").toString() == QStringLiteral("Web"); }));
+        QCOMPARE(allItems(frame, QStringLiteral("detailsTabs")).first()->property("currentIndex").toInt(), 2);
+        delete frame;
+    }
 };
 
 QTEST_MAIN(TestViews)

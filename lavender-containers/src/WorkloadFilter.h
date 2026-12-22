@@ -14,6 +14,8 @@ class WorkloadFilter : public QSortFilterProxyModel
     // The table's column order: "none" (the daemon's own order), "name", "state", "kind" or "group"; ties fall back to the name.
     Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY sortByChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending WRITE setSortDescending NOTIFY sortByChanged)
+    // Only one status-bar count: "running", "paused", "stopped", "attention", or empty for every state (6.1.2).
+    Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY stateFilterChanged)
 
 public:
     explicit WorkloadFilter(QObject *parent = nullptr);
@@ -27,6 +29,8 @@ public:
     void setSortBy(const QString &sortBy);
     bool sortDescending() const;
     void setSortDescending(bool descending);
+    QString stateFilter() const;
+    void setStateFilter(const QString &filter);
 
     void setSourceModel(QAbstractItemModel *model) override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -37,6 +41,7 @@ Q_SIGNALS:
     void groupByChanged();
     void matchCountChanged();
     void sortByChanged();
+    void stateFilterChanged();
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
@@ -47,6 +52,7 @@ private:
     void reorder();
 
     QString m_query;
+    QString m_stateFilter;
     QString m_groupBy = QStringLiteral("none");
     QString m_sortBy = QStringLiteral("none");
     bool m_sortDescending = false;

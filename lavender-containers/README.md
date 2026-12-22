@@ -12,6 +12,12 @@ over one Qt 6 client library. Design: `../docs/lavender-containers-desktop-desig
   group by group, kind or status), the environment page (overview, what it can reach), and Create, which asks what to run, then
   base (images already on this computer first), name, size, network, storage and a review. `WorkloadFilter` only narrows and
   orders what the daemon reported. Images on this computer come from the user's own `podman images`, read only.
+- The standalone window (`rainbow-environment-manager`, `ManagerWindow.qml`) follows tracker #1008 section 6: a sidebar of ten
+  pages (Environments, Templates, Services, Devices, Policy, Defaults, Updates, Backups, Activity, Providers), a page header, and
+  a status bar whose counts filter the table. Below 760 px the sidebar is a drawer. A page whose backend the environment service
+  lacks shows what it will do and "Not available with this version of the environment service". Command line: `--page <id>`,
+  `--environment <id>`, `--section <name>`, `--create`; anything else prints usage. Ctrl+B collapses the sidebar, Alt+1 to Alt+0
+  jump to the pages.
 - `plasmoid/`, `kcm/`: thin wrappers (panel applet `org.lavender.containers`, settings module `kcm_lavender_containers`).
 - `tests/`: `FakeDaemon` and two QtTest suites.
 

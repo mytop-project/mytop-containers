@@ -135,13 +135,36 @@ QString WorkloadFilter::sectionFor(const QModelIndex &sourceIndex) const
     return value;
 }
 
+QString WorkloadFilter::stateFilter() const
+{
+    return m_stateFilter;
+}
+
+void WorkloadFilter::setStateFilter(const QString &filter)
+{
+    if (filter == m_stateFilter) {
+        return;
+    }
+    m_stateFilter = filter;
+    invalidateFilter();
+    Q_EMIT stateFilterChanged();
+    Q_EMIT matchCountChanged();
+}
+
 bool WorkloadFilter::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
-    const QString needle = m_query.trimmed();
-    if (needle.isEmpty() || !sourceModel()) {
+    if (!sourceModel()) {
         return true;
     }
     const QModelIndex index = sourceModel()->index(sourceRow, 0, sourceParent);
+    if (!m_stateFilter.isEmpty()
+        && WorkloadModel::stateBucket(sourceModel()->data(index, WorkloadModel::WorkloadStateRole).toString()) != m_stateFilter) {
+        return false;
+    }
+    const QString needle = m_query.trimmed();
+    if (needle.isEmpty()) {
+        return true;
+    }
     for (const int role : {int(WorkloadModel::NameRole), int(WorkloadModel::KindLabelRole), int(WorkloadModel::StateLabelRole), int(WorkloadModel::GroupRole)}) {
         if (sourceModel()->data(index, role).toString().contains(needle, Qt::CaseInsensitive)) {
             return true;

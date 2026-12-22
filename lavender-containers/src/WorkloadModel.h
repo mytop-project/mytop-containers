@@ -49,6 +49,8 @@ public:
     bool allows(const QString &id, const QString &action) const;
     /// One workload as the list sees it (every role by name), or an empty map when the id is unknown.
     Q_INVOKABLE QVariantMap get(const QString &id) const;
+    /// Which status-bar count a daemon state falls in: "running", "paused", "attention" (unknown or failed) or "stopped".
+    static QString stateBucket(const QString &state);
 
 Q_SIGNALS:
     void countChanged();

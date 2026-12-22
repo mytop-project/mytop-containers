@@ -120,6 +120,11 @@ public:
     Q_INVOKABLE void loadCapabilities();
     /// What was asked of one environment from this window and what came of it, newest first (kept for this run, at most 200 lines).
     Q_INVOKABLE QVariantList activityFor(const QString &id) const;
+    /// Every line of that activity across all environments, newest first, each with `workloadId`, `name`, `time`, `text`, `isError`.
+    Q_INVOKABLE QVariantList activity() const;
+    /// The window's status bar counts: {total, running, paused, stopped, attention}. "attention" is an environment whose state
+    /// the daemon could not tell or reported as failed; "stopped" is every other state that is not running or paused.
+    Q_INVOKABLE QVariantMap stateCounts() const;
     /// One line for the status bar: how many environments there are and how many are in each state the daemon reported.
     Q_INVOKABLE QString stateSummary() const;
     /// How many environments each provider holds: a list of {kind, label, count}.

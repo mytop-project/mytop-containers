@@ -10,6 +10,8 @@ Rectangle {
     required property var manager
     required property string workloadId
     property bool compact: false
+    /// The section to open on (`--section` on the command line): overview, network, isolation, activity or apps.
+    property string section: ""
     signal closed()
 
     /// The row as the list holds it, kept current while the page is open.
@@ -34,7 +36,11 @@ Rectangle {
         function onRowsInserted() { page.detail = page.manager.model.get(page.workloadId) }
         function onRowsRemoved() { page.detail = page.manager.model.get(page.workloadId) }
     }
-    Component.onCompleted: page.manager.loadIsolation(workloadId)
+    Component.onCompleted: {
+        page.manager.loadIsolation(workloadId)
+        const index = { overview: 0, network: 1, isolation: 1, activity: 2, apps: 3, applications: 3 }[section]
+        if (index !== undefined) tabs.currentIndex = index
+    }
 
     // The same plain-language reach lines the Network and reach tab shows, kept out of sight for the Overview to quote.
     IsolationView {
