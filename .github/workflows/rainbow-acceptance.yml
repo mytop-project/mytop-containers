@@ -1,7 +1,7 @@
 name: Rainbow installed accessibility
 on:
   push:
-    branches: ['candidate/rainbow-atspi-*']
+    branches: ['candidate/rainbow-atspi-*', develop]
   workflow_dispatch:
 permissions:
   contents: read
