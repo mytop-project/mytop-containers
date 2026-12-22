@@ -43,6 +43,14 @@ jobs:
           export QT_QPA_PLATFORMTHEME=kde XDG_CURRENT_DESKTOP=KDE LANG=C.UTF-8
           timeout 220 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x850x24' \
             python3 acceptance/rainbow/probe.py ${{ matrix.size }}
+      - name: Print the AT-SPI names of the grouping and filter captures (debug branch only)
+        if: always()
+        shell: bash
+        run: |
+          for f in inventory grouped filtered restored context; do
+            echo "== $f"
+            [ -f evidence/$f.json ] && python3 -c 'import json,sys; [print(n["role"], "|", n["name"], "|", n["box"]) for n in json.load(open(sys.argv[1])) if n["name"].strip()]' evidence/$f.json | head -80 || echo missing
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
