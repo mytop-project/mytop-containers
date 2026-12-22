@@ -1,6 +1,7 @@
 #include "ContainersController.h"
 
 #include <QClipboard>
+#include <QRandomGenerator>
 #include <QGuiApplication>
 
 #include <QDateTime>
@@ -135,6 +136,33 @@ void ContainersController::openTerminal(const QString &id)
         setResult(QStringLiteral("%1 has no terminal. A virtual machine has a console and a display instead.").arg(name), true);
         return;
     }
+    // The service decides the command (`distrobox enter` for a Distrobox box, `podman exec` otherwise); this window only
+    // chooses the terminal. A service without `compartment-enter` gets the old local path.
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    m_client.request(QStringLiteral("compartment-enter %1 %2").arg(id, instance), [this, id, name](const QJsonObject &reply, const QString &error) {
+        const QString type = reply.value(QStringLiteral("type")).toString();
+        if (error.isEmpty() && type == QLatin1String("command")) {
+            QStringList argv;
+            for (const QJsonValue &value : reply.value(QStringLiteral("argv")).toArray()) {
+                argv << value.toString();
+            }
+            if (argv.isEmpty()) {
+                setResultFor(id, QStringLiteral("%1: the environment service gave no command to open a terminal with.").arg(name), true);
+                return;
+            }
+            launchInTerminal(name, argv);
+        } else if (error.isEmpty() && type == QLatin1String("unavailable")) {
+            setResultFor(id, reply.value(QStringLiteral("reason")).toString(QStringLiteral("%1 has no terminal now.").arg(name)), true);
+        } else {
+            openTerminalLocally(id);
+        }
+    }, 15000);
+}
+
+void ContainersController::openTerminalLocally(const QString &id)
+{
+    const QJsonObject item = m_model.workload(id);
+    const QString name = item.value(QStringLiteral("name")).toString(id);
     if (item.value(QStringLiteral("state")).toString() != QLatin1String("running")) {
         setResult(QStringLiteral("%1 is not running. Start it to open a terminal.").arg(name), true);
         return;
@@ -144,6 +172,13 @@ void ContainersController::openTerminal(const QString &id)
         setResult(QStringLiteral("Podman is not installed, so a terminal cannot be opened in %1.").arg(name), true);
         return;
     }
+    // The shell is the container's own and runs as the same user; nothing here widens what the container can reach.
+    launchInTerminal(name, {podman, QStringLiteral("exec"), QStringLiteral("-it"), QStringLiteral("--"), item.value(QStringLiteral("instanceId")).toString(),
+                            QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("command -v bash >/dev/null 2>&1 && exec bash -l || exec sh")});
+}
+
+void ContainersController::launchInTerminal(const QString &name, const QStringList &argv)
+{
     // The terminal program and the argument that precedes the command it runs.
     QString terminal = m_terminalCommand;
     QString separator;
@@ -163,19 +198,51 @@ void ContainersController::openTerminal(const QString &id)
         setResult(QStringLiteral("No terminal program was found (konsole, foot, kitty, alacritty or xterm)."), true);
         return;
     }
-    // The shell is the container's own and runs as the same user; nothing here widens what the container can reach.
     QStringList arguments;
     if (!separator.isEmpty()) {
         arguments << separator;
     }
-    arguments << podman << QStringLiteral("exec") << QStringLiteral("-it") << QStringLiteral("--")
-              << item.value(QStringLiteral("instanceId")).toString() << QStringLiteral("sh") << QStringLiteral("-c")
-              << QStringLiteral("command -v bash >/dev/null 2>&1 && exec bash -l || exec sh");
-    if (QProcess::startDetached(terminal, arguments)) {
-        setResult(QStringLiteral("Opened a terminal in %1.").arg(name), false);
-    } else {
-        setResult(QStringLiteral("%1: the terminal could not be started.").arg(name), true);
+    arguments << argv;
+    // Like Plasma, start it in its own app scope of the user manager so the shell never shares this window's cgroup. Asked
+    // once per run: a session without a reachable user manager starts the terminal directly.
+    static int userScopes = -1;
+    const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
+    if (userScopes < 0 && !systemdRun.isEmpty()) {
+        QProcess probe;
+        probe.start(systemdRun, {QStringLiteral("--user"), QStringLiteral("--scope"), QStringLiteral("--quiet"), QStringLiteral("--collect"), QStringLiteral("true")});
+        userScopes = probe.waitForFinished(3000) && probe.exitStatus() == QProcess::NormalExit && probe.exitCode() == 0 ? 1 : 0;
     }
+    bool started = false;
+    if (userScopes == 1 && !systemdRun.isEmpty()) {
+        const QString unit = QStringLiteral("app-lavender-containers-terminal-%1.scope").arg(QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
+        QStringList scoped{QStringLiteral("--user"), QStringLiteral("--scope"), QStringLiteral("--collect"), QStringLiteral("--slice=app.slice"),
+                           QStringLiteral("--unit=") + unit, QStringLiteral("--"), terminal};
+        scoped << arguments;
+        started = QProcess::startDetached(systemdRun, scoped);
+    }
+    if (!started) {
+        started = QProcess::startDetached(terminal, arguments);
+    }
+    setResult(started ? QStringLiteral("Opened a terminal in %1.").arg(name) : QStringLiteral("%1: the terminal could not be started.").arg(name), !started);
+}
+
+void ContainersController::loadProviders()
+{
+    m_client.request(QStringLiteral("providers"), [this](const QJsonObject &reply, const QString &error) {
+        QVariantMap result{{QStringLiteral("loaded"), true}, {QStringLiteral("supported"), true}};
+        const QString type = reply.value(QStringLiteral("type")).toString();
+        if (error.isEmpty() && type == QLatin1String("report")) {
+            result.insert(QStringLiteral("providers"), reply.value(QStringLiteral("providers")).toArray().toVariantList());
+        } else if (error.isEmpty() && type == QLatin1String("unavailable")) {
+            result.insert(QStringLiteral("error"), reply.value(QStringLiteral("reason")).toString());
+        } else {
+            // An older service answers with an error for an operation it does not know.
+            result.insert(QStringLiteral("supported"), false);
+            result.insert(QStringLiteral("error"), error);
+        }
+        m_providers = result;
+        Q_EMIT providersChanged();
+    }, 30000);
 }
 
 QVariantList ContainersController::exportedAppsFor(const QString &id) const

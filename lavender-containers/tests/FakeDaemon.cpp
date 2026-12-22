@@ -164,6 +164,47 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             }
         }
         reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
+    } else if (words.at(1) == QLatin1String("compartment-enter") && enterSupported && words.size() == 4) {
+        QJsonObject found;
+        for (const QJsonValue &value : std::as_const(m_workloads)) {
+            if (value.toObject().value(QStringLiteral("id")).toString() == words.at(2)) found = value.toObject();
+        }
+        const QString kind = found.value(QStringLiteral("kind")).toString();
+        const auto argv = [](const QStringList &items) { QJsonArray list; for (const QString &item : items) list.append(item); return list; };
+        if (found.isEmpty()) {
+            reply = {{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("No such environment.")}};
+        } else if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+            reply = {{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("A VM has a console and a display instead.")}};
+        } else if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
+            reply = {{QStringLiteral("type"), QStringLiteral("command")}, {QStringLiteral("via"), QStringLiteral("distrobox")},
+                     {QStringLiteral("argv"), argv({QStringLiteral("distrobox"), QStringLiteral("enter"), QStringLiteral("--name"), found.value(QStringLiteral("name")).toString()})}};
+        } else if (found.value(QStringLiteral("state")).toString() != QLatin1String("running")) {
+            reply = {{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("It is not running. Start it to open a terminal.")}};
+        } else {
+            reply = {{QStringLiteral("type"), QStringLiteral("command")}, {QStringLiteral("via"), QStringLiteral("podman")},
+                     {QStringLiteral("argv"), argv({QStringLiteral("podman"), QStringLiteral("exec"), QStringLiteral("-it"), QStringLiteral("--"), words.at(3),
+                                                    QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("exec bash -l 2>/dev/null || exec sh -l")})}};
+        }
+    } else if (words.at(1) == QLatin1String("providers") && providersSupported) {
+        const auto record = [](const QString &id, const QString &name, const QString &family, const QString &status, const QString &isolation, int count,
+                               const QStringList &caps, const QStringList &evidence, const QString &reason, const QString &setup) {
+            QJsonObject r{{QStringLiteral("id"), id}, {QStringLiteral("name"), name}, {QStringLiteral("family"), family}, {QStringLiteral("status"), status},
+                          {QStringLiteral("isolation"), isolation}, {QStringLiteral("environments"), count},
+                          {QStringLiteral("capabilities"), QJsonArray::fromStringList(caps)}, {QStringLiteral("evidence"), QJsonArray::fromStringList(evidence)}};
+            if (!reason.isEmpty()) r.insert(QStringLiteral("reason"), reason);
+            if (!setup.isEmpty()) r.insert(QStringLiteral("setup"), setup);
+            return r;
+        };
+        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("providers"), QJsonArray{
+            record(QStringLiteral("distrobox"), QStringLiteral("Distrobox"), QStringLiteral("CONTAINER"), QStringLiteral("NOT_INSTALLED"), QStringLiteral("Integrated"), 0,
+                   {}, {QStringLiteral("No distrobox program in /usr/bin/distrobox")}, QStringLiteral("Distrobox is not installed."), QStringLiteral("sudo dnf install distrobox")),
+            record(QStringLiteral("libvirt-session"), QStringLiteral("libvirt (session)"), QStringLiteral("VM"), QStringLiteral("AVAILABLE"), QStringLiteral("Separate computer"), 1,
+                   {QStringLiteral("Create"), QStringLiteral("Snapshots")}, {QStringLiteral("session socket exists")}, QString(), QString()),
+            record(QStringLiteral("libvirt-system"), QStringLiteral("libvirt (system)"), QStringLiteral("VM"), QStringLiteral("UNSUPPORTED_HERE"), QStringLiteral("Separate computer"), 0,
+                   {}, {}, QStringLiteral("This environment service runs as you."), QString()),
+            record(QStringLiteral("podman-user"), QStringLiteral("Podman (you)"), QStringLiteral("CONTAINER"), QStringLiteral("AVAILABLE"), QStringLiteral("Contained"), 1,
+                   {QStringLiteral("Create"), QStringLiteral("Terminal")}, {QStringLiteral("podman version: 5.6.1")}, QString(), QString()),
+        }}};
     } else if (words.at(1) == QLatin1String("host-capabilities")) {
         QJsonArray evidence;
         auto add = [&](const QString &capability, bool available, const QString &detail) {

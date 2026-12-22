@@ -242,7 +242,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 color: LavenderPalette.caution
                 text: !bar.has ? "" : bar.confirming === "delete"
-                      ? "Delete " + bar.env.name + "? This removes the container and everything stored inside it. Folders you shared with it are not touched. A running container must be stopped first. This cannot be undone. Type its name to confirm."
+                      ? "Delete " + bar.env.name + "? This removes the container and everything stored inside it" + (bar.env.kind === "INTEGRATED_CONTAINER" ? ", and the apps it added to your desktop menu" : "") + ". Folders you shared with it are not touched. A running container must be stopped first. This cannot be undone. Type its name to confirm."
                       : bar.confirming === "deleteVm"
                       ? "Delete " + bar.env.name + "? The VM is removed from libvirt and from this list. A running VM must be stopped first. Its disks are kept unless you choose to delete them below."
                       : bar.confirming === "force"

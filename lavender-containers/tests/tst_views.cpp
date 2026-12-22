@@ -1869,11 +1869,25 @@ esac
         QCOMPARE(allItems(frame, QStringLiteral("placeholderTitle")).first()->property("text").toString(), QStringLiteral("Policy"));
         QVERIFY(allItems(frame, QStringLiteral("placeholderNotice")).first()->property("text").toString().startsWith(QStringLiteral("Not available with this version")));
 
-        // Providers: the service first, then the providers alphabetically; the libvirt entry lists the host probe's answers.
+        // Providers: the service first, then the service's own report in its alphabetical order, verbatim.
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("providers"))));
-        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerRow")).size() == 4; }));
-        const auto providers = allItems(frame, QStringLiteral("providerRow"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerRow")).size() == 5; }));
+        auto providers = allItems(frame, QStringLiteral("providerRow"));
         QCOMPARE(providers.first()->property("providerId").toString(), QStringLiteral("service"));
+        QCOMPARE(providers.at(1)->property("providerId").toString(), QStringLiteral("distrobox"));
+        QVERIFY(QMetaObject::invokeMethod(providers.at(1), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerStatus")).first()->property("text").toString().contains(QStringLiteral("Not installed")); }));
+        bool setup = false;
+        for (QQuickItem *line : allItems(frame, QStringLiteral("reportLine"))) setup |= line->property("text").toString().contains(QStringLiteral("sudo dnf install distrobox"));
+        QVERIFY(setup);
+        QVERIFY(QMetaObject::invokeMethod(providers.at(2), "clicked"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("reportCapability")).size() == 2 && allItems(frame, QStringLiteral("reportEvidence")).size() == 1; }));
+
+        // A service without the report: the providers this window knows, with the host probe's answers.
+        daemon.providersSupported = false;
+        controller.loadProviders();
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerRow")).size() == 4; }));
+        providers = allItems(frame, QStringLiteral("providerRow"));
         QVERIFY(QMetaObject::invokeMethod(providers.at(2), "clicked"));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerCapability")).size() == 9; }));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerStatus")).first()->property("text").toString().contains(QStringLiteral("Available")); }));

@@ -32,6 +32,9 @@ public:
     QString vmStopFails;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
+    /// Whether this daemon knows `compartment-enter` and `providers` (tracker #994 3.1 and 3.2); false is an older one.
+    bool enterSupported = true;
+    bool providersSupported = true;
     /// What libvirt's domain capabilities say, for the form's evidence: all true by default.
     bool arm64HasSpice = true;
     bool x86HasTpm = true;

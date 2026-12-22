@@ -52,6 +52,9 @@ class ContainersController : public QObject
     Q_PROPERTY(QString imageCommand READ imageCommand WRITE setImageCommand NOTIFY imageCommandChanged)
     Q_PROPERTY(QVariantMap validation READ validation NOTIFY validationChanged)
     Q_PROPERTY(QVariantMap enrollment READ enrollment NOTIFY enrollmentChanged)
+    /// The service's `providers` report (tracker #1008 9.2, #994 3.1): {loaded, supported, providers: [records], error}.
+    /// `supported` is false when this version of the service has no such operation.
+    Q_PROPERTY(QVariantMap providers READ providers NOTIFY providersChanged)
 public:
     QVariantMap enrollment() const { return m_enrollment; }
     Q_INVOKABLE void discoverExisting(const QString &backend);
@@ -127,6 +130,9 @@ public:
     Q_INVOKABLE QVariantMap stateCounts() const;
     /// Puts text on the clipboard (Copy Name, Copy Id).
     Q_INVOKABLE void copyText(const QString &text) const;
+    QVariantMap providers() const { return m_providers; }
+    /// Asks the service for its providers report.
+    Q_INVOKABLE void loadProviders();
     /// One line for the status bar: how many environments there are and how many are in each state the daemon reported.
     Q_INVOKABLE QString stateSummary() const;
     /// How many environments each provider holds: a list of {kind, label, count}.
@@ -175,6 +181,7 @@ Q_SIGNALS:
     void creationChanged();
     void capabilitiesChanged();
     void activityChanged();
+    void providersChanged();
     void shutdownTimeoutChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
@@ -185,6 +192,11 @@ Q_SIGNALS:
 
 private:
     void logActivity(const QString &id, const QString &text, bool isError);
+    /// Opens a terminal running `argv`, in its own user scope when the session's user manager answers (tracker #994 3.3).
+    void launchInTerminal(const QString &name, const QStringList &argv);
+    /// The pre-`compartment-enter` path: `podman exec` into a running container.
+    void openTerminalLocally(const QString &id);
+    QVariantMap m_providers;
     void setResultFor(const QString &id, const QString &text, bool isError);
     void setConnected(bool connected, const QString &error);
     bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);

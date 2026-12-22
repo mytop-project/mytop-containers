@@ -3,16 +3,20 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The Providers page (tracker #1008 6.11): the environment service first, then every provider in alphabetical order, never
-// ranked. The details say what the service's own probes report, verbatim, and how many environments each provider holds.
-// Enable/Disable and the service-user list wait for the service's `providers` operation; until then the page says so.
+// ranked. With a service that has the `providers` operation (tracker #994 3.1) the list and the details are its report,
+// verbatim; with an older one, the providers this window knows and what the host probe says. Enable/Disable and the
+// service-user list wait for the service.
 Rectangle {
     id: page
     required property var manager
     color: LavenderPalette.surface
     objectName: "providersPage"
 
+    /// The service's own report, when it has one: records with id, name, status, isolation, capabilities, evidence, reason, setup.
+    readonly property var report: manager.providers.loaded && manager.providers.supported && manager.providers.providers ? manager.providers.providers : null
+    readonly property var providers: report ? [{ id: "service", title: "Environment service", kind: "" }].concat(report.map(r => Object.assign({ title: r.name, reported: true }, r))) : known
     /// The providers this manager knows, alphabetical. `caps` are the host probe's capability ids that belong to it.
-    readonly property var providers: [
+    readonly property var known: [
         { id: "service", title: "Environment service", kind: "" },
         { id: "distrobox", title: "Distrobox-style containers (Podman)", kind: "INTEGRATED_CONTAINER", caps: [],
           packages: "podman, distrobox" },
@@ -24,7 +28,7 @@ Rectangle {
         { id: "podman", title: "Podman (rootless)", kind: "ROOTLESS_PODMAN", caps: [], packages: "podman" }
     ]
     property string selected: "service"
-    readonly property var current: providers.filter(p => p.id === selected)[0]
+    readonly property var current: providers.filter(p => p.id === selected)[0] || providers[0]
 
     property var counts: manager.providerSummary()
     Connections {
@@ -33,7 +37,7 @@ Rectangle {
         function onRowsInserted() { page.counts = page.manager.providerSummary() }
         function onRowsRemoved() { page.counts = page.manager.providerSummary() }
     }
-    Component.onCompleted: manager.loadCapabilities()
+    Component.onCompleted: { manager.loadCapabilities(); manager.loadProviders() }
 
     function countFor(kind) {
         for (const entry of counts) if (entry.kind === kind) return entry.count
@@ -46,6 +50,7 @@ Rectangle {
     /// One status sentence: what the probes say, never a ranking.
     function statusFor(p) {
         if (p.id === "service") return manager.connected ? "Connected" : (manager.error.length === 0 ? "Connecting\u2026" : "Not connected")
+        if (p.reported) return ({ AVAILABLE: "Available", NOT_INSTALLED: "Not installed", UNREACHABLE: "Not reachable", UNSUPPORTED_HERE: "Not available here" })[String(p.status).toUpperCase().replace(/-/g, "_")] || p.status
         if (p.id === "libvirt") {
             if (!manager.capabilities.loaded) return "Checking\u2026"
             const session = cap("LIBVIRT_SESSION")
@@ -57,11 +62,11 @@ Rectangle {
     function toneFor(p) {
         const s = statusFor(p)
         return s === "Available" || s === "Connected" || s === "In use" ? LavenderPalette.ok
-             : s === "Not available" || s === "Not connected" ? LavenderPalette.danger : LavenderPalette.textMuted
+             : s === "Not available" || s === "Not connected" || s === "Not reachable" ? LavenderPalette.danger : LavenderPalette.textMuted
     }
     function glyphFor(p) {
         const s = statusFor(p)
-        return s === "Available" || s === "Connected" || s === "In use" ? "\u25cf" : s === "Not available" || s === "Not connected" ? "\u2715" : "\u25cb"
+        return s === "Available" || s === "Connected" || s === "In use" ? "\u25cf" : s === "Not available" || s === "Not connected" || s === "Not reachable" ? "\u2715" : "\u25cb"
     }
 
     readonly property bool oneColumn: width < 700
@@ -154,6 +159,7 @@ Rectangle {
                     model: page.selected === "service" ? [
                         ["Socket", page.manager.socketPath.length > 0 ? page.manager.socketPath : "The default socket in the session's runtime folder"],
                         ["Protocol", "2"],
+                        ["Providers report", !page.manager.providers.loaded ? "Asking\u2026" : page.manager.providers.supported ? (page.manager.providers.error ? page.manager.providers.error : "Supported") : "Not available with this version of the environment service"],
                         ["This manager's access", "Not reported by this version of the environment service"],
                         ["Last error", page.manager.error.length > 0 ? page.manager.error : "None"]
                     ] : []
@@ -172,7 +178,66 @@ Rectangle {
                     visible: page.selected !== "service"
                     Layout.fillWidth: true
                     color: LavenderPalette.textPrimary
-                    text: page.countFor(page.current.kind) + (page.countFor(page.current.kind) === 1 ? " environment" : " environments")
+                    readonly property int n: page.current.reported ? page.current.environments : page.countFor(page.current.kind)
+                    text: n + (n === 1 ? " environment" : " environments")
+                }
+
+                // From the service's report: version, what it is built on, its isolation word, why it is not available,
+                // what it can do here, and the probe lines behind the status, verbatim.
+                Repeater {
+                    model: page.current.reported ? [
+                        ["Version", page.current.version || "Not reported"],
+                        ["Built on", page.current.backing || ""],
+                        ["Its environments are", page.current.isolation || ""],
+                        ["Why", page.current.reason || ""],
+                        ["How to set it up", page.current.setup ? page.current.setup + " (the manager never installs anything itself)" : ""]
+                    ].filter(l => l[1].length > 0) : []
+                    Label {
+                        required property var modelData
+                        objectName: "reportLine"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: LavenderPalette.textPrimary
+                        text: modelData[0] + ": " + modelData[1]
+                    }
+                }
+                Label {
+                    visible: page.current.reported === true && (page.current.capabilities || []).length > 0
+                    text: "What it can do here"
+                    font.bold: true
+                    color: LavenderPalette.textPrimary
+                }
+                Repeater {
+                    model: page.current.reported ? (page.current.capabilities || []) : []
+                    Label {
+                        required property var modelData
+                        objectName: "reportCapability"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: LavenderPalette.textPrimary
+                        text: "\u2713 " + modelData
+                    }
+                }
+                Label {
+                    visible: page.current.reported === true && (page.current.evidence || []).length > 0
+                    text: "What the service checked"
+                    font.bold: true
+                    color: LavenderPalette.textPrimary
+                }
+                Repeater {
+                    model: page.current.reported ? (page.current.evidence || []) : []
+                    Label {
+                        required property var modelData
+                        objectName: "reportEvidence"
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAnywhere
+                        textFormat: Text.PlainText
+                        font.family: "monospace"
+                        color: LavenderPalette.textMuted
+                        text: modelData
+                    }
                 }
 
                 Label {
@@ -204,7 +269,7 @@ Rectangle {
                 }
                 Label {
                     objectName: "providerPackages"
-                    visible: page.selected !== "service"
+                    visible: page.selected !== "service" && !page.current.reported
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: LavenderPalette.textMuted
@@ -221,7 +286,7 @@ Rectangle {
                     Button {
                         objectName: "providerRecheck"
                         text: "Recheck"
-                        onClicked: page.selected === "service" ? page.manager.refresh() : page.manager.loadCapabilities()
+                        onClicked: { if (page.selected === "service") page.manager.refresh(); else { page.manager.loadCapabilities(); page.manager.loadProviders() } }
                     }
                 }
             }

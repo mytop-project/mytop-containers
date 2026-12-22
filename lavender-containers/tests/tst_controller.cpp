@@ -304,21 +304,38 @@ private Q_SLOTS:
         QVERIFY(controller.model()->get(QStringLiteral("web")).value(QStringLiteral("canTerminal")).toBool());
         QVERIFY(!controller.model()->get(QStringLiteral("dev")).value(QStringLiteral("canTerminal")).toBool());
         QVERIFY(!controller.model()->get(QStringLiteral("win")).value(QStringLiteral("canTerminal")).toBool());
+        // An older service without compartment-enter: the window's own podman exec, running containers only.
+        daemon.enterSupported = false;
         controller.openTerminal(QStringLiteral("web"));
         QVERIFY(waitFor([&] { return QFile::exists(out); }));
         QTest::qWait(100);
-        QFile file(out);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        const QString line = QString::fromUtf8(file.readAll()).trimmed();
-        QVERIFY2(line.startsWith(bin + QStringLiteral("/podman exec -it -- ")), qPrintable(line));
-        QVERIFY(line.contains(QString(64, QLatin1Char('a'))) || line.contains(QStringLiteral(" sh -c ")));
+        {
+            QFile file(out);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QString line = QString::fromUtf8(file.readAll()).trimmed();
+            QVERIFY2(line.startsWith(bin + QStringLiteral("/podman exec -it -- ")), qPrintable(line));
+            QVERIFY(line.contains(QString(64, QLatin1Char('a'))) || line.contains(QStringLiteral(" sh -c ")));
+        }
         QVERIFY(!controller.lastResultIsError());
         controller.openTerminal(QStringLiteral("dev"));
-        QVERIFY(controller.lastResultIsError());
-        QVERIFY(controller.lastResult().contains(QStringLiteral("not running")));
+        QVERIFY(waitFor([&] { return controller.lastResultIsError() && controller.lastResult().contains(QStringLiteral("not running")); }));
         controller.openTerminal(QStringLiteral("win"));
         QVERIFY(controller.lastResultIsError());
         QVERIFY(controller.lastResult().contains(QStringLiteral("console")));
+
+        // A service with compartment-enter decides the command: Distrobox's own enter, which also starts a stopped box.
+        daemon.enterSupported = true;
+        QFile::remove(out);
+        controller.openTerminal(QStringLiteral("dev"));
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        QTest::qWait(100);
+        {
+            QFile file(out);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QString line = QString::fromUtf8(file.readAll()).trimmed();
+            QVERIFY2(line.endsWith(QStringLiteral("distrobox enter --name Dev")), qPrintable(line));
+        }
+        QVERIFY(daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-enter dev ")));
     }
 
     void exportedApplicationsAreThoseDistroboxEnterRunsForThisContainer()
