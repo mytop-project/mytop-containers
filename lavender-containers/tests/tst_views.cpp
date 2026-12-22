@@ -383,6 +383,13 @@ esac
         QVERIFY2(status.contains(QStringLiteral("Running")), qPrintable(status));
         QVERIFY(!allItems(page, QStringLiteral("overviewLine")).isEmpty());
         QVERIFY(!allItems(page, QStringLiteral("applicationsTab")).isEmpty());
+        // The sections of #1008 6.3 this version of the service supports, in the design's order.
+        QStringList sections;
+        for (const char *tab : {"overviewTab", "generalTab", "applicationsTab", "networkTab", "reachTab", "activityTab", "advancedTab"})
+            sections << QString::number(allItems(page, QLatin1String(tab)).size());
+        QCOMPARE(sections.join(QLatin1Char(',')), QStringLiteral("1,1,1,1,1,1,1"));
+        QVERIFY(!allItems(page, QStringLiteral("generalLine")).isEmpty());
+        QVERIFY(allItems(page, QStringLiteral("detailsStatus")).first()->property("text").toString().contains(QStringLiteral("Contained")));
         QVERIFY(allItems(page, QStringLiteral("detailTerminal")).first()->isVisible());
         // Only a Distrobox-style container lists what it shares on the Overview.
         QVERIFY(!allItems(page, QStringLiteral("sharingTitle")).first()->isVisible());
@@ -1978,7 +1985,7 @@ esac
         controller.stopPolling();
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty()
                                      && allItems(frame, QStringLiteral("detailsTitle")).first()->property("text").toString() == QStringLiteral("Web"); }));
-        QCOMPARE(allItems(frame, QStringLiteral("detailsTabs")).first()->property("currentIndex").toInt(), 2);
+        QCOMPARE(allItems(frame, QStringLiteral("detailsTabs")).first()->property("currentIndex").toInt(), 5);
         delete frame;
     }
 };

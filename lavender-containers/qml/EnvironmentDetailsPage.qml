@@ -25,6 +25,21 @@ Rectangle {
                                 : detail.workloadState === "paused" || detail.workloadState === "suspended" ? LavenderPalette.caution
                                 : detail.workloadState === "crashed" ? LavenderPalette.danger : LavenderPalette.textMuted
 
+    /// The sections (tracker #1008 6.3), in the design's order, as far as this version of the service reports them.
+    /// Resources, Devices, Services, Storage and Snapshots, and Policy follow once the service has their operations.
+    readonly property var sections: [
+        { key: "overview", title: "Overview", tab: "overviewTab" },
+        { key: "general", title: "General", tab: "generalTab" },
+        { key: "apps", title: "Apps", tab: "applicationsTab", aliases: ["applications"] },
+        { key: "network", title: "Network", tab: "networkTab" },
+        { key: "isolation", title: "Isolation", tab: "reachTab", aliases: ["reach"] },
+        { key: "activity", title: "Activity", tab: "activityTab" },
+        { key: "advanced", title: "Advanced", tab: "advancedTab" }
+    ]
+    readonly property string isolationGlyph: !known ? "" : detail.isolation === "separate" ? "■" : detail.isolation === "contained" ? "◧"
+                                           : detail.isolation === "integrated" ? "⧉" : detail.isolation === "administrator" ? "⚠" : "⬚"
+    readonly property string unsupported: "Not available with this version of the environment service."
+
     color: LavenderPalette.surface
     implicitWidth: 560
     implicitHeight: 420
@@ -38,8 +53,8 @@ Rectangle {
     }
     Component.onCompleted: {
         page.manager.loadIsolation(workloadId)
-        const index = { overview: 0, network: 1, isolation: 1, activity: 2, apps: 3, applications: 3 }[section]
-        if (index !== undefined) tabs.currentIndex = index
+        const index = page.sections.findIndex(s => s.key === section || (s.aliases || []).indexOf(section) >= 0)
+        if (index >= 0) tabs.currentIndex = index
     }
 
     // The same plain-language reach lines the Network and reach tab shows, kept out of sight for the Overview to quote.
@@ -71,24 +86,51 @@ Rectangle {
             objectName: "detailsStatus"
             visible: page.known
             Layout.fillWidth: true
-            text: page.glyph + " " + page.stateWord + " · " + (page.known ? page.detail.kindLabel : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
+            text: page.glyph + " " + page.stateWord + " · " + (page.known ? page.isolationGlyph + " " + page.detail.isolationLabel + " · " + page.detail.provider : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
             color: page.tone
             Accessible.name: page.stateWord
         }
 
-        TabBar {
-            id: tabs
-            objectName: "detailsTabs"
+        RowLayout {
             visible: page.known
             Layout.fillWidth: true
-            TabButton { objectName: "overviewTab"; text: "Overview" }
-            TabButton { objectName: "reachTab"; text: "Network and reach" }
-            TabButton { objectName: "activityTab"; text: "Activity" }
-            TabButton { objectName: "applicationsTab"; text: "Applications" }
+            Layout.fillHeight: true
+            spacing: LavenderPalette.spacing
+
+        // The section list on the left, as in virt-manager's hardware list and System Settings' sub-categories.
+        ListView {
+            id: tabs
+            objectName: "detailsTabs"
+            Layout.preferredWidth: page.width < 520 ? 110 : 150
+            Layout.fillHeight: true
+            clip: true
+            activeFocusOnTab: true
+            keyNavigationEnabled: true
+            model: page.sections
+            Accessible.role: Accessible.List
+            Accessible.name: "Sections"
+            delegate: ItemDelegate {
+                required property var modelData
+                required property int index
+                objectName: modelData.tab
+                width: ListView.view.width
+                focusPolicy: Qt.NoFocus
+                highlighted: ListView.isCurrentItem
+                text: modelData.title
+                onClicked: tabs.currentIndex = index
+                contentItem: Label {
+                    text: parent.text
+                    elide: Text.ElideRight
+                    color: parent.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textPrimary
+                }
+                background: Rectangle {
+                    color: parent.highlighted ? LavenderPalette.lavender : (parent.hovered ? LavenderPalette.lavenderSoft : "transparent")
+                    radius: LavenderPalette.radius / 2
+                }
+            }
         }
 
         StackLayout {
-            visible: page.known
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
@@ -179,7 +221,99 @@ Rectangle {
                 }
             }
 
-            // Network and reach: exactly what the daemon's isolation panel says.
+            // General (6.3.2): what the service reports, read only until it can take changes.
+            ScrollView {
+                id: generalScroll
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: generalScroll.availableWidth
+                    spacing: LavenderPalette.spacing
+                    Repeater {
+                        model: page.known ? [
+                            ["Name", page.detail.name],
+                            ["Label", "No label set"],
+                            ["Kind", page.detail.environmentKindLabel],
+                            ["Provider", page.detail.provider],
+                            ["Template", "Not reported by this version of the environment service"]
+                        ] : []
+                        Label {
+                            required property var modelData
+                            objectName: "generalLine"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                            color: LavenderPalette.textPrimary
+                            text: modelData[0] + ": " + modelData[1]
+                        }
+                    }
+                    LavenderCheckBox { text: page.known && page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Start when you sign in" : "Start when you sign in"; enabled: false; ToolTip.visible: hovered; ToolTip.text: page.unsupported }
+                    LavenderCheckBox { text: "Include in backups"; enabled: false; ToolTip.visible: hovered; ToolTip.text: page.unsupported }
+                    Label {
+                        objectName: "generalNotice"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textMuted
+                        text: "Renaming, labels, tags and start-up choices are not available with this version of the environment service. Unenrol and Delete are in the list's More menu, with their confirmations."
+                    }
+                }
+            }
+
+            // Applications this container put in the desktop menu (Distrobox's export).
+            ColumnLayout {
+                id: applicationsPane
+                property bool isContainer: page.known && page.detail.kind !== "LIBVIRT_QEMU_SESSION"
+                property var apps: isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
+                onVisibleChanged: if (visible) apps = isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
+                Label {
+                    objectName: "applicationsEmpty"
+                    visible: applicationsPane.apps.length === 0
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: LavenderPalette.textMuted
+                    text: applicationsPane.isContainer
+                          ? "No applications from this container are in the desktop menu. Inside it, distrobox-export --app NAME adds one."
+                          : "A virtual machine has its own desktop; applications are exported from containers."
+                }
+                ListView {
+                    objectName: "applicationsList"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    model: applicationsPane.apps
+                    spacing: LavenderPalette.spacing / 2
+                    delegate: Label {
+                        required property var modelData
+                        objectName: "applicationLine"
+                        width: ListView.view.width
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: LavenderPalette.textPrimary
+                        text: modelData.name
+                    }
+                }
+            }
+
+            // Network (6.3.6): the source and firewall rules need the service's network operations; until then, what it reports.
+            ScrollView {
+                id: networkScroll
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: networkScroll.availableWidth
+                    spacing: LavenderPalette.spacing
+                    Label {
+                        objectName: "networkNotice"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textMuted
+                        text: "Choosing the network source and firewall rules is " + page.unsupported.charAt(0).toLowerCase() + page.unsupported.slice(1) + " What this environment can reach is under Isolation."
+                    }
+                    Button { text: "Show Isolation"; onClicked: tabs.currentIndex = 4 }
+                }
+            }
+
+            // Isolation (6.3.9): exactly what the daemon's isolation panel says.
             ScrollView {
                 id: reachScroll
                 clip: true
@@ -225,40 +359,41 @@ Rectangle {
                 }
             }
 
-            // Applications this container put in the desktop menu (Distrobox's export).
-            ColumnLayout {
-                id: applicationsPane
-                property bool isContainer: page.known && page.detail.kind !== "LIBVIRT_QEMU_SESSION"
-                property var apps: isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
-                onVisibleChanged: if (visible) apps = isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
-                Label {
-                    objectName: "applicationsEmpty"
-                    visible: applicationsPane.apps.length === 0
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: LavenderPalette.textMuted
-                    text: applicationsPane.isContainer
-                          ? "No applications from this container are in the desktop menu. Inside it, distrobox-export --app NAME adds one."
-                          : "A virtual machine has its own desktop; applications are exported from containers."
-                }
-                ListView {
-                    objectName: "applicationsList"
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    clip: true
-                    model: applicationsPane.apps
-                    spacing: LavenderPalette.spacing / 2
-                    delegate: Label {
-                        required property var modelData
-                        objectName: "applicationLine"
-                        width: ListView.view.width
+            // Advanced (6.3.12): provider-specific, read only.
+            ScrollView {
+                id: advancedScroll
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: advancedScroll.availableWidth
+                    spacing: LavenderPalette.spacing
+                    Repeater {
+                        model: page.known ? [
+                            ["Inventory id", page.workloadId],
+                            ["Provider kind", page.detail.kind],
+                            ["Instance", page.detail.instanceId]
+                        ] : []
+                        Label {
+                            required property var modelData
+                            objectName: "advancedLine"
+                            Layout.fillWidth: true
+                            wrapMode: Text.WrapAnywhere
+                            textFormat: Text.PlainText
+                            font.family: "monospace"
+                            color: LavenderPalette.textPrimary
+                            text: modelData[0] + ": " + modelData[1]
+                        }
+                    }
+                    Label {
+                        objectName: "advancedNotice"
+                        Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                        color: LavenderPalette.textPrimary
-                        text: modelData.name
+                        color: LavenderPalette.textMuted
+                        text: (page.known && page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "The domain XML is" : "The container's create arguments are") + " not available with this version of the environment service."
                     }
                 }
             }
+        }
         }
     }
 }
