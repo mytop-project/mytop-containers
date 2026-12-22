@@ -60,7 +60,7 @@ install(FILES kcm/metadata.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kc
 
 # Load the installed module just like Settings does, without requiring a running Settings host.
 add_executable(rainbow-environment-manager src/Manager.cpp)
-target_link_libraries(rainbow-environment-manager PRIVATE Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(rainbow-environment-manager PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network)
 target_compile_definitions(rainbow-environment-manager PRIVATE LAVENDER_QML_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/qt6/qml")
 qt_add_resources(rainbow-environment-manager manager_qml PREFIX "/manager" BASE qml FILES qml/Manager.qml)
 install(TARGETS rainbow-environment-manager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

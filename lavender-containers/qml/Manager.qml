@@ -23,7 +23,20 @@ ApplicationWindow {
         Component.onCompleted: startPolling()
     }
 
+    /// A second launch handed its arguments over (6.1.4): show what it asked for in this window and bring it forward.
+    function handoff(page, environment, section, create) {
+        frame.startEnvironment = environment
+        frame.startSection = section
+        frame.startCreate = create
+        if (page.length > 0) frame.showPage(page)
+        frame.apply()
+        window.show()
+        window.raise()
+        window.requestActivate()
+    }
+
     ManagerWindow {
+        id: frame
         objectName: "managerFrame"
         anchors.fill: parent
         manager: containers

@@ -1,6 +1,11 @@
 #include <QCommandLineParser>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QStandardPaths>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QSettings>
@@ -40,6 +45,33 @@ int main(int argc, char **argv)
         parser.showHelp(0);
     }
 
+    // One window only (6.1.4): a second launch hands its arguments to the running one and exits. The socket lives in the
+    // user's runtime folder, which only this user can open; it carries page navigation and nothing that acts on environments.
+    const QJsonObject handoff{
+        {QStringLiteral("page"), parser.value(pageOption)},
+        {QStringLiteral("environment"), parser.value(environmentOption)},
+        {QStringLiteral("section"), parser.value(sectionOption)},
+        {QStringLiteral("create"), parser.isSet(createOption)},
+    };
+    QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const QString socketPath = runtime + QStringLiteral("/rainbow-environment-manager.socket");
+    {
+        QLocalSocket probe;
+        probe.connectToServer(socketPath);
+        if (probe.waitForConnected(500)) {
+            probe.write(QJsonDocument(handoff).toJson(QJsonDocument::Compact) + '\n');
+            probe.waitForBytesWritten(1000);
+            probe.disconnectFromServer();
+            return 0;
+        }
+    }
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QLocalServer::removeServer(socketPath);
+    if (!server.listen(socketPath)) {
+        qWarning("Another window could not be told apart from this one: %s", qPrintable(server.errorString()));
+    }
+
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral(LAVENDER_QML_DIR));
     engine.setInitialProperties({
@@ -66,5 +98,23 @@ int main(int argc, char **argv)
             QSettings().setValue(QStringLiteral("window/size"), window->size());
         });
     }
+    QObject::connect(&server, &QLocalServer::newConnection, &server, [&server, window] {
+        while (QLocalSocket *client = server.nextPendingConnection()) {
+            QObject::connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            QObject::connect(client, &QLocalSocket::readyRead, client, [client, window] {
+                if (!client->canReadLine()) {
+                    return;
+                }
+                const QJsonObject args = QJsonDocument::fromJson(client->readLine(64 * 1024)).object();
+                if (window) {
+                    QMetaObject::invokeMethod(window, "handoff", Q_ARG(QVariant, args.value(QStringLiteral("page")).toString()),
+                                              Q_ARG(QVariant, args.value(QStringLiteral("environment")).toString()),
+                                              Q_ARG(QVariant, args.value(QStringLiteral("section")).toString()),
+                                              Q_ARG(QVariant, args.value(QStringLiteral("create")).toBool()));
+                }
+                client->disconnectFromServer();
+            });
+        }
+    });
     return app.exec();
 }
