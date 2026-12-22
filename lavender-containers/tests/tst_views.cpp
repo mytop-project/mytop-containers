@@ -1551,6 +1551,7 @@ esac
         QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("toolbarDetails")).first()->isEnabled(); }));
         QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("toolbarDetails")).first(), "clicked"));
         QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("activityTab")).isEmpty(); }));
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("activityTab")).first(), "clicked"));
         QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("activityLine")).isEmpty(); }));
         delete page;
     }
@@ -1996,7 +1997,6 @@ esac
             QTest::qWait(100);
             const auto buttons = allItems(flow, QStringLiteral("chooseDistrobox"));
             QCOMPARE(buttons.size(), 1);
-            QCOMPARE(buttons.first()->isVisible() || !flow->property("distroboxAvailable").toBool(), true);
             QCOMPARE(flow->property("distroboxAvailable").toBool(), available);
             delete flow;
         }

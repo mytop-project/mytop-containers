@@ -97,35 +97,42 @@ Rectangle {
             Layout.fillHeight: true
             spacing: LavenderPalette.spacing
 
-        // The section list on the left, as in virt-manager's hardware list and System Settings' sub-categories.
-        ListView {
+        // The section list on the left, as in virt-manager's hardware list and System Settings' sub-categories. A Column, so
+        // every section's entry exists at once; Up and Down move between them when it has focus.
+        Column {
             id: tabs
             objectName: "detailsTabs"
+            property int currentIndex: 0
             Layout.preferredWidth: page.width < 520 ? 110 : 150
-            Layout.fillHeight: true
-            clip: true
+            Layout.alignment: Qt.AlignTop
             activeFocusOnTab: true
-            keyNavigationEnabled: true
-            model: page.sections
             Accessible.role: Accessible.List
             Accessible.name: "Sections"
-            delegate: ItemDelegate {
-                required property var modelData
-                required property int index
-                objectName: modelData.tab
-                width: ListView.view.width
-                focusPolicy: Qt.NoFocus
-                highlighted: ListView.isCurrentItem
-                text: modelData.title
-                onClicked: tabs.currentIndex = index
-                contentItem: Label {
-                    text: parent.text
-                    elide: Text.ElideRight
-                    color: parent.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textPrimary
-                }
-                background: Rectangle {
-                    color: parent.highlighted ? LavenderPalette.lavender : (parent.hovered ? LavenderPalette.lavenderSoft : "transparent")
-                    radius: LavenderPalette.radius / 2
+            Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
+            Keys.onDownPressed: currentIndex = Math.min(page.sections.length - 1, currentIndex + 1)
+            Repeater {
+                model: page.sections
+                ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    objectName: modelData.tab
+                    width: tabs.width
+                    focusPolicy: Qt.NoFocus
+                    highlighted: tabs.currentIndex === index
+                    text: modelData.title
+                    Accessible.name: modelData.title
+                    onClicked: tabs.currentIndex = index
+                    contentItem: Label {
+                        text: parent.text
+                        elide: Text.ElideRight
+                        color: parent.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textPrimary
+                    }
+                    background: Rectangle {
+                        color: parent.highlighted ? LavenderPalette.lavender : (parent.hovered ? LavenderPalette.lavenderSoft : "transparent")
+                        radius: LavenderPalette.radius / 2
+                        border.width: tabs.activeFocus && parent.highlighted ? 1 : 0
+                        border.color: LavenderPalette.textPrimary
+                    }
                 }
             }
         }
