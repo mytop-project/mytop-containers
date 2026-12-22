@@ -1,0 +1,51 @@
+name: Rainbow installed accessibility
+on:
+  push:
+    branches: ['candidate/rainbow-atspi-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    container: registry.fedoraproject.org/fedora:44
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1180x760, 360x480]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install and identify the native client
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          echo "$GITHUB_SHA" > evidence/revision
+          dnf install -y cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel \
+            xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon at-spi2-core \
+            python3-gobject python3-pillow plasma-integration plasma-workspace breeze-icon-theme dejavu-sans-fonts
+          rpm -qa | sort > evidence/packages
+          cmake -S lavender-containers -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build --parallel 2
+          cmake --install build
+          ldconfig
+          ldd /usr/bin/rainbow-environment-manager | tee evidence/linked
+          grep libQt6Quick evidence/linked
+      - name: Exercise the installed desktop entry with isolated mock inventory
+        shell: bash
+        run: |
+          set -eu
+          export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
+          export QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+          export QT_QPA_PLATFORMTHEME=kde XDG_CURRENT_DESKTOP=KDE LANG=C.UTF-8
+          timeout 220 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x850x24' \
+            python3 acceptance/rainbow/probe.py ${{ matrix.size }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mock-${{ matrix.size }}-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
