@@ -31,6 +31,14 @@ public:
         ExportableRole,
         FeedbackRole,
         CanForceStopRole,
+        /// The provider instance in words: "Podman (you)", "Distrobox", "libvirt (session)" (tracker #1008 6.2.3).
+        ProviderLabelRole,
+        /// How far it is kept apart from this computer: "separate", "contained", "integrated" or "unknown" (6.2.5).
+        IsolationRole,
+        IsolationLabelRole,
+        /// What it is for: "standard", "template", "disposable", "standalone" or "service"; "standard" until the daemon says.
+        EnvironmentKindRole,
+        EnvironmentKindLabelRole,
     };
 
     explicit WorkloadModel(QObject *parent = nullptr);

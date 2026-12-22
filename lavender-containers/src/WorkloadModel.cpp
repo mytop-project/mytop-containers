@@ -19,6 +19,69 @@ QString kindLabel(const QString &kind)
     return QStringLiteral("Workload");
 }
 
+QString providerLabel(const QString &kind)
+{
+    if (kind == QLatin1String("ROOTLESS_PODMAN")) {
+        return QStringLiteral("Podman (you)");
+    }
+    if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
+        return QStringLiteral("Distrobox");
+    }
+    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+        return QStringLiteral("libvirt (session)");
+    }
+    return kind.isEmpty() ? QStringLiteral("Unknown") : kind;
+}
+
+// From the provider alone: a VM has its own kernel, a rootless container shares it, an integrated one also shares home and
+// devices. The daemon's isolation evidence (the environment page's Isolation section) is the authority; this is the table's word.
+QString isolationOf(const QJsonObject &item)
+{
+    const QString reported = item.value(QStringLiteral("isolation")).toString().toLower();
+    if (!reported.isEmpty()) {
+        return reported;
+    }
+    const QString kind = item.value(QStringLiteral("kind")).toString();
+    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+        return QStringLiteral("separate");
+    }
+    if (kind == QLatin1String("ROOTLESS_PODMAN")) {
+        return QStringLiteral("contained");
+    }
+    if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
+        return QStringLiteral("integrated");
+    }
+    return QStringLiteral("unknown");
+}
+
+QString isolationLabel(const QString &isolation)
+{
+    if (isolation == QLatin1String("separate")) {
+        return QStringLiteral("Separate computer");
+    }
+    if (isolation == QLatin1String("contained")) {
+        return QStringLiteral("Contained");
+    }
+    if (isolation == QLatin1String("integrated")) {
+        return QStringLiteral("Integrated");
+    }
+    if (isolation == QLatin1String("administrator")) {
+        return QStringLiteral("Administrator-level");
+    }
+    return QStringLiteral("Unknown");
+}
+
+QString environmentKindOf(const QJsonObject &item)
+{
+    const QString reported = item.value(QStringLiteral("environmentKind")).toString().toLower();
+    return reported.isEmpty() ? QStringLiteral("standard") : reported;
+}
+
+QString environmentKindLabel(const QString &kind)
+{
+    return kind.left(1).toUpper() + kind.mid(1);
+}
+
 QString stateLabel(const QString &state)
 {
     if (state.isEmpty()) {
@@ -93,6 +156,11 @@ QHash<int, QByteArray> WorkloadModel::roleNames() const
         {ExportableRole, "exportable"},
         {FeedbackRole, "feedback"},
         {CanForceStopRole, "canForceStop"},
+        {ProviderLabelRole, "provider"},
+        {IsolationRole, "isolation"},
+        {IsolationLabelRole, "isolationLabel"},
+        {EnvironmentKindRole, "environmentKind"},
+        {EnvironmentKindLabelRole, "environmentKindLabel"},
     };
 }
 
@@ -111,6 +179,16 @@ QVariant WorkloadModel::data(const QModelIndex &index, int role) const
         return item.value(QStringLiteral("kind")).toString();
     case KindLabelRole:
         return kindLabel(item.value(QStringLiteral("kind")).toString());
+    case ProviderLabelRole:
+        return providerLabel(item.value(QStringLiteral("kind")).toString());
+    case IsolationRole:
+        return isolationOf(item);
+    case IsolationLabelRole:
+        return isolationLabel(isolationOf(item));
+    case EnvironmentKindRole:
+        return environmentKindOf(item);
+    case EnvironmentKindLabelRole:
+        return environmentKindLabel(environmentKindOf(item));
     case InstanceIdRole:
         return item.value(QStringLiteral("instanceId")).toString();
     case GroupRole:

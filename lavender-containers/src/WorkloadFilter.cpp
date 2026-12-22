@@ -131,6 +131,12 @@ QString WorkloadFilter::sectionFor(const QModelIndex &sourceIndex) const
         value = sourceModel()->data(sourceIndex, WorkloadModel::KindLabelRole).toString();
     } else if (m_groupBy == QLatin1String("state")) {
         value = sourceModel()->data(sourceIndex, WorkloadModel::StateLabelRole).toString();
+    } else if (m_groupBy == QLatin1String("provider")) {
+        value = sourceModel()->data(sourceIndex, WorkloadModel::ProviderLabelRole).toString();
+    } else if (m_groupBy == QLatin1String("isolation")) {
+        value = sourceModel()->data(sourceIndex, WorkloadModel::IsolationLabelRole).toString();
+    } else if (m_groupBy == QLatin1String("environmentKind")) {
+        value = sourceModel()->data(sourceIndex, WorkloadModel::EnvironmentKindLabelRole).toString();
     }
     return value;
 }
@@ -151,6 +157,22 @@ void WorkloadFilter::setStateFilter(const QString &filter)
     Q_EMIT matchCountChanged();
 }
 
+QString WorkloadFilter::kindFilter() const
+{
+    return m_kindFilter;
+}
+
+void WorkloadFilter::setKindFilter(const QString &filter)
+{
+    if (filter == m_kindFilter) {
+        return;
+    }
+    m_kindFilter = filter;
+    invalidateFilter();
+    Q_EMIT kindFilterChanged();
+    Q_EMIT matchCountChanged();
+}
+
 bool WorkloadFilter::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const
 {
     if (!sourceModel()) {
@@ -161,11 +183,15 @@ bool WorkloadFilter::filterAcceptsRow(int sourceRow, const QModelIndex &sourcePa
         && WorkloadModel::stateBucket(sourceModel()->data(index, WorkloadModel::WorkloadStateRole).toString()) != m_stateFilter) {
         return false;
     }
+    if (!m_kindFilter.isEmpty() && sourceModel()->data(index, WorkloadModel::EnvironmentKindRole).toString() != m_kindFilter) {
+        return false;
+    }
     const QString needle = m_query.trimmed();
     if (needle.isEmpty()) {
         return true;
     }
-    for (const int role : {int(WorkloadModel::NameRole), int(WorkloadModel::KindLabelRole), int(WorkloadModel::StateLabelRole), int(WorkloadModel::GroupRole)}) {
+    for (const int role : {int(WorkloadModel::NameRole), int(WorkloadModel::KindLabelRole), int(WorkloadModel::StateLabelRole), int(WorkloadModel::GroupRole),
+                           int(WorkloadModel::ProviderLabelRole), int(WorkloadModel::IsolationLabelRole), int(WorkloadModel::EnvironmentKindLabelRole)}) {
         if (sourceModel()->data(index, role).toString().contains(needle, Qt::CaseInsensitive)) {
             return true;
         }
@@ -187,6 +213,12 @@ bool WorkloadFilter::lessThan(const QModelIndex &left, const QModelIndex &right)
         role = WorkloadModel::KindLabelRole;
     } else if (m_sortBy == QLatin1String("group")) {
         role = WorkloadModel::GroupRole;
+    } else if (m_sortBy == QLatin1String("provider")) {
+        role = WorkloadModel::ProviderLabelRole;
+    } else if (m_sortBy == QLatin1String("isolation")) {
+        role = WorkloadModel::IsolationLabelRole;
+    } else if (m_sortBy == QLatin1String("environmentKind")) {
+        role = WorkloadModel::EnvironmentKindLabelRole;
     }
     int byColumn = QString::compare(text(left, role), text(right, role), Qt::CaseInsensitive);
     if (byColumn == 0 && role != WorkloadModel::NameRole) {

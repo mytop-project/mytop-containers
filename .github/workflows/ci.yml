@@ -70,6 +70,15 @@ jobs:
           cmake -S lavender-containers -B build/lavender-containers -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/lavender-containers
 
+      - name: Debug the manager window test under AddressSanitizer
+        if: always()
+        run: |
+          cmake -S lavender-containers -B build/asan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS="-fsanitize=address -fno-omit-frame-pointer"
+          cmake --build build/asan --target tst_views
+          cd build/asan
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic ASAN_OPTIONS=detect_leaks=0 \
+            ./tst_views theManagerWindowHasTenPagesAStatusBarAndANarrowLayout theManagerWindowOpensTheEnvironmentAndSectionItWasAskedFor -v2 2>&1 | tail -150
+
       - name: Test against the fake daemon
         run: ctest --test-dir build/lavender-containers --output-on-failure
 
