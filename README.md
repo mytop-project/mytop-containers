@@ -112,6 +112,26 @@ workloads. The read-only JSON result includes each workload's name and
 full runtime ID. For Podman containers labeled `manager=distrobox`, discovery
 returns `"manager":"distrobox"` and the Environment Manager enrolls them as
 `INTEGRATED_CONTAINER`. Other workloads have no manager value.
+
+Distrobox is a provider of its own (tracker #994). `rainbow-virtd providers`
+lists every provider the service can drive, in alphabetical order with none
+marked as a default: Distrobox, libvirt (session) and Podman (you), plus the
+system-wide libvirt and Podman as unsupported until the system service exists
+(tracker #1001). Each record has a status (`AVAILABLE`, `NOT_INSTALLED`,
+`UNREACHABLE`, `UNSUPPORTED_HERE`), version, isolation word, capabilities, the
+probe lines and how many listed environments it runs. Distrobox is available
+only when its engine is rootless Podman; a Docker or lilipod setup is reported
+as unsupported here, with the reason.
+
+`rainbow-virtd compartment-enter ID INSTANCE` answers the command that opens a
+shell in an enrolled container: `distrobox enter --name NAME` for a box
+labelled `manager=distrobox` (it also starts a stopped box), `podman exec` for
+other running containers. The caller picks the terminal and starts it in its
+own user scope. `rainbow-virtd distrobox-create SPEC.json COMPARTMENT_ID`
+creates a box with Distrobox (`{"name":"dev","image":"...","home":null}`;
+`home` is a separate home folder, null shares yours) and enrolls it.
+`container-delete` removes a stopped Distrobox box with `distrobox rm`, which
+also removes the apps it exported; it never forces.
 `enrolledCompartmentId` is set for entries already in the
 saved inventory. The list contains up to 128 records, including stopped
 workloads, and reports `truncated` if more were found. You can enter a

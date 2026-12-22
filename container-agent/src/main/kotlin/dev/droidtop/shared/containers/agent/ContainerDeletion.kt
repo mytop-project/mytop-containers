@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.DistroboxSpec
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
 import kotlinx.serialization.Serializable
@@ -26,6 +27,8 @@ internal sealed interface ContainerDeleteReply {
  */
 internal class ContainerDeleter(
     private val run: (List<String>) -> ProviderOutput,
+    /** The Distrobox program, when installed. A Distrobox box is then removed with `distrobox rm` (tracker #994). */
+    private val distrobox: String? = null,
     private val unenroll: () -> String?,
 ) {
     fun delete(compartmentId: String, containerId: String): ContainerDeleteReply {
@@ -40,17 +43,25 @@ internal class ContainerDeleter(
         if (state in setOf("running", "paused", "stopping", "restarting", "removing")) {
             return ContainerDeleteReply.Refused(listOf("Stop the container first. It is $state."))
         }
+        // A Distrobox box goes through Distrobox, which also removes the apps and programs it added to the host.
+        // It is stopped (checked above), so `--yes` only answers Distrobox's own confirmation; there is no `--force`.
+        val box = if (distrobox != null) inspectBox(containerId, run)?.takeIf { it.distrobox && DistroboxSpec.validName(it.name) } else null
+        val removal = if (box != null) listOf(distrobox!!, "rm", "--yes", box.name) else localPodmanCommand(listOf("rm", "--", containerId)).command()
+        val tool = if (box != null) "Distrobox" else "Podman"
         try {
-            val out = run(localPodmanCommand(listOf("rm", "--", containerId)).command())
-            if (out.exitCode != 0) return ContainerDeleteReply.Failed("Podman could not delete the container.", removed = false)
+            val out = run(removal)
+            if (out.exitCode != 0) return ContainerDeleteReply.Failed("$tool could not delete the container.", removed = false)
         } catch (_: IOException) {
-            return ContainerDeleteReply.Failed("Podman could not delete the container.", removed = false)
+            return ContainerDeleteReply.Failed("$tool could not delete the container.", removed = false)
         }
         val unlisted = unenroll()
         if (unlisted != null) return ContainerDeleteReply.Failed("The container is deleted but is still in the list: $unlisted", removed = true)
         return ContainerDeleteReply.Deleted(
             compartmentId, containerId,
-            listOf("Folders and volumes shared with the container were not touched."),
+            listOfNotNull(
+                "Folders and volumes shared with the container were not touched.",
+                box?.let { "Distrobox also removed the apps and programs ${it.name} had added to your menu." },
+            ),
         )
     }
 }

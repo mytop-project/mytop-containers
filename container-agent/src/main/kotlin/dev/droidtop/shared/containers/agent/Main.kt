@@ -10,6 +10,9 @@ import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
+import dev.droidtop.shared.containers.engine.CompartmentEnterReply
+import dev.droidtop.shared.containers.engine.DistroboxSpec
+import dev.droidtop.shared.containers.engine.ProvidersReply
 import dev.droidtop.shared.containers.engine.DaemonHello
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
@@ -103,6 +106,9 @@ fun main(args: Array<String>) {
         println("Use unenroll ID BACKEND INSTANCE to remove the matching inventory entry.")
         println("Use vm-delete ID UUID [--delete-disks] to delete a stopped VM and unlist it; its disks are kept unless asked, and only disks in the Settings page's own folder are ever deleted.")
         println("Use container-delete ID BACKEND INSTANCE to delete a stopped container and unlist it; it never forces and never removes volumes.")
+        println("Use providers [SOCKET] to list the providers this service can drive (Distrobox, libvirt, Podman), each with its status and evidence.")
+        println("Use compartment-enter [SOCKET] ID INSTANCE for the command that opens a shell in an enrolled container (distrobox enter for a Distrobox box).")
+        println("Use distrobox-create SPEC.json COMPARTMENT_ID to create a Distrobox box with Distrobox and enroll it.")
         println("With no arguments, start the service and print its socket path.")
         return
     }
@@ -201,6 +207,7 @@ fun main(args: Array<String>) {
                 require(expected.backend.isPodmanFamily) { "Only containers can be deleted here; a VM is removed from the list and its disks are kept." }
                 val reply = ContainerDeleter(
                     run = { command -> runProvider(command, null, 120, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    distrobox = findDistrobox(RealHost),
                     unenroll = {
                         try {
                             unenrollCompartment(id, expected, runtime.uid) { encodeCompartmentInventory(it) }
@@ -354,6 +361,62 @@ fun main(args: Array<String>) {
                 ).create(spec, args[2], session, integratedHostRequirements(probeHostCapabilities(), readContainersPolicy(RealHost)))
                 println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
                 if (reply !is IntegratedCreateReply.Created) exitProcess(2)
+            }
+            "distrobox-create" -> {
+                require(args.size == 3) { "Usage: rainbow-virtd distrobox-create SPEC.json COMPARTMENT_ID" }
+                val runtime = inventoryEditingUser()
+                val specPath = Path.of(args[1])
+                require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a spec file of at most 64 KiB" }
+                val spec = json.decodeFromString(DistroboxSpec.serializer(), Files.readString(specPath))
+                val policy = readContainersPolicy(RealHost)
+                val reply = DistroboxProvisioner(
+                    distrobox = findDistrobox(RealHost),
+                    engine = distroboxEngine(RealHost),
+                    query = { command -> runProvider(command, null, 30, 4096, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION")) },
+                    runLong = ::runQuietly,
+                    enroll = { compartment ->
+                        try {
+                            enrollCompartment(compartment, runtime.uid) { encodeCompartmentInventory(it) }
+                            null
+                        } catch (error: IllegalArgumentException) {
+                            error.message ?: "Could not enroll the box."
+                        }
+                    },
+                ).create(spec, args[2]) { request ->
+                    val trust = imageTrust(request.image, policy)
+                    if (mayFetch(trust, request.acceptUnverifiedImage)) null
+                    else "Image ${request.image}: ${trust.detail}. Set acceptUnverifiedImage to fetch it anyway, or pull a signed image first."
+                }
+                println(json.encodeToString(IntegratedCreateReply.serializer(), reply))
+                if (reply !is IntegratedCreateReply.Created) exitProcess(2)
+            }
+            "providers" -> {
+                require(args.size <= 2) { "Usage: rainbow-virtd providers [SOCKET]" }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "providers", 25_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(ProvidersReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid providers reply", error)
+                }
+                println(json.encodeToString(ProvidersReply.serializer(), reply))
+                if (reply is ProvidersReply.Unavailable) exitProcess(2)
+            }
+            "compartment-enter" -> {
+                require(args.size in 3..4) { "Usage: rainbow-virtd compartment-enter [SOCKET] ID INSTANCE" }
+                val id = args[args.size - 2].also(::validateCompartmentId)
+                val instanceId = args.last().also(::validateRuntimeId)
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-enter $id $instanceId", 13_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(CompartmentEnterReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid enter reply", error)
+                }
+                println(json.encodeToString(CompartmentEnterReply.serializer(), reply))
+                if (reply is CompartmentEnterReply.Unavailable) exitProcess(2)
             }
             "compose-enroll" -> {
                 require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
@@ -1034,6 +1097,26 @@ private fun servePeer(
                         if (allowed) previewSlots.release()
                     }
                 }
+                "providers" -> {
+                    // Asks Podman and Distrobox, so it shares the preview slots and cannot starve lifecycle requests.
+                    val allowed = previewSlots.tryAcquire()
+                    try {
+                        json.encodeToString(
+                            ProvidersReply.serializer(),
+                            if (!allowed) {
+                                ProvidersReply.Unavailable("The service is busy. Try again shortly.")
+                            } else {
+                                try {
+                                    ProvidersReply.Report(providersReport(RealHost, probeHostCapabilities(), snapshot.entries, ::providerQuery))
+                                } catch (_: RuntimeException) {
+                                    ProvidersReply.Unavailable("The provider probe failed")
+                                }
+                            },
+                        )
+                    } finally {
+                        if (allowed) previewSlots.release()
+                    }
+                }
                 "host-capabilities" -> json.encodeToString(
                     HostCapabilityReply.serializer(),
                     try {
@@ -1063,6 +1146,10 @@ private fun servePeer(
                         }
                         if (current) "current" else "unavailable"
                     }
+                    command.startsWith("compartment-enter ") -> json.encodeToString(
+                        CompartmentEnterReply.serializer(),
+                        compartmentEnter(command.substringAfter(' '), bindings),
+                    )
                     command.startsWith("compartment-capabilities ") -> json.encodeToString(
                         CompartmentCapabilitiesReply.serializer(),
                         compartmentCapabilities(command.substringAfter(' '), bindings),
@@ -1178,6 +1265,23 @@ private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilitie
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
     }
     return CompartmentCapabilities(runtime, emptySet(), residualAuthority)
+}
+
+/** Short provider queries for `providers` and `compartment-enter`: ten seconds, 64 KiB, never a remote engine. */
+private fun providerQuery(command: List<String>): ProviderOutput =
+    runProvider(command, null, 10, 64 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION"))
+
+private fun compartmentEnter(
+    arguments: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+): CompartmentEnterReply {
+    val fields = arguments.split(' ')
+    if (fields.size != 2) return CompartmentEnterReply.Unavailable("Specify a compartment ID and its runtime ID")
+    val compartment = bindings[fields[0]]?.first ?: return CompartmentEnterReply.Unavailable("Unknown compartment ID")
+    if (compartment.runtime.instanceId != fields[1]) {
+        return CompartmentEnterReply.Unavailable("The selected workload differs from the enrolled runtime. Refresh the compartment list.")
+    }
+    return enterCommand(compartment, findDistrobox(RealHost), ::providerQuery)
 }
 
 private fun compartmentCapabilities(
