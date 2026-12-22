@@ -17,3 +17,4 @@ ManagerSidebar 1.0 ManagerSidebar.qml
 PlaceholderPage 1.0 PlaceholderPage.qml
 ActivityPage 1.0 ActivityPage.qml
 ProvidersPage 1.0 ProvidersPage.qml
+TrayPopup 1.0 TrayPopup.qml

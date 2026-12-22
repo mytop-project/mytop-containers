@@ -45,6 +45,7 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/PlaceholderPage.qml
         qml/ActivityPage.qml
         qml/ProvidersPage.qml
+        qml/TrayPopup.qml
 )
 
 # The QML module plugin that `import Lavender.Containers` loads in the applet and the settings module.

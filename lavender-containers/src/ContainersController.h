@@ -136,6 +136,10 @@ public:
     /// Creates a Distrobox box with Distrobox itself through the service (`distrobox-create`, tracker #994 3.4) and enrols it.
     /// It shares the person's home folder, as Distrobox does.
     Q_INVOKABLE void createDistrobox(const QString &name, const QString &image);
+    /// Opens the Environment Manager window with these arguments (`--page`, `--environment`, ...); an open one takes them over.
+    Q_INVOKABLE void openManager(const QStringList &arguments);
+    /// The manager program to run; empty means `rainbow-environment-manager` from PATH. Settable for tests.
+    Q_PROPERTY(QString managerCommand MEMBER m_managerCommand NOTIFY managerCommandChanged)
     /// One line for the status bar: how many environments there are and how many are in each state the daemon reported.
     Q_INVOKABLE QString stateSummary() const;
     /// How many environments each provider holds: a list of {kind, label, count}.
@@ -185,6 +189,7 @@ Q_SIGNALS:
     void capabilitiesChanged();
     void activityChanged();
     void providersChanged();
+    void managerCommandChanged();
     void shutdownTimeoutChanged();
     void agentCommandChanged();
     void viewerCommandChanged();
@@ -200,6 +205,7 @@ private:
     /// The pre-`compartment-enter` path: `podman exec` into a running container.
     void openTerminalLocally(const QString &id);
     QVariantMap m_providers;
+    QString m_managerCommand;
     void setResultFor(const QString &id, const QString &text, bool isError);
     void setConnected(bool connected, const QString &error);
     bool startValidation(const QString &kind, const QString &name, const QString &specJson, std::function<void(bool)> done);

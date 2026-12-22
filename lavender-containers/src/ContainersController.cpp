@@ -226,6 +226,14 @@ void ContainersController::launchInTerminal(const QString &name, const QStringLi
     setResult(started ? QStringLiteral("Opened a terminal in %1.").arg(name) : QStringLiteral("%1: the terminal could not be started.").arg(name), !started);
 }
 
+void ContainersController::openManager(const QStringList &arguments)
+{
+    const QString program = m_managerCommand.isEmpty() ? QStringLiteral("rainbow-environment-manager") : m_managerCommand;
+    if (!QProcess::startDetached(program, arguments)) {
+        setResult(QStringLiteral("The Environment Manager could not be started."), true);
+    }
+}
+
 void ContainersController::loadProviders()
 {
     m_client.request(QStringLiteral("providers"), [this](const QJsonObject &reply, const QString &error) {

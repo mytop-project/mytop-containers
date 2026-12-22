@@ -2002,6 +2002,54 @@ esac
         }
     }
 
+    // Tracker #1008 7.3: the panel popup lists what runs with Open and Shut Down, the rest under Start…, and opens the manager.
+    void theTrayPopupListsRunningEnvironmentsAndOpensTheManager()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+        QTemporaryDir dir;
+        const QString out = dir.filePath(QStringLiteral("manager-args"));
+        const QString script = dir.filePath(QStringLiteral("manager.sh"));
+        {
+            QFile file(script);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(QByteArray("#!/bin/sh\necho \"$@\" > ") + out.toUtf8() + "\n");
+            file.close();
+            file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        }
+        controller.setProperty("managerCommand", script);
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *tray = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nTrayPopup {}", {{QStringLiteral("controller"), QVariant::fromValue(&controller)}}));
+        QVERIFY(tray);
+        host(window, tray);
+        QVERIFY(waitFor([&] { return allItems(tray, QStringLiteral("trayRow")).size() == 2; }));
+        QVERIFY(allItems(tray, QStringLiteral("trayStart")).first()->isEnabled());
+        for (QQuickItem *button : allItems(tray, QStringLiteral("trayShutDown"))) QVERIFY(button->isEnabled());
+
+        QVERIFY(QMetaObject::invokeMethod(allItems(tray, QStringLiteral("trayOpenManager")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        // Settings for one environment opens the manager on it; an open window takes the arguments over.
+        QFile::remove(out);
+        controller.openManager({QStringLiteral("--environment"), QStringLiteral("web")});
+        QVERIFY(waitFor([&] { return QFile::exists(out); }));
+        QTest::qWait(100);
+        QFile file(out);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(file.readAll()).trimmed(), QStringLiteral("--environment web"));
+
+        // A shut down from the popup is the same request the window sends.
+        QVERIFY(QMetaObject::invokeMethod(allItems(tray, QStringLiteral("trayShutDown")).first(), "clicked"));
+        QVERIFY(waitFor([&] { return controller.runningCount() == 1; }));
+        QVERIFY(waitFor([&] { return allItems(tray, QStringLiteral("trayRow")).size() == 1; }));
+        delete tray;
+    }
+
     // The command line's --environment and --section open that environment on that section once the inventory has it.
     void theManagerWindowOpensTheEnvironmentAndSectionItWasAskedFor()
     {
