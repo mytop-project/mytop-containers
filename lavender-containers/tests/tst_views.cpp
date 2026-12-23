@@ -1573,10 +1573,13 @@ esac
         delete page;
     }
 
+    // Tracker #1016 section 3: New environment opens the decision flow. Opening it only reads; Simple asks one open question at a
+    // time, and Create sends what the plan says.
     void theManagerOffersNewEnvironmentAndOpeningItCreatesOrEnrollsNothing()
     {
         FakeDaemon daemon;
         ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.connected(); }));
@@ -1593,30 +1596,129 @@ esac
         QVERIFY(open);
         QVERIFY(open->isVisible() && open->isEnabled());
         QCOMPARE(open->property("text").toString(), QStringLiteral("+ New environment"));
-        // Before it is opened, the page does not exist and the host's VM capabilities are not asked for.
-        QVERIFY(allItems(page, QStringLiteral("startNew")).isEmpty());
+        // Before it is opened, the flow does not exist and the host is not probed.
+        QVERIFY(allItems(page, QStringLiteral("planCreatePage")).isEmpty());
         QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("host-capabilities")));
 
         QVERIFY(QMetaObject::invokeMethod(open, "clicked"));
-        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("startNew")).isEmpty(); }));
-        QVERIFY(allItems(page, QStringLiteral("startNew")).first()->isVisible());
-        QVERIFY(allItems(page, QStringLiteral("startExisting")).first()->isVisible());
-        QVERIFY(!allItems(page, QStringLiteral("createBack")).isEmpty());
-        // No step is shown until the person says they want to create something.
-        QVERIFY(!allItems(page, QStringLiteral("stepPane")).first()->isVisible());
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return true; return false; });
+            for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        QVERIFY(item(QStringLiteral("planCreatePage")));
+        QVERIFY(waitFor([&] { auto *q = item(QStringLiteral("questionText")); return q && q->property("text").toString() == QStringLiteral("What are you trying to run or install?"); }));
+        // Nothing is reviewed or made before the questions are answered.
+        QVERIFY(!item(QStringLiteral("planReview")));
 
-        // Opening only observed: nothing was created, enrolled, started or stopped, and no VM capabilities were read.
+        // Opening only observed: nothing was created, enrolled, started or stopped.
         const QString log = daemon.requests.join('\n');
-        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop"), QStringLiteral("host-capabilities")}) {
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")}) {
             QVERIFY2(!log.contains(verb), qPrintable(verb));
         }
         QVERIFY(!controller.creating());
 
-        // Back returns to the list, and the list still has its enrollment route.
-        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createBack")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return allItems(page, QStringLiteral("startNew")).isEmpty(); }));
-        QVERIFY(!allItems(page, QStringLiteral("addExisting")).isEmpty());
+        // One open question at a time: a tool box needs no devices and is Linux, so only files, network and trust are asked.
+        const auto choose = [&](const QString &expectedQuestion, const QString &choice) {
+            QVERIFY2(waitFor([&] { auto *q = item(QStringLiteral("questionText")); return q && q->property("text").toString() == expectedQuestion; }), qPrintable(expectedQuestion));
+            QQuickItem *button = item(QStringLiteral("choice_") + choice);
+            QVERIFY2(button, qPrintable(choice));
+            QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+        };
+        choose(QStringLiteral("What are you trying to run or install?"), QStringLiteral("cli-toolbox"));
+        choose(QStringLiteral("Which of your folders must it reach?"), QStringLiteral("none"));
+        choose(QStringLiteral("Does it need the network?"), QStringLiteral("internet"));
+        choose(QStringLiteral("Do you trust what it runs?"), QStringLiteral("trusted"));
+
+        // The review: a contained environment (Podman), Medium by default, the catalog's default base, and a name to give.
+        QVERIFY(item(QStringLiteral("planReview")));
+        QVERIFY(waitFor([&] { return item(QStringLiteral("planSummary"))->property("text").toString().startsWith(QStringLiteral("A contained environment")); }));
+        QVERIFY(item(QStringLiteral("preset_medium"))->property("checked").toBool());
+        QVERIFY(!item(QStringLiteral("providerBox")));
+        QCOMPARE(item(QStringLiteral("planImage"))->property("text").toString(), QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44"));
+        QQuickItem *createButton = item(QStringLiteral("planCreate"));
+        QVERIFY(!createButton->isEnabled());
+        item(QStringLiteral("planName"))->setProperty("text", QStringLiteral("tools"));
+        QVERIFY(waitFor([&] { return createButton->isEnabled(); }));
+        QVERIFY(!controller.creating());
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("integrated-create")));
+
+        // An answer can be changed from its chip. Untrusted needs a separate computer, which no provider here offers for a tool
+        // box, so the flow says so and offers what would work instead of picking anything weaker.
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("answered_trust")), "clicked"));
+        choose(QStringLiteral("Do you trust what it runs?"), QStringLiteral("untrusted"));
+        QVERIFY(item(QStringLiteral("conflictBox")));
+        QVERIFY(item(QStringLiteral("conflictText"))->property("text").toString().contains(QStringLiteral("Separate computer")));
+        QVERIFY(!item(QStringLiteral("planReview")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("resolution_trust_unsure")), "clicked"));
+        QVERIFY(waitFor([&] { return item(QStringLiteral("planReview")) && !item(QStringLiteral("conflictBox")); }));
+
+        // Create sends it through the same path as the forms.
+        item(QStringLiteral("planName"))->setProperty("text", QStringLiteral("tools"));
+        QVERIFY(waitFor([&] { return item(QStringLiteral("planCreate")) && item(QStringLiteral("planCreate"))->isEnabled(); }));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("planCreate")), "clicked"));
+        QVERIFY(waitFor([&] { return controller.creating() || controller.lastResult().contains(QStringLiteral("tools")); }));
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.creating(), 20000);
         delete page;
+    }
+
+    // Intermediate shows every question with what was worked out; Advanced adds the provider and the sizes, and a hand-picked
+    // provider below the trust floor is an error, not a quiet downgrade.
+    void intermediateAndAdvancedShowTheirWorkAndKeepTheSameChecks()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("intermediate"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *flow = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nPlanCreatePage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(flow);
+        host(window, flow);
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { for (QQuickItem *i : allItems(flow, name)) if (i->isVisible()) return true; return false; });
+            for (QQuickItem *i : allItems(flow, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        const auto visibleCount = [&](const QString &name) { int n = 0; for (QQuickItem *i : allItems(flow, name)) n += i->isVisible() ? 1 : 0; return n; };
+
+        // Every question shows at once; the worked-out ones say why.
+        QVERIFY(waitFor([&] { return visibleCount(QStringLiteral("questionRow_q.trust")) == 1 && visibleCount(QStringLiteral("questionRow_q.workload")) == 1; }));
+        QVERIFY(!item(QStringLiteral("questionText")));
+        flow->setProperty("answers", QVariantMap{{QStringLiteral("workload"), QStringLiteral("linux-app")}, {QStringLiteral("files"), QStringLiteral("home")},
+                                                 {QStringLiteral("network"), QStringLiteral("internet")}, {QStringLiteral("devices"), QStringList{QStringLiteral("sound")}},
+                                                 {QStringLiteral("trust"), QStringLiteral("trusted")}});
+        QVERIFY(waitFor([&] { return visibleCount(QStringLiteral("inferredReason")) >= 3; }));
+        QVERIFY(item(QStringLiteral("planReason"))->property("text").toString().contains(QStringLiteral("Contained")));
+        // Sizes: sliders for what Podman enforces, and a plain note for the disk it cannot limit.
+        QVERIFY(item(QStringLiteral("slider_cpu")));
+        QVERIFY(item(QStringLiteral("slider_memoryMiB")));
+        QVERIFY(!item(QStringLiteral("slider_diskGiB")));
+        QVERIFY(item(QStringLiteral("notEnforced_diskGiB"))->property("text").toString().contains(QStringLiteral("Not enforced by Podman")));
+        // Linked: one size moves the others with it.
+        const QVariantMap before = flow->property("plan").toMap().value(QStringLiteral("resources")).toMap();
+        QVERIFY(QMetaObject::invokeMethod(flow, "setSize", Q_ARG(QVariant, QStringLiteral("cpu")), Q_ARG(QVariant, before.value(QStringLiteral("cpu")).toInt() * 2)));
+        QVERIFY(waitFor([&] { return flow->property("plan").toMap().value(QStringLiteral("resources")).toMap().value(QStringLiteral("memoryMiB")).toInt() > before.value(QStringLiteral("memoryMiB")).toInt(); }));
+
+        // Advanced: the provider by hand. Distrobox for software that is not trusted is refused with the reason.
+        controller.setUiMode(QStringLiteral("advanced"));
+        QVERIFY(item(QStringLiteral("providerBox")));
+        QVERIFY(item(QStringLiteral("fullForm")));
+        QVariantMap answers = flow->property("answers").toMap();
+        answers.insert(QStringLiteral("trust"), QStringLiteral("unsure"));
+        flow->setProperty("answers", answers);
+        flow->setProperty("chosenProvider", QStringLiteral("distrobox"));
+        QVERIFY(waitFor([&] { return item(QStringLiteral("planError")) != nullptr; }));
+        QVERIFY(!item(QStringLiteral("planCreate"))->isEnabled());
+        flow->setProperty("chosenProvider", QString());
+        QVERIFY(waitFor([&] { return flow->property("plan").toMap().value(QStringLiteral("status")).toString() == QStringLiteral("needs-answers")
+                                     || flow->property("plan").toMap().value(QStringLiteral("status")).toString() == QStringLiteral("ready"); }));
+        controller.setUiMode(QStringLiteral("simple"));
+        delete flow;
     }
 
     void aContainerWalksTheStepsToAReviewThatSaysWhatItCanReach()
@@ -1954,12 +2056,15 @@ esac
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("templates"))));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("imageRow")).size() >= 8; }));
         QCOMPARE(one(QStringLiteral("imageRow"))->property("imageRef").toString(), QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44"));
-        QVERIFY(QMetaObject::invokeMethod(one(QStringLiteral("createFromImage")), "clicked"));
+        QQuickItem *fedoraRow = nullptr;
+        for (QQuickItem *row : allItems(frame, QStringLiteral("imageRow")))
+            if (row->property("imageRef").toString() == QStringLiteral("registry.fedoraproject.org/fedora:44")) fedoraRow = row;
+        QVERIFY(fedoraRow);
+        QVERIFY(QMetaObject::invokeMethod(allItems(fedoraRow, QStringLiteral("createFromImage")).first(), "clicked"));
         QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("environments"); }));
-        QVERIFY(waitFor([&] {
-            const auto fields = allItems(frame, QStringLiteral("imageField"));
-            return !fields.isEmpty() && fields.first()->property("text").toString() == QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44");
-        }));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("planCreatePage")).isEmpty() && !allItems(frame, QStringLiteral("planImage")).isEmpty(); }));
+        QCOMPARE(allItems(frame, QStringLiteral("planCreatePage")).first()->property("initialImage").toString(), QStringLiteral("registry.fedoraproject.org/fedora:44"));
+        QCOMPARE(allItems(frame, QStringLiteral("planImage")).first()->property("text").toString(), QStringLiteral("registry.fedoraproject.org/fedora:44"));
         QQuickItem *note = one(QStringLiteral("modeNote"));
         QVERIFY(note);
         QVERIFY(note->isVisible());

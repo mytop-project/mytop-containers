@@ -57,6 +57,110 @@ QVariantMap ContainersController::hostReserve() const
     return RainbowPlan::Contract::builtin().hostReserve().toVariantMap();
 }
 
+QVariantList ContainersController::planQuestions() const
+{
+    QVariantList list;
+    for (const RainbowPlan::Question &q : RainbowPlan::Contract::builtin().questions()) {
+        QVariantList choices;
+        for (const RainbowPlan::Choice &c : q.choices)
+            choices.append(QVariantMap{{QStringLiteral("id"), c.id}, {QStringLiteral("label"), c.label}, {QStringLiteral("help"), c.help}});
+        list.append(QVariantMap{{QStringLiteral("id"), q.id}, {QStringLiteral("key"), q.key}, {QStringLiteral("text"), q.text},
+                                {QStringLiteral("multi"), q.multi}, {QStringLiteral("choices"), choices}});
+    }
+    return list;
+}
+
+QVariantList ContainersController::planProviders() const
+{
+    QVariantList list;
+    const RainbowPlan::Contract &contract = RainbowPlan::Contract::builtin();
+    for (const RainbowPlan::ProviderDescriptor &p : contract.providers())
+        list.append(QVariantMap{{QStringLiteral("id"), p.id}, {QStringLiteral("name"), p.name}, {QStringLiteral("family"), p.family},
+                                {QStringLiteral("isolation"), p.isolation}, {QStringLiteral("isolationLabel"), contract.isolationLabel(p.isolation)}});
+    return list;
+}
+
+// What the planner needs from this controller: the service's providers report and host probe, and this computer's size.
+static RainbowPlan::Capabilities planCapabilities(const QVariantMap &providers, const QVariantMap &capabilities, const QString &dataPath)
+{
+    RainbowPlan::Capabilities caps;
+    static const RainbowPlan::HostResources host = RainbowPlan::HostResources::detect(dataPath);
+    caps.host = host;
+    const QVariantMap probe = capabilities.value(QStringLiteral("host")).toMap();
+    for (auto it = probe.begin(); it != probe.end(); ++it)
+        if (it.value().toMap().value(QStringLiteral("status")).toString() == QLatin1String("AVAILABLE")) caps.evidence.insert(it.key());
+    if (providers.value(QStringLiteral("supported")).toBool() && providers.contains(QStringLiteral("providers"))) {
+        for (const QVariant &v : providers.value(QStringLiteral("providers")).toList()) {
+            const QVariantMap r = v.toMap();
+            caps.providers.insert(r.value(QStringLiteral("id")).toString(),
+                                  {r.value(QStringLiteral("id")).toString(), r.value(QStringLiteral("status")).toString().toUpper(), r.value(QStringLiteral("reason")).toString()});
+        }
+    } else {
+        // A service without the providers report: Podman is what it always offered, and libvirt (session) when the probe saw it.
+        caps.providers.insert(QStringLiteral("podman-user"), {QStringLiteral("podman-user"), QStringLiteral("AVAILABLE"), QString()});
+        const bool libvirt = caps.evidence.contains(QStringLiteral("LIBVIRT_SESSION"));
+        caps.providers.insert(QStringLiteral("libvirt-session"), {QStringLiteral("libvirt-session"), libvirt ? QStringLiteral("AVAILABLE") : QStringLiteral("UNREACHABLE"),
+                                                                  libvirt ? QString() : QStringLiteral("The host probe did not find the libvirt user session.")});
+    }
+    return caps;
+}
+
+static RainbowPlan::Request planRequest(const QVariantMap &request)
+{
+    RainbowPlan::Request r;
+    r.answers = QJsonObject::fromVariantMap(request.value(QStringLiteral("answers")).toMap());
+    r.provider = request.value(QStringLiteral("provider")).toString();
+    r.preset = request.value(QStringLiteral("preset")).toString();
+    r.name = request.value(QStringLiteral("name")).toString().trimmed();
+    const QVariantMap sizes = request.value(QStringLiteral("resources")).toMap();
+    if (!sizes.isEmpty()) r.resources = RainbowPlan::Resources::fromJson(QJsonObject::fromVariantMap(sizes));
+    return r;
+}
+
+QVariantMap ContainersController::plan(const QVariantMap &request) const
+{
+    const RainbowPlan::Planner planner;
+    const RainbowPlan::Plan plan = planner.plan(planRequest(request), planCapabilities(m_providers, m_capabilities, QDir::homePath()));
+    QVariantMap result = plan.toJson().toVariantMap();
+    result.insert(QStringLiteral("visible"), QVariantMap{
+        {QStringLiteral("simple"), planner.visibleQuestions(plan, RainbowPlan::UiMode::Simple)},
+        {QStringLiteral("intermediate"), planner.visibleQuestions(plan, RainbowPlan::UiMode::Intermediate)},
+        {QStringLiteral("advanced"), planner.visibleQuestions(plan, RainbowPlan::UiMode::Advanced)}});
+    return result;
+}
+
+QString ContainersController::createFromPlan(const QVariantMap &request, const QVariantMap &input)
+{
+    const RainbowPlan::Planner planner;
+    RainbowPlan::Request r = planRequest(request);
+    r.name = input.value(QStringLiteral("name")).toString().trimmed();
+    const RainbowPlan::Plan plan = planner.plan(r, planCapabilities(m_providers, m_capabilities, QDir::homePath()));
+    RainbowPlan::CreateInput in;
+    in.name = r.name;
+    in.image = input.value(QStringLiteral("image")).toString().trimmed();
+    in.installer = input.value(QStringLiteral("installer")).toString().trimmed();
+    for (const QVariant &v : input.value(QStringLiteral("folders")).toList()) {
+        const QVariantMap f = v.toMap();
+        in.folders.append({f.value(QStringLiteral("path")).toString(), f.value(QStringLiteral("readOnly"), true).toBool()});
+    }
+    in.diskPath = defaultDiskPath(r.name);
+    in.runtimeDir = runtimeDir();
+    const QStringList bridges = m_capabilities.value(QStringLiteral("bridges")).toStringList();
+    if (!bridges.isEmpty()) in.bridge = bridges.first();
+    const QString arch = m_capabilities.value(QStringLiteral("hostArch")).toString().toUpper();
+    if (!arch.isEmpty()) in.hostArch = arch;
+    QString error;
+    const QJsonObject made = planner.createRequest(plan, in, &error);
+    if (made.isEmpty()) return error;
+    if (nameTaken(r.name)) return QStringLiteral("An environment called %1 already exists.").arg(r.name);
+    const QString op = made.value(QStringLiteral("op")).toString();
+    const QString spec = QString::fromUtf8(QJsonDocument(made.value(QStringLiteral("spec")).toObject()).toJson(QJsonDocument::Compact));
+    if (op == QLatin1String("distrobox-create")) createDistrobox(r.name, made.value(QStringLiteral("image")).toString());
+    else if (op == QLatin1String("vm")) createVm(r.name, spec);
+    else createContainer(r.name, spec);
+    return QString();
+}
+
 ContainersController::ContainersController(QObject *parent)
     : QObject(parent)
 {

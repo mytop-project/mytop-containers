@@ -66,6 +66,17 @@ class ContainersController : public QObject
 public:
     QString uiMode() const;
     void setUiMode(const QString &mode);
+    /// The decision flow's questions (tracker #1016 section 3): [{id, key, text, multi, choices: [{id, label, help}]}].
+    Q_INVOKABLE QVariantList planQuestions() const;
+    /// The providers the plan contract knows: [{id, name, family, isolation, isolationLabel}].
+    Q_INVOKABLE QVariantList planProviders() const;
+    /// Plans a new environment from `request` ({answers, provider, preset, resources: {cpu, memoryMiB, diskGiB}, name})
+    /// against what the service reported and this computer's size. Returns the plan as data, with `visible`: the
+    /// questions each UI mode shows. The same request gives the same plan in every mode.
+    Q_INVOKABLE QVariantMap plan(const QVariantMap &request) const;
+    /// Creates what a ready plan describes, through the same operations as the forms. `input` holds what the plan does not:
+    /// {name, image, installer, folders: [{path, readOnly}]}. Returns an empty string, or why nothing was sent.
+    Q_INVOKABLE QString createFromPlan(const QVariantMap &request, const QVariantMap &input);
     QVariantList imageCatalog() const;
     QVariantMap hostReserve() const;
     QVariantMap enrollment() const { return m_enrollment; }

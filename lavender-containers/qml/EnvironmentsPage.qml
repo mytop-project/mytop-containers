@@ -17,6 +17,8 @@ ColumnLayout {
     signal settingsRequested()
     /// An image to start the next Create from (Templates and images); cleared when Create closes.
     property string createImage: ""
+    /// Advanced asked for the full container or VM form instead of the decision flow.
+    property bool fullForm: false
     /// Whether the create page is showing instead of the list.
     property bool creating: false
     /// Open the create page on the build's progress or result instead of its first step.
@@ -227,14 +229,30 @@ ColumnLayout {
             }
         }
 
-        // Built only while it is open, so the host is not probed for VM capabilities until someone asks to create one.
+        // Built only while it is open, so the host is not probed until someone asks to create one. New environments are planned
+        // by the decision flow (tracker #1016 section 3); the step-by-step forms remain for a build's progress and for Advanced's
+        // "Every setting".
         Loader {
             active: environmentPage.creating
-            sourceComponent: CreateEnvironmentPage {
+            sourceComponent: environmentPage.showBuild || environmentPage.fullForm ? fullCreate : planCreate
+        }
+        Component {
+            id: planCreate
+            PlanCreatePage {
+                manager: environmentPage.manager
+                initialImage: environmentPage.createImage
+                onClosed: { environmentPage.creating = false; environmentPage.createImage = "" }
+                onFullFormRequested: environmentPage.fullForm = true
+                onSettingsRequested: environmentPage.settingsRequested()
+            }
+        }
+        Component {
+            id: fullCreate
+            CreateEnvironmentPage {
                 manager: environmentPage.manager
                 initialImage: environmentPage.createImage
                 Component.onCompleted: if (environmentPage.showBuild) mode = "progress"
-                onClosed: { environmentPage.creating = false; environmentPage.createImage = "" }
+                onClosed: { environmentPage.creating = false; environmentPage.fullForm = false; environmentPage.createImage = "" }
                 onEnrollRequested: listView.picking = true
             }
         }
