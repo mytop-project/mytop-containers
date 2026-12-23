@@ -24,9 +24,10 @@ int main(int argc, char **argv)
     app.setDesktopFileName(QStringLiteral("mytop-containers"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("rainbow-environment-manager")));
 
-    static const QStringList pages{QStringLiteral("environments"), QStringLiteral("templates"), QStringLiteral("services"), QStringLiteral("devices"),
-                                   QStringLiteral("policy"), QStringLiteral("defaults"), QStringLiteral("updates"), QStringLiteral("backups"),
-                                   QStringLiteral("activity"), QStringLiteral("providers")};
+    // The pages, and the ids of the earlier ten-page window, which still open the page that took their place.
+    static const QStringList pages{QStringLiteral("environments"), QStringLiteral("templates"), QStringLiteral("activity"), QStringLiteral("settings")};
+    static const QStringList earlierPages{QStringLiteral("services"), QStringLiteral("devices"), QStringLiteral("policy"), QStringLiteral("defaults"),
+                                          QStringLiteral("updates"), QStringLiteral("backups"), QStringLiteral("providers")};
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Manage environments: containers, virtual machines and the services they share."));
     parser.addHelpOption();
@@ -36,7 +37,7 @@ int main(int argc, char **argv)
     const QCommandLineOption createOption(QStringLiteral("create"), QStringLiteral("Open the create flow."));
     parser.addOptions({pageOption, environmentOption, sectionOption, createOption});
     if (!parser.parse(app.arguments()) || !parser.positionalArguments().isEmpty()
-        || (parser.isSet(pageOption) && !pages.contains(parser.value(pageOption)))
+        || (parser.isSet(pageOption) && !pages.contains(parser.value(pageOption)) && !earlierPages.contains(parser.value(pageOption)))
         || (parser.isSet(sectionOption) && !parser.isSet(environmentOption))) {
         QTextStream(stderr) << parser.helpText();
         return 2;

@@ -1,4 +1,5 @@
 #include "ContainersController.h"
+#include "RainbowEnvironmentPlan.h"
 
 #include <QClipboard>
 #include <QRandomGenerator>
@@ -17,6 +18,44 @@
 #include <QStorageInfo>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QSettings>
+
+// The Environment Manager's settings file, also when the Settings module hosts the views.
+static QSettings managerSettings()
+{
+    return QSettings(QStringLiteral("Onii Mediaworks"), QStringLiteral("rainbow-environment-manager"));
+}
+
+QString ContainersController::uiMode() const
+{
+    const QString stored = managerSettings().value(QStringLiteral("ui/mode")).toString();
+    return RainbowPlan::uiModeFromName(stored) ? stored : QStringLiteral("simple");
+}
+
+void ContainersController::setUiMode(const QString &mode)
+{
+    if (!RainbowPlan::uiModeFromName(mode) || mode == uiMode()) return;
+    QSettings settings(QStringLiteral("Onii Mediaworks"), QStringLiteral("rainbow-environment-manager"));
+    settings.setValue(QStringLiteral("ui/mode"), mode);
+    settings.sync();
+    Q_EMIT uiModeChanged();
+}
+
+QVariantList ContainersController::imageCatalog() const
+{
+    QVariantList list;
+    for (const RainbowPlan::ImageEntry &image : RainbowPlan::Contract::builtin().images()) {
+        list.append(QVariantMap{{QStringLiteral("id"), image.id}, {QStringLiteral("name"), image.name}, {QStringLiteral("note"), image.note},
+                                {QStringLiteral("ref"), image.ref}, {QStringLiteral("os"), image.os}, {QStringLiteral("family"), image.family},
+                                {QStringLiteral("isDefault"), image.isDefault}});
+    }
+    return list;
+}
+
+QVariantMap ContainersController::hostReserve() const
+{
+    return RainbowPlan::Contract::builtin().hostReserve().toVariantMap();
+}
 
 ContainersController::ContainersController(QObject *parent)
     : QObject(parent)

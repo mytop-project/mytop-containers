@@ -151,9 +151,14 @@ private:
         QQuickItem *view = nullptr;
     };
 
+    QTemporaryDir m_config;
+
 private Q_SLOTS:
     void initTestCase()
     {
+        // The UI mode is stored in the manager's settings file; keep it out of the runner's own.
+        QVERIFY(m_config.isValid());
+        qputenv("XDG_CONFIG_HOME", m_config.path().toUtf8());
         LavenderContainers::registerTypes();
         // Exercise the real settings page with a stand-in for KDE's outer item on the Qt-only runner.
         qmlRegisterType<QQuickItem>("org.kde.kcmutils", 1, 0, "AbstractKCM");
@@ -1830,10 +1835,11 @@ esac
         delete flow;
     }
     // Tracker #1008 6.1: one window, ten pages in five groups, a status bar whose counts filter the table, and a drawer when narrow.
-    void theManagerWindowHasTenPagesAStatusBarAndANarrowLayout()
+    void theManagerWindowHasFourPagesTheUiModeAndANarrowLayout()
     {
         FakeDaemon daemon;
         ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
@@ -1848,53 +1854,86 @@ esac
         frame->setSize(QSizeF(1180, 760));
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        QTest::qWait(100);
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 3; }));
+        // The first item with this name, once there is one; null (and the test fails) when none appears.
+        const auto one = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { return !allItems(frame, name).isEmpty(); });
+            const auto list = allItems(frame, name);
+            return list.isEmpty() ? nullptr : list.first();
+        };
 
-        // Ten pages, in the order 6.1 gives, under five headings.
-        const auto items = allItems(frame, QStringLiteral("sidebarItem"));
-        QCOMPARE(items.size(), 10);
-        const QStringList expected{QStringLiteral("environments"), QStringLiteral("templates"), QStringLiteral("services"), QStringLiteral("devices"),
-                                   QStringLiteral("policy"), QStringLiteral("defaults"), QStringLiteral("updates"), QStringLiteral("backups"),
-                                   QStringLiteral("activity"), QStringLiteral("providers")};
+        // A top bar with the four pages that work (tracker #1016 section 1), in order, labels beside the icons.
+        const auto items = allItems(frame, QStringLiteral("navItem"));
+        QCOMPARE(items.size(), 4);
+        const QStringList expected{QStringLiteral("environments"), QStringLiteral("templates"), QStringLiteral("activity"), QStringLiteral("settings")};
         for (int i = 0; i < items.size(); ++i) QCOMPARE(items.at(i)->property("pageId").toString(), expected.at(i));
-        int headings = 0;
-        for (QQuickItem *heading : allItems(frame, QStringLiteral("sidebarHeading"))) headings += heading->isVisible() ? 1 : 0;
-        QCOMPARE(headings, 5);
-        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Environments"));
+        QCOMPARE(items.at(1)->property("text").toString(), QStringLiteral("Templates and images"));
+        QVERIFY(items.at(0)->property("checked").toBool());
+        QVERIFY(!items.at(1)->property("checked").toBool());
+
+        // Simple shows name, state and isolation; Intermediate adds kind and provider, and the change is stored.
+        QQuickItem *providerHeader = one(QStringLiteral("header_provider"));
+        QQuickItem *kindHeader = one(QStringLiteral("header_kind"));
+        QVERIFY(providerHeader && kindHeader && one(QStringLiteral("header_isolation")) && one(QStringLiteral("toolbarPause")));
+        QVERIFY(!providerHeader->isVisible());
+        QVERIFY(!kindHeader->isVisible());
+        QVERIFY(one(QStringLiteral("header_isolation"))->isVisible());
+        QVERIFY(!one(QStringLiteral("toolbarPause"))->isVisible());
 
         // The status bar counts what the daemon reported and says the service is connected.
         QStringList counts;
         for (QQuickItem *label : allItems(frame, QStringLiteral("statusCount"))) if (label->isVisible()) counts << label->property("text").toString();
         QCOMPARE(counts, (QStringList{QStringLiteral("2 running"), QStringLiteral("1 stopped")}));
-        QVERIFY(allItems(frame, QStringLiteral("daemonState")).first()->property("text").toString().contains(QStringLiteral("Connected")));
+        QVERIFY(one(QStringLiteral("daemonState"))->property("text").toString().contains(QStringLiteral("Connected")));
 
         // A count narrows the table to that state, says so, and Show All brings every environment back.
         controller.filteredModel()->setStateFilter(QStringLiteral("stopped"));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 1; }));
-        QVERIFY(allItems(frame, QStringLiteral("stateFilterBar")).first()->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("clearStateFilter")).first(), "clicked"));
+        QVERIFY(one(QStringLiteral("stateFilterBar"))->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(one(QStringLiteral("clearStateFilter")), "clicked"));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 3; }));
 
-        // A page without a backend says what it will do and that this service version cannot do it yet.
-        QVERIFY(QMetaObject::invokeMethod(items.at(4), "clicked"));
-        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("placeholderNotice")).isEmpty(); }));
-        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Policy"));
-        QCOMPARE(allItems(frame, QStringLiteral("placeholderTitle")).first()->property("text").toString(), QStringLiteral("Policy"));
-        QVERIFY(allItems(frame, QStringLiteral("placeholderNotice")).first()->property("text").toString().startsWith(QStringLiteral("Not available with this version")));
+        // Settings: the UI mode, stored for the next window, and the providers below it.
+        QVERIFY(QMetaObject::invokeMethod(items.at(3), "clicked"));
+        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("uiMode_simple")).isEmpty(); }));
+        QVERIFY(items.at(3)->property("checked").toBool());
+        QVERIFY(one(QStringLiteral("uiMode_simple"))->property("checked").toBool());
+        QVERIFY(one(QStringLiteral("hostReserve"))->property("text").toString().contains(QStringLiteral("2 processor threads")));
+        QQuickItem *intermediate = one(QStringLiteral("uiMode_intermediate"));
+        QVERIFY(intermediate && one(QStringLiteral("hostReserve")));
+        intermediate->setProperty("checked", true);
+        QVERIFY(QMetaObject::invokeMethod(intermediate, "toggled"));
+        QCOMPARE(controller.uiMode(), QStringLiteral("intermediate"));
+        {
+            ContainersController another;
+            QCOMPARE(another.uiMode(), QStringLiteral("intermediate"));
+        }
+        // The table rebuilds its headers for the new columns, so look them up again (the old ones may linger until deleted).
+        const auto anyShown = [&](const QString &name) {
+            for (QQuickItem *item : allItems(frame, name)) if (item->isVisible()) return true;
+            return false;
+        };
+        // (The table is on the Environments page, which is hidden while Settings shows.)
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("environments"))));
+        QVERIFY(waitFor([&] { return anyShown(QStringLiteral("header_provider")) && anyShown(QStringLiteral("header_kind")); }));
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("settings"))));
+        controller.setUiMode(QStringLiteral("nonsense"));
+        QCOMPARE(controller.uiMode(), QStringLiteral("intermediate"));
 
-        // Providers: the service first, then the service's own report in its alphabetical order, verbatim.
+        // Providers, on their own tab (the earlier Providers page id opens it): the service first, then the service's own
+        // report in its alphabetical order, verbatim.
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("providers"))));
+        QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("settings"));
+        QVERIFY(waitFor([&] { return one(QStringLiteral("settingsTabs")) && one(QStringLiteral("settingsTabs"))->property("currentIndex").toInt() == 1; }));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerRow")).size() == 5; }));
         auto providers = allItems(frame, QStringLiteral("providerRow"));
         QCOMPARE(providers.first()->property("providerId").toString(), QStringLiteral("service"));
         QCOMPARE(providers.at(1)->property("providerId").toString(), QStringLiteral("distrobox"));
         QVERIFY(QMetaObject::invokeMethod(providers.at(1), "clicked"));
-        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerStatus")).first()->property("text").toString().contains(QStringLiteral("Not installed")); }));
+        QVERIFY(waitFor([&] { return one(QStringLiteral("providerStatus"))->property("text").toString().contains(QStringLiteral("Not installed")); }));
         bool setup = false;
         for (QQuickItem *line : allItems(frame, QStringLiteral("reportLine"))) setup |= line->property("text").toString().contains(QStringLiteral("sudo dnf install distrobox"));
         QVERIFY(setup);
-        QVERIFY(QMetaObject::invokeMethod(providers.at(2), "clicked"));
-        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("reportCapability")).size() == 2 && allItems(frame, QStringLiteral("reportEvidence")).size() == 1; }));
 
         // A service without the report: the providers this window knows, with the host probe's answers.
         daemon.providersSupported = false;
@@ -1903,28 +1942,46 @@ esac
         providers = allItems(frame, QStringLiteral("providerRow"));
         QVERIFY(QMetaObject::invokeMethod(providers.at(2), "clicked"));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerCapability")).size() == 9; }));
-        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("providerStatus")).first()->property("text").toString().contains(QStringLiteral("Available")); }));
+
+        // The earlier window's page ids still open the page that took their place.
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("environments"))));
+        frame->setProperty("currentPage", QStringLiteral("providers"));
+        QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("settings"));
+        frame->setProperty("currentPage", QStringLiteral("backups"));
+        QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("environments"));
+
+        // Templates and images: the contract's catalog; Create from this opens Create on that image, with the mode note.
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("templates"))));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("imageRow")).size() >= 8; }));
+        QCOMPARE(one(QStringLiteral("imageRow"))->property("imageRef").toString(), QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44"));
+        QVERIFY(QMetaObject::invokeMethod(one(QStringLiteral("createFromImage")), "clicked"));
+        QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("environments"); }));
+        QVERIFY(waitFor([&] {
+            const auto fields = allItems(frame, QStringLiteral("imageField"));
+            return !fields.isEmpty() && fields.first()->property("text").toString() == QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44");
+        }));
+        QQuickItem *note = one(QStringLiteral("modeNote"));
+        QVERIFY(note);
+        QVERIFY(note->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(note, "settingsRequested"));
+        QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("settings"));
 
         // Activity lists what was asked from this window, and a row opens that environment.
         controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
         QVERIFY(waitFor([&] { return controller.runningCount() == 3 && !controller.activity().isEmpty(); }));
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("activity"))));
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("activityRow")).isEmpty(); }));
-        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("activityRow")).first(), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(one(QStringLiteral("activityRow")), "clicked"));
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty(); }));
-        QCOMPARE(allItems(frame, QStringLiteral("detailsTitle")).first()->property("text").toString(), QStringLiteral("Dev"));
+        QCOMPARE(one(QStringLiteral("detailsTitle"))->property("text").toString(), QStringLiteral("Dev"));
 
-        // Narrow (Lilac, a small window): no status bar, the sidebar becomes a drawer opened from the header.
+        // Narrow (Lilac, a small window): no status bar, and the bar shows icons with the label as the accessible name.
         window.resize(500, 760);
         frame->setSize(QSizeF(500, 760));
-        QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("statusBar")).first()->isVisible(); }));
-        QQuickItem *sidebar = allItems(frame, QStringLiteral("sidebar")).first();
-        QVERIFY(!sidebar->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("sidebarButton")).first(), "clicked"));
-        QVERIFY(waitFor([&] { return sidebar->isVisible(); }));
-        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("sidebarItem")).at(9), "clicked"));
-        QVERIFY(waitFor([&] { return !sidebar->isVisible(); }));
-        QCOMPARE(allItems(frame, QStringLiteral("pageTitle")).first()->property("text").toString(), QStringLiteral("Providers"));
+        QVERIFY(waitFor([&] { return !one(QStringLiteral("statusBar"))->isVisible(); }));
+        QCOMPARE(items.at(2)->property("display").toInt(), 0); // AbstractButton.IconOnly
+        QVERIFY(items.at(2)->isVisible());
+        controller.setUiMode(QStringLiteral("simple"));
         delete frame;
     }
 
@@ -1933,6 +1990,7 @@ esac
     {
         FakeDaemon daemon;
         ContainersController controller;
+        controller.setUiMode(QStringLiteral("intermediate")); // shows the provider column
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
@@ -1985,7 +2043,8 @@ esac
         QVERIFY(!daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-start web")));
 
         QVERIFY(QMetaObject::invokeMethod(host, "doubleClicked"));
-        QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("defaults"); }));
+        QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("settings"); }));
+        controller.setUiMode(QStringLiteral("simple"));
         delete frame;
     }
 

@@ -17,7 +17,9 @@ from PIL import ImageGrab, ImageStat
 out = Path("evidence")
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
 width, height = map(int, sys.argv[1].split("x"))
-pages = "Environments Templates Services Devices Policy Defaults Updates Backups Activity Providers".split()
+# The top navigation of tracker #1016, with a piece of text only that page shows.
+pages = [("Environments", "No environments enrolled yet"), ("Templates and images", "Fedora Toolbox"),
+         ("Activity", "No activity yet"), ("Settings", "UI mode")]
 desktop = Gio.DesktopAppInfo.new("mytop-containers.desktop")
 binary = desktop.get_executable()
 if binary != "/usr/bin/rainbow-environment-manager":
@@ -187,16 +189,16 @@ check(any("New environment" in n["name"] and n["enabled"] for n in empty), "crea
 scheme("BreezeDark")
 _, dark = capture("empty-dark", "No environments enrolled yet")
 check(light - dark > 40, "live Breeze palette change in same process")
-key("ctrl+b")
-capture("sidebar", "Templates" if width == 360 else "Expand Sidebar")
-key("ctrl+b")
-for i, title in enumerate(pages, 1):
-    key("alt+" + str(i % 10))
-    rows, _ = capture(title.lower(), title)
-    check(any(n["name"] == title and n["role"] in ("label", "static", "static text")
-              and n["box"][1] < 80 and n["box"][0] > (200 if width > 760 else 0)
-              for n in rows), "page heading " + title)
-    if title == "Providers":
+for i, (title, marker) in enumerate(pages, 1):
+    key("alt+" + str(i))
+    rows, _ = capture(title.lower().replace(" ", "-"), marker)
+    check(any(n["name"] == title and n["role"] in ("page tab", "push button", "toggle button")
+              and n["box"][1] < 80 for n in rows), "navigation button " + title)
+    if title == "Settings":
+        for mode in ("Simple", "Intermediate", "Advanced"):
+            check(any(n["name"] == mode and n["role"] == "radio button" for n in rows), "UI mode " + mode)
+        click([n for n in rows if n["role"] == "page tab"], "Providers")
+        rows, _ = capture("settings-providers", "Environment service")
         for provider in ("Podman (rootless)", "libvirt and QEMU (user session)", "Distrobox"):
             check(any(provider in n["name"] for n in rows), "provider " + provider)
         check(not any(n["name"].endswith(" Available") for n in rows), "no invented capability")

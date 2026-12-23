@@ -1,7 +1,8 @@
 # rainbow-environment-plan: the shared plan, capability and validation model (tracker #1016 section 6). Qt Core only.
 # Static for now, linked into the manager; it moves to its own repository and package when one exists for it.
+# Everything here, the generated resource objects included, goes into a shared library, so all of it is position independent.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_library(rainbow-environment-plan STATIC src/Contract.cpp src/Planner.cpp src/RainbowEnvironmentPlan.h)
-set_target_properties(rainbow-environment-plan PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(rainbow-environment-plan PUBLIC src)
 target_link_libraries(rainbow-environment-plan PUBLIC Qt6::Core)
 qt_add_resources(rainbow-environment-plan rainbow_environment_plan_contract

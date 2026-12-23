@@ -13,6 +13,10 @@ ColumnLayout {
     property string startSection: ""
     /// The table's "This computer" row asked for its settings: the window shows Defaults.
     signal hostSettingsRequested()
+    /// The UI mode note asked for Settings.
+    signal settingsRequested()
+    /// An image to start the next Create from (Templates and images); cleared when Create closes.
+    property string createImage: ""
     /// Whether the create page is showing instead of the list.
     property bool creating: false
     /// Open the create page on the build's progress or result instead of its first step.
@@ -228,8 +232,9 @@ ColumnLayout {
             active: environmentPage.creating
             sourceComponent: CreateEnvironmentPage {
                 manager: environmentPage.manager
+                initialImage: environmentPage.createImage
                 Component.onCompleted: if (environmentPage.showBuild) mode = "progress"
-                onClosed: environmentPage.creating = false
+                onClosed: { environmentPage.creating = false; environmentPage.createImage = "" }
                 onEnrollRequested: listView.picking = true
             }
         }
@@ -244,5 +249,13 @@ ColumnLayout {
                 onClosed: environmentPage.detailId = ""
             }
         }
+    }
+
+    // The UI mode pointer, at the foot of Create and of an environment's page (tracker #1016 section 2).
+    ModeNote {
+        Layout.fillWidth: true
+        Layout.margins: LavenderPalette.spacing
+        visible: environmentPage.framed && (environmentPage.creating || environmentPage.detailId.length > 0)
+        onSettingsRequested: environmentPage.settingsRequested()
     }
 }

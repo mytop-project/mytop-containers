@@ -40,6 +40,17 @@ Rectangle {
         { key: "network", title: "Network", weight: 2, hideable: true, shown: false, sorts: false },
         { key: "group", title: "Group", weight: 2, hideable: true, shown: false, sorts: true }
     ]
+    /// The columns a UI mode starts with (tracker #1016 section 1): Simple shows name, state and isolation; the others add kind
+    /// and provider. The Columns menu still changes them until the mode changes again.
+    readonly property string uiMode: controller ? controller.uiMode : "simple"
+    onUiModeChanged: applyModeColumns()
+    Component.onCompleted: applyModeColumns()
+    function applyModeColumns() {
+        const more = uiMode !== "simple"
+        const next = columns.map(c => Object.assign({}, c))
+        for (const c of next) if (c.key === "environmentKind" || c.key === "provider") c.shown = more
+        columns = next
+    }
     function shown(key) {
         for (const c of columns) if (c.key === key) return c.shown
         return false

@@ -84,9 +84,9 @@ maps = Path(f"/proc/{pid}/maps").read_text()
 assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainersplugin.so" in maps
 assert "/usr/lib/lavender/lib64/liblavendercontainers.so" in maps
 xdo("windowfocus", "--sync", window)
-# Focus goes sidebar, page header, then the page (tracker #1008 6.15). The page opens on Create environment; the enrollment
-# route is the next control.
-xdo("key", "Tab", "Tab", "Tab", "Tab", "space")
+# Focus goes through the four navigation buttons, then the page (tracker #1016 section 1). The page opens on Create
+# environment; the enrollment route is the next control.
+xdo("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "space")
 capture("02-providers")
 xdo("key", "Tab", "space")
 capture("03-discovery")

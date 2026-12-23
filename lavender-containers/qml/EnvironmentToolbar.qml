@@ -9,6 +9,8 @@ ColumnLayout {
     id: bar
 
     property var controller
+    /// Simple mode keeps the rarer actions under More (tracker #1016 section 1).
+    readonly property bool simple: !controller || controller.uiMode === "simple"
     /// The workload id selected in the table; empty when nothing is.
     property string selectedId: ""
     /// Every selected environment. With more than one, Start, Shut Down and Pause act on each one that can.
@@ -137,7 +139,7 @@ ColumnLayout {
             objectName: "toolbarPause"
             text: "Pause"
             icon.name: "media-playback-pause"
-            visible: !bar.allPaused
+            visible: !bar.allPaused && !bar.simple
             enabled: bar.canPauseAny
             ToolTip.visible: hovered
             ToolTip.text: enabled ? "Pause (Ctrl+P)" : bar.why(false, "Only a running environment that supports it can be paused.")
@@ -210,6 +212,14 @@ ColumnLayout {
                 id: moreMenu
                 y: moreButton.height
                 MenuItem { objectName: "menuIsolation"; text: "What it can reach"; onTriggered: bar.isolationRequested(bar.selectedId) }
+                MenuItem {
+                    objectName: "menuPause"
+                    visible: bar.simple && !bar.allPaused
+                    height: visible ? implicitHeight : 0
+                    text: "Pause"
+                    enabled: bar.canPauseAny
+                    onTriggered: bar.performAll("canPause", "pause")
+                }
                 MenuItem { objectName: "menuForce"; text: "Force stop…"; enabled: bar.has && bar.env.canForceStop; onTriggered: bar.confirming = "force" }
                 MenuSeparator {}
                 MenuItem { objectName: "menuRemove"; text: "Remove from list…"; onTriggered: bar.confirming = "remove" }

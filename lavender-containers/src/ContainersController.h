@@ -55,7 +55,19 @@ class ContainersController : public QObject
     /// The service's `providers` report (tracker #1008 9.2, #994 3.1): {loaded, supported, providers: [records], error}.
     /// `supported` is false when this version of the service has no such operation.
     Q_PROPERTY(QVariantMap providers READ providers NOTIFY providersChanged)
+    /// The global UI mode (tracker #1016 section 2): "simple" (default), "intermediate" or "advanced". Stored as `ui/mode` in the
+    /// Environment Manager's settings, so the window and the Settings module share it. It changes what is shown and asked,
+    /// never an environment.
+    Q_PROPERTY(QString uiMode READ uiMode WRITE setUiMode NOTIFY uiModeChanged)
+    /// The base images the plan contract lists: [{id, name, note, ref, os, family, isDefault}].
+    Q_PROPERTY(QVariantList imageCatalog READ imageCatalog CONSTANT)
+    /// What the size presets keep back for this computer: {threads, memoryPercent, memoryMinMiB, diskGiB}.
+    Q_PROPERTY(QVariantMap hostReserve READ hostReserve CONSTANT)
 public:
+    QString uiMode() const;
+    void setUiMode(const QString &mode);
+    QVariantList imageCatalog() const;
+    QVariantMap hostReserve() const;
     QVariantMap enrollment() const { return m_enrollment; }
     Q_INVOKABLE void discoverExisting(const QString &backend);
     Q_INVOKABLE void enrollExisting(const QString &instance);
@@ -197,6 +209,7 @@ Q_SIGNALS:
     void applicationDirsChanged();
     void validationChanged();
     void notification(const QString &title, const QString &body, bool isError);
+    void uiModeChanged();
 
 private:
     void logActivity(const QString &id, const QString &text, bool isError);

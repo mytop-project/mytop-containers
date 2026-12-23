@@ -23,6 +23,7 @@ add_library(lavendercontainers SHARED
 )
 target_include_directories(lavendercontainers PUBLIC src)
 target_link_libraries(lavendercontainers PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(lavendercontainers PRIVATE rainbow-environment-plan)
 qt_add_resources(lavendercontainers lavendercontainers_qml
     PREFIX "/Lavender/Containers"
     BASE qml
@@ -44,8 +45,10 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/PlainComboBox.qml
         qml/LavenderCheckBox.qml
         qml/ManagerWindow.qml
-        qml/ManagerSidebar.qml
-        qml/PlaceholderPage.qml
+        qml/ManagerNavBar.qml
+        qml/ModeNote.qml
+        qml/TemplatesPage.qml
+        qml/SettingsPage.qml
         qml/ActivityPage.qml
         qml/ProvidersPage.qml
         qml/TrayPopup.qml

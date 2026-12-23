@@ -16,6 +16,8 @@ Rectangle {
     property string mode: "start"
     /// Whether the container is made by Distrobox (the service's Distrobox provider, tracker #994) instead of plain Podman.
     property bool viaDistrobox: false
+    /// An image to start from (Templates and images): opens the steps on a container with this base filled in.
+    property string initialImage: ""
     /// The service's providers report says Distrobox can create boxes here.
     readonly property bool distroboxAvailable: !!manager.providers.providers
                                                && manager.providers.providers.some(p => p.id === "distrobox" && String(p.status).toUpperCase() === "AVAILABLE")
@@ -90,6 +92,16 @@ Rectangle {
         const m = Math.floor(seconds / 60)
         const s = seconds % 60
         return m + ":" + (s < 10 ? "0" : "") + s
+    }
+
+    onEngineChanged: if (engine && !isVm && initialImage.length > 0 && engine.imageText.length === 0) engine.imageText = initialImage
+    function startFromImage() {
+        mode = "steps"
+        chooseIntent(intents[0])
+        Qt.callLater(function() {
+            if (flow.engine) flow.engine.imageText = flow.initialImage
+            flow.stepIndex = 1
+        })
     }
 
     function chooseIntent(it) {
@@ -185,7 +197,11 @@ Rectangle {
         return lines
     }
 
-    Component.onCompleted: { if (manager.creating) mode = "progress"; manager.loadProviders() }
+    Component.onCompleted: {
+        if (manager.creating) mode = "progress"
+        else if (initialImage.length > 0) startFromImage()
+        manager.loadProviders()
+    }
 
     Connections {
         target: flow.manager
