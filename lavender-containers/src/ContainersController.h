@@ -77,6 +77,9 @@ public:
     /// Creates what a ready plan describes, through the same operations as the forms. `input` holds what the plan does not:
     /// {name, image, installer, folders: [{path, readOnly}]}. Returns an empty string, or why nothing was sent.
     Q_INVOKABLE QString createFromPlan(const QVariantMap &request, const QVariantMap &input);
+    /// The panels an environment of this kind has in a UI mode (tracker #1016 section 5), in order:
+    /// [{id, title, available, missing: [capabilities], provider, providerName}].
+    Q_INVOKABLE QVariantList panelsFor(const QString &kind, const QString &mode) const;
     QVariantList imageCatalog() const;
     QVariantMap hostReserve() const;
     QVariantMap enrollment() const { return m_enrollment; }

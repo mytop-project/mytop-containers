@@ -161,6 +161,23 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     return QString();
 }
 
+QVariantList ContainersController::panelsFor(const QString &kind, const QString &mode) const
+{
+    const QString provider = kind == QLatin1String("LIBVIRT_QEMU_SESSION") ? QStringLiteral("libvirt-session")
+                           : kind == QLatin1String("INTEGRATED_CONTAINER") ? QStringLiteral("distrobox")
+                           : QStringLiteral("podman-user");
+    const RainbowPlan::Contract &contract = RainbowPlan::Contract::builtin();
+    const RainbowPlan::ProviderDescriptor *descriptor = contract.provider(provider);
+    const RainbowPlan::Planner planner;
+    QVariantList list;
+    for (const RainbowPlan::PanelState &state : planner.panels(provider, RainbowPlan::uiModeFromName(mode).value_or(RainbowPlan::UiMode::Simple))) {
+        list.append(QVariantMap{{QStringLiteral("id"), state.panel.id}, {QStringLiteral("title"), state.panel.title},
+                                {QStringLiteral("available"), state.available}, {QStringLiteral("missing"), state.missing},
+                                {QStringLiteral("provider"), provider}, {QStringLiteral("providerName"), descriptor ? descriptor->name : provider}});
+    }
+    return list;
+}
+
 ContainersController::ContainersController(QObject *parent)
     : QObject(parent)
 {
