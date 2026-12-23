@@ -25,17 +25,35 @@ Rectangle {
                                 : detail.workloadState === "paused" || detail.workloadState === "suspended" ? LavenderPalette.caution
                                 : detail.workloadState === "crashed" ? LavenderPalette.danger : LavenderPalette.textMuted
 
-    /// The sections (tracker #1008 6.3), in the design's order, as far as this version of the service reports them.
-    /// Resources, Devices, Services, Storage and Snapshots, and Policy follow once the service has their operations.
-    readonly property var sections: [
-        { key: "overview", title: "Overview", tab: "overviewTab" },
-        { key: "general", title: "General", tab: "generalTab" },
-        { key: "apps", title: "Apps", tab: "applicationsTab", aliases: ["applications"] },
-        { key: "network", title: "Network", tab: "networkTab" },
-        { key: "isolation", title: "Isolation", tab: "reachTab", aliases: ["reach"] },
-        { key: "activity", title: "Activity", tab: "activityTab" },
-        { key: "advanced", title: "Advanced", tab: "advancedTab" }
-    ]
+    /// The sections come from the panel registry (tracker #1016 section 5): what the provider can do, in this UI mode, as far as
+    /// this window has a view for it. `content` is the view's place in the stack below. A panel without a view yet is listed in
+    /// Advanced only, greyed out, with the reason.
+    readonly property var views: ({ overview: 0, general: 1, applications: 2, network: 3, isolation: 4, activity: 5, details: 6 })
+    readonly property var tabNames: ({ overview: "overviewTab", general: "generalTab", applications: "applicationsTab", network: "networkTab",
+                                       isolation: "reachTab", activity: "activityTab", details: "advancedTab" })
+    readonly property string uiMode: manager.uiMode
+    /// The section asked for opens once the environment is known, since its sections depend on its provider.
+    property bool sectionApplied: false
+    function applySection() {
+        if (sectionApplied || sections.length === 0) return
+        sectionApplied = true
+        const index = sections.findIndex(s => s.enabled && (s.key === section || (s.aliases || []).indexOf(section) >= 0))
+        if (index >= 0) tabs.currentIndex = index
+    }
+    onSectionsChanged: applySection()
+    readonly property var sections: {
+        if (!known) return []
+        const list = []
+        for (const p of manager.panelsFor(detail.kind, uiMode)) {
+            const content = views[p.id]
+            const works = p.available && content !== undefined
+            if (!works && uiMode !== "advanced") continue
+            list.push({ key: p.id, title: p.title, tab: tabNames[p.id] || ("panel_" + p.id), content: works ? content : -1, enabled: works,
+                        why: works ? "" : (!p.available ? p.providerName + " does not offer this." : unsupported),
+                        aliases: p.id === "applications" ? ["apps"] : p.id === "isolation" ? ["reach"] : p.id === "details" ? ["advanced"] : [] })
+        }
+        return list
+    }
     readonly property string isolationGlyph: !known ? "" : detail.isolation === "separate" ? "■" : detail.isolation === "contained" ? "◧"
                                            : detail.isolation === "integrated" ? "⧉" : detail.isolation === "administrator" ? "⚠" : "⬚"
     readonly property string unsupported: "Not available with this version of the environment service."
@@ -53,8 +71,7 @@ Rectangle {
     }
     Component.onCompleted: {
         page.manager.loadIsolation(workloadId)
-        const index = page.sections.findIndex(s => s.key === section || (s.aliases || []).indexOf(section) >= 0)
-        if (index >= 0) tabs.currentIndex = index
+        applySection()
     }
 
     // The same plain-language reach lines the Network and reach tab shows, kept out of sight for the Overview to quote.
@@ -108,8 +125,12 @@ Rectangle {
             activeFocusOnTab: true
             Accessible.role: Accessible.List
             Accessible.name: "Sections"
-            Keys.onUpPressed: currentIndex = Math.max(0, currentIndex - 1)
-            Keys.onDownPressed: currentIndex = Math.min(page.sections.length - 1, currentIndex + 1)
+            // Up and Down skip what is greyed out.
+            function step(by) {
+                for (let i = currentIndex + by; i >= 0 && i < page.sections.length; i += by) if (page.sections[i].enabled) { currentIndex = i; return }
+            }
+            Keys.onUpPressed: step(-1)
+            Keys.onDownPressed: step(1)
             Repeater {
                 model: page.sections
                 ItemDelegate {
@@ -119,8 +140,12 @@ Rectangle {
                     width: tabs.width
                     focusPolicy: Qt.NoFocus
                     highlighted: tabs.currentIndex === index
+                    enabled: modelData.enabled
                     text: modelData.title
                     Accessible.name: modelData.title
+                    Accessible.description: modelData.why
+                    ToolTip.visible: hovered && !enabled
+                    ToolTip.text: modelData.why
                     onClicked: tabs.currentIndex = index
                     contentItem: Label {
                         text: parent.text
@@ -140,7 +165,7 @@ Rectangle {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: tabs.currentIndex
+            currentIndex: page.sections[tabs.currentIndex] ? Math.max(0, page.sections[tabs.currentIndex].content) : 0
 
             // Overview
             ScrollView {
@@ -316,7 +341,7 @@ Rectangle {
                         color: LavenderPalette.textMuted
                         text: "Choosing the network source and firewall rules is " + page.unsupported.charAt(0).toLowerCase() + page.unsupported.slice(1) + " What this environment can reach is under Isolation."
                     }
-                    Button { text: "Show Isolation"; onClicked: tabs.currentIndex = 4 }
+                    Button { text: "Show Isolation"; onClicked: tabs.currentIndex = Math.max(0, page.sections.findIndex(s => s.key === "isolation")) }
                 }
             }
 

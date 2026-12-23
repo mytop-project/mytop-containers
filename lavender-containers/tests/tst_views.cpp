@@ -344,6 +344,7 @@ esac
     {
         FakeDaemon daemon;
         ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
         controller.setSocketPath(daemon.socketPath());
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
@@ -388,11 +389,26 @@ esac
         QVERIFY2(status.contains(QStringLiteral("Running")), qPrintable(status));
         QVERIFY(!allItems(page, QStringLiteral("overviewLine")).isEmpty());
         QVERIFY(!allItems(page, QStringLiteral("applicationsTab")).isEmpty());
-        // The sections of #1008 6.3 this version of the service supports, in the design's order.
-        QStringList sections;
-        for (const char *tab : {"overviewTab", "generalTab", "applicationsTab", "networkTab", "reachTab", "activityTab", "advancedTab"})
-            sections << QString::number(allItems(page, QLatin1String(tab)).size());
-        QCOMPARE(sections.join(QLatin1Char(',')), QStringLiteral("1,1,1,1,1,1,1"));
+        // The sections come from the panel registry for Podman in this mode (tracker #1016 section 5): Simple has no Network or
+        // Details, and nothing without a working view.
+        const auto sectionCounts = [&] {
+            QStringList sections;
+            for (const char *tab : {"overviewTab", "generalTab", "applicationsTab", "networkTab", "reachTab", "activityTab", "advancedTab"})
+                sections << QString::number(allItems(page, QLatin1String(tab)).size());
+            return sections.join(QLatin1Char(','));
+        };
+        QCOMPARE(sectionCounts(), QStringLiteral("1,1,1,0,1,1,0"));
+        QVERIFY(allItems(page, QStringLiteral("panel_resources")).isEmpty());
+        // Advanced adds them, and lists what has no view yet greyed out with the reason.
+        controller.setUiMode(QStringLiteral("advanced"));
+        QVERIFY(waitFor([&] { return sectionCounts() == QStringLiteral("1,1,1,1,1,1,1"); }));
+        QQuickItem *resources = allItems(page, QStringLiteral("panel_resources")).value(0);
+        QVERIFY(resources);
+        QVERIFY(!resources->isEnabled());
+        QQuickItem *devices = allItems(page, QStringLiteral("panel_devices")).value(0);
+        QVERIFY(devices && !devices->isEnabled());
+        controller.setUiMode(QStringLiteral("simple"));
+        QVERIFY(waitFor([&] { return sectionCounts() == QStringLiteral("1,1,1,0,1,1,0"); }));
         QVERIFY(!allItems(page, QStringLiteral("generalLine")).isEmpty());
         QVERIFY(allItems(page, QStringLiteral("detailsStatus")).first()->property("text").toString().contains(QStringLiteral("Contained")));
         QVERIFY(allItems(page, QStringLiteral("detailTerminal")).first()->isVisible());
@@ -2246,7 +2262,7 @@ esac
         controller.stopPolling();
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty()
                                      && allItems(frame, QStringLiteral("detailsTitle")).first()->property("text").toString() == QStringLiteral("Web"); }));
-        QCOMPARE(allItems(frame, QStringLiteral("detailsTabs")).first()->property("currentIndex").toInt(), 5);
+        QVERIFY(allItems(frame, QStringLiteral("activityTab")).first()->property("highlighted").toBool());
         delete frame;
     }
 };

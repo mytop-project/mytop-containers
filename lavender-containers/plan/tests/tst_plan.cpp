@@ -351,12 +351,14 @@ private Q_SLOTS:
             return out;
         };
         const QList<PanelState> podmanSimple = planner.panels(QStringLiteral("podman-user"), UiMode::Simple);
-        QCOMPARE(ids(podmanSimple, true), QStringList({QStringLiteral("overview"), QStringLiteral("applications"), QStringLiteral("activity"), QStringLiteral("isolation")}));
+        QCOMPARE(ids(podmanSimple, true), QStringList({QStringLiteral("overview"), QStringLiteral("general"), QStringLiteral("applications"), QStringLiteral("activity"), QStringLiteral("isolation")}));
         QCOMPARE(ids(podmanSimple, false), QStringList({QStringLiteral("devices")}));
         const QList<PanelState> vmAdvanced = planner.panels(QStringLiteral("libvirt-session"), UiMode::Advanced);
         QVERIFY(ids(vmAdvanced, true).contains(QStringLiteral("boot")));
         QVERIFY(ids(vmAdvanced, true).contains(QStringLiteral("snapshots")));
         QVERIFY(ids(vmAdvanced, false).contains(QStringLiteral("passthrough")));
+        QVERIFY(ids(vmAdvanced, true).contains(QStringLiteral("details")));
+        QVERIFY(!ids(podmanSimple, true).contains(QStringLiteral("details")));
         for (const PanelState &s : vmAdvanced) QCOMPARE(s.available, s.missing.isEmpty());
         QVERIFY(ids(planner.panels(QStringLiteral("distrobox"), UiMode::Intermediate), false).contains(QStringLiteral("resources")));
     }
