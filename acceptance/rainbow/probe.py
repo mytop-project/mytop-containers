@@ -210,9 +210,15 @@ inventory.append(dict(id="demo", instanceId=instance, kind="ROOTLESS_PODMAN", na
 wait(lambda: any("Canary" in n["name"] for n in nodes()), 15)
 rows, _ = capture("inventory", "Canary,")
 click(rows, "Group by")
-key("Home", "Down", "Return")
+check(wait(lambda: any(n["name"] == "Group by group" and n["role"] == "menu item" for n in nodes())),
+      "group menu opens")
+click([n for n in nodes() if n["role"] == "menu item"], "Group by group")
+check(wait(lambda: not any(n["name"] == "Group by group" and n["role"] == "menu item" for n in nodes())),
+      "group menu closes after selection")
 capture("grouped", "QA")
 key("ctrl+f")
+check(wait(lambda: any(n["name"] == "Search environments" and n["role"] == "text" and n["focused"] for n in nodes())),
+      "Ctrl+F focuses search")
 sp.run(["xdotool", "type", "absent"], check=True)
 filtered, _ = capture("filtered", "No environment matches")
 check(not any(n["name"].startswith("Canary,") for n in filtered), "filter hides row")
@@ -220,7 +226,7 @@ key("ctrl+a", "BackSpace")
 rows, _ = capture("restored", "Canary,")
 click(rows, "Canary,", 3)
 menu, _ = capture("context", "What it can reach")
-for action in ("Start", "Shut down", "Pause", "Console", "Display"):
+for action in ("Start", "Shut Down", "Pause", "Console", "Display"):
     items = [n for n in menu if n["name"] == action and n["role"] in ("menu item", "push button")]
     check(items and all(n["enabled"] == (action == "Start") for n in items), "gate " + action)
 key("Escape")
@@ -242,7 +248,7 @@ finally:
 close()
 server.shutdown()
 check(requests.count(start) == int(width > 760), "exact start count")
-check(all(r == start or r in ("@proto=2 host-capabilities", "@proto=2 libvirt-capabilities")
+check(all(r == start or r in ("@proto=2 host-capabilities", "@proto=2 libvirt-capabilities", "@proto=2 providers")
           or r.split()[:2] == ["@proto=2", "desktop-snapshot"] for r in requests),
       "only expected daemon commands")
 check(not (out / "direct-exec").exists(), "no direct provider tool invocation via PATH")

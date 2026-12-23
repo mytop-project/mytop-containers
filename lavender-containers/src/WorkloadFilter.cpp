@@ -38,7 +38,9 @@ QString WorkloadFilter::groupBy() const
 
 void WorkloadFilter::setGroupBy(const QString &groupBy)
 {
-    const QString value = (groupBy == QLatin1String("group") || groupBy == QLatin1String("kind") || groupBy == QLatin1String("state")) ? groupBy : QStringLiteral("none");
+    static const QStringList known{QStringLiteral("group"), QStringLiteral("kind"), QStringLiteral("state"),
+                                   QStringLiteral("provider"), QStringLiteral("isolation"), QStringLiteral("environmentKind")};
+    const QString value = known.contains(groupBy) ? groupBy : QStringLiteral("none");
     if (m_groupBy == value) {
         return;
     }
@@ -54,7 +56,8 @@ QString WorkloadFilter::sortBy() const
 
 void WorkloadFilter::setSortBy(const QString &sortBy)
 {
-    static const QStringList known{QStringLiteral("name"), QStringLiteral("state"), QStringLiteral("kind"), QStringLiteral("group")};
+    static const QStringList known{QStringLiteral("name"), QStringLiteral("state"), QStringLiteral("kind"), QStringLiteral("group"),
+                                   QStringLiteral("provider"), QStringLiteral("isolation"), QStringLiteral("environmentKind")};
     const QString value = known.contains(sortBy) ? sortBy : QStringLiteral("none");
     if (m_sortBy == value) {
         return;

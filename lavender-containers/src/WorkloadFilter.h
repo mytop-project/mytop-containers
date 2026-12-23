@@ -8,10 +8,10 @@ class WorkloadFilter : public QSortFilterProxyModel
 {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
-    // "none", "group", "kind", "provider", "isolation" or "state".
+    // "none", "group", "kind", "environmentKind", "provider", "isolation" or "state".
     Q_PROPERTY(QString groupBy READ groupBy WRITE setGroupBy NOTIFY groupByChanged)
     Q_PROPERTY(int matchCount READ matchCount NOTIFY matchCountChanged)
-    // The table's column order: "none" (the daemon's own order), "name", "state", "kind" or "group"; ties fall back to the name.
+    // The table column order uses the same category keys plus "name"; "none" keeps daemon order. Ties fall back to the name.
     Q_PROPERTY(QString sortBy READ sortBy WRITE setSortBy NOTIFY sortByChanged)
     Q_PROPERTY(bool sortDescending READ sortDescending WRITE setSortDescending NOTIFY sortByChanged)
     // Only one status-bar count: "running", "paused", "stopped", "attention", or empty for every state (6.1.2).

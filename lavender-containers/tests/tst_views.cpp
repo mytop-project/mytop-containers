@@ -1494,6 +1494,18 @@ esac
         QVERIFY(QMetaObject::invokeMethod(byName, "clicked"));
         QVERIFY(waitFor([&] { return firstName() == QStringLiteral("Windows"); }));
 
+        // The redesigned table exposes these daemon-derived category columns in both menus.
+        auto *filter = controller.filteredModel();
+        for (const QString &key : {QStringLiteral("provider"), QStringLiteral("isolation"), QStringLiteral("environmentKind")}) {
+            filter->setGroupBy(key);
+            QCOMPARE(filter->groupBy(), key);
+            QVERIFY(!filter->data(filter->index(0, 0), Qt::UserRole + 200).toString().isEmpty());
+            filter->setSortBy(key);
+            QCOMPARE(filter->sortBy(), key);
+        }
+        filter->setGroupBy(QStringLiteral("none"));
+        filter->setSortBy(QStringLiteral("name"));
+
         // Force stop is asked as a question first, Cancel on the left, and nothing is sent until it is confirmed.
         for (QQuickItem *row : allItems(page, QStringLiteral("tableRow"))) {
             if (row->property("name").toString() == QStringLiteral("Web")) QVERIFY(QMetaObject::invokeMethod(row, "clicked"));
