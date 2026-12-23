@@ -200,7 +200,7 @@ jobs:
           grep -Fx 'mark-restart-user-units rainbow-virtd.service' /tmp/helper.log
 
   manager-review:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/review/native-manager-launcher' || github.ref == 'refs/heads/develop')
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/review/native-manager-launcher' || github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/ci/manager-'))
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:45
     steps:
@@ -226,10 +226,13 @@ jobs:
           mkdir -p "$top/SOURCES" out
           git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix=lavender-containers-0.1.1/ -o "$top/SOURCES/lavender-containers-0.1.1.tar.gz" "$GITHUB_SHA" LICENSE lavender-containers
           git -C settings -c safe.directory="$GITHUB_WORKSPACE/settings" archive --prefix=lavender-settings-6.8.4/ -o "$top/SOURCES/lavender-settings-6.8.4.tar.gz" 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b
-          for src in "$spec" "$host"; do
+          # The renamed package (tracker #1016 step 5) from the same tree, to test the upgrade from the old name.
+          renamed=packaging/rainbow-environment-manager/rainbow-environment-manager.spec
+          git -c safe.directory="$GITHUB_WORKSPACE" archive --prefix=rainbow-environment-manager-0.2.0/ -o "$top/SOURCES/rainbow-environment-manager-0.2.0.tar.gz" "$GITHUB_SHA" LICENSE lavender-containers
+          for src in "$spec" "$host" "$renamed"; do
             rpmbuild -bb --define "_smp_ncpus_max 3" --define "_topdir $top" --define "build_release $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$src"
           done
-          cp "$top"/RPMS/*/{lavender-containers,onii-lavender-settings}-[0-9]*.rpm out/
+          cp "$top"/RPMS/*/{lavender-containers,onii-lavender-settings,rainbow-environment-manager}-[0-9]*.rpm out/
           printf 'mytop-containers %s\nlavender-settings 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b\n' "$GITHUB_SHA" > out/revisions.txt
           rpm -qpR out/lavender-containers-*.rpm > out/requires.txt
           (cd out && sha256sum *.rpm revisions.txt requires.txt > SHA256SUMS)
@@ -285,6 +288,18 @@ jobs:
           dnf -y install --setopt=install_weak_deps=False ./rainbow-*.rpm
           sha256sum /usr/bin/mytop-containers /usr/share/applications/mytop-containers.desktop > proof/legacy.sha256
           dnf -y install --setopt=install_weak_deps=False ./out/lavender-containers-*.rpm
+          # The rename (tracker #1016 step 5): upgrading replaces lavender-containers in one step, keeps every path the old
+          # package installed, and leaves the manager's settings (the UI mode) as they were.
+          settings="$HOME/.config/Onii Mediaworks/rainbow-environment-manager.conf"
+          mkdir -p "$(dirname "$settings")" && printf '[ui]\nmode=advanced\n' > "$settings"
+          # Build-id links are named by each build's own hash, so they are not part of what has to stay.
+          rpm -ql lavender-containers | grep -v '/share/rainbow-environment-manager\|/share/lavender-containers\|^/usr/lib/\.build-id' | sort > proof/old-paths.txt
+          dnf -y install --setopt=install_weak_deps=False ./out/rainbow-environment-manager-*.rpm
+          ! rpm -q lavender-containers
+          rpm -q rainbow-environment-manager | tee proof/renamed.txt
+          rpm -q --whatprovides lavender-containers | grep -q '^rainbow-environment-manager-'
+          while read -r path; do test -e "$path" || { echo "missing after the upgrade: $path"; exit 1; }; done < proof/old-paths.txt
+          grep -qx 'mode=advanced' "$settings"
           rpm -qa | sort > proof/runtime.txt
           sha256sum -c proof/legacy.sha256
           dnf -y install xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon xdotool python3-gobject python3-pillow dejavu-sans-fonts
@@ -303,8 +318,8 @@ jobs:
           dnf -y install plasma-systemsettings-6.8.4 ./out/onii-lavender-settings-*.rpm
           sha256sum -c proof/legacy.sha256
           rpm -qf /usr/bin/{systemsettings,lavender-settings,rainbow-environment-manager,mytop-containers} /usr/share/applications/mytop-containers.desktop /usr/lib/lavender/share/applications/mytop-containers.desktop | tee proof/owners.txt
-          rpm -V lavender-containers onii-lavender-settings
-          cp out/lavender-containers-*.rpm out/{revisions,requires}.txt proof/
+          rpm -V rainbow-environment-manager onii-lavender-settings
+          cp out/lavender-containers-*.rpm out/rainbow-environment-manager-*.rpm out/{revisions,requires}.txt proof/
           (cd proof && sha256sum *.rpm *.png *.txt *.log > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
