@@ -49,6 +49,7 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/ModeNote.qml
         qml/TemplatesPage.qml
         qml/SettingsPage.qml
+        qml/PlanCreatePage.qml
         qml/ActivityPage.qml
         qml/ProvidersPage.qml
         qml/TrayPopup.qml

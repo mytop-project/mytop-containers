@@ -204,7 +204,7 @@ for i, (title, marker) in enumerate(pages, 1):
         check(not any(n["name"].endswith(" Available") for n in rows), "no invented capability")
 
 key("alt+1", "ctrl+n")
-capture("guided-create", "How do you want to start?")
+capture("guided-create", "What are you trying to run or install?")
 key("Escape")
 inventory.append(dict(id="demo", instanceId=instance, kind="ROOTLESS_PODMAN", name="Canary",
                       group="QA", state="exited", actions=["START"], display=False,
