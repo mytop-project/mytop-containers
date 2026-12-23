@@ -1,0 +1,92 @@
+[
+  {
+    "code": "PLAN_NEEDS_ANSWERS",
+    "key": "plan.needs-answers",
+    "text": "Some questions are not answered yet."
+  },
+  {
+    "code": "PLAN_NO_PROVIDER",
+    "key": "plan.no-provider",
+    "text": "Nothing on this computer can %1."
+  },
+  {
+    "code": "PLAN_TRUST_CONFLICT",
+    "key": "plan.trust-conflict",
+    "text": "Only %1 environments can meet these needs here, but to %2 it needs at least %3."
+  },
+  {
+    "code": "PLAN_PROVIDER_UNAVAILABLE",
+    "key": "plan.provider-unavailable",
+    "text": "%1 is not available here: %2"
+  },
+  {
+    "code": "PLAN_PROVIDER_UNKNOWN",
+    "key": "plan.provider-unknown",
+    "text": "No provider is called %1."
+  },
+  {
+    "code": "PLAN_PROVIDER_CANNOT",
+    "key": "plan.provider-cannot",
+    "text": "%1 cannot %2."
+  },
+  {
+    "code": "PLAN_MISSING_EVIDENCE",
+    "key": "plan.missing-evidence",
+    "text": "%1 needs %2 on this computer to %3."
+  },
+  {
+    "code": "PLAN_BELOW_TRUST_FLOOR",
+    "key": "plan.below-trust-floor",
+    "text": "%1 is %2, but to %3 it needs at least %4."
+  },
+  {
+    "code": "PLAN_GRANTS_MORE",
+    "key": "plan.grants-more",
+    "text": "%1 always lets it %2."
+  },
+  {
+    "code": "PLAN_SLOW_EMULATION",
+    "key": "plan.slow-emulation",
+    "text": "%1 will run in software emulation and be much slower: this computer does not offer hardware virtualization here."
+  },
+  {
+    "code": "PLAN_LIMIT_NOT_ENFORCED",
+    "key": "plan.limit-not-enforced",
+    "text": "%1 does not enforce a %2 limit."
+  },
+  {
+    "code": "PLAN_FIELD_RANGE",
+    "key": "plan.field-range",
+    "text": "%1 must be between %2 and %3."
+  },
+  {
+    "code": "PLAN_OVERSUBSCRIBED",
+    "key": "plan.oversubscribed",
+    "text": "%1 is more than this computer can spare after its own reserve (%2)."
+  },
+  {
+    "code": "PLAN_UNSUPPORTED_SETTING",
+    "key": "plan.unsupported-setting",
+    "text": "%1 does not support %2."
+  },
+  {
+    "code": "PLAN_HOST_TOO_SMALL",
+    "key": "plan.host-too-small",
+    "text": "This computer cannot spare the %1 that %2 needs at least."
+  },
+  {
+    "code": "PLAN_NAME_INVALID",
+    "key": "plan.name-invalid",
+    "text": "A name starts with a letter or digit and uses only letters, digits, dots, dashes and underscores, up to 64 characters."
+  },
+  {
+    "code": "PLAN_UNKNOWN_ANSWER",
+    "key": "plan.unknown-answer",
+    "text": "%1 is not an answer to %2."
+  },
+  {
+    "code": "PLAN_TIE",
+    "key": "plan.tie",
+    "text": "%1 and %2 give the same isolation; %3 was picked first by name."
+  }
+]

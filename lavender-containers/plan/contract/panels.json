@@ -1,0 +1,14 @@
+[
+  { "id": "overview", "title": "Overview", "needs": [], "modes": ["simple", "intermediate", "advanced"] },
+  { "id": "applications", "title": "Applications", "needs": ["applications"], "modes": ["simple", "intermediate", "advanced"] },
+  { "id": "resources", "title": "CPU and memory", "needs": ["cpu-memory-limits"], "modes": ["intermediate", "advanced"] },
+  { "id": "boot", "title": "Boot and firmware", "needs": ["boot-firmware"], "modes": ["advanced"] },
+  { "id": "storage", "title": "Storage", "needs": ["disks|mounts"], "modes": ["intermediate", "advanced"] },
+  { "id": "snapshots", "title": "Snapshots", "needs": ["snapshots"], "modes": ["intermediate", "advanced"] },
+  { "id": "network", "title": "Network", "needs": ["network"], "modes": ["intermediate", "advanced"] },
+  { "id": "firewall", "title": "Firewall rules", "needs": ["firewall"], "modes": ["advanced"] },
+  { "id": "devices", "title": "Devices", "needs": ["devices"], "modes": ["simple", "intermediate", "advanced"] },
+  { "id": "passthrough", "title": "Passthrough", "needs": ["passthrough"], "modes": ["advanced"] },
+  { "id": "activity", "title": "Activity", "needs": ["activity"], "modes": ["simple", "intermediate", "advanced"] },
+  { "id": "isolation", "title": "Isolation and sharing", "needs": ["isolation"], "modes": ["simple", "intermediate", "advanced"] }
+]

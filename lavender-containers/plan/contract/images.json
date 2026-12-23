@@ -1,0 +1,10 @@
+[
+  { "id": "fedora-toolbox", "name": "Fedora Toolbox", "note": "Fedora with the usual development tools", "ref": "registry.fedoraproject.org/fedora-toolbox:44", "os": "linux", "family": "container", "default": true },
+  { "id": "fedora", "name": "Fedora", "note": "Plain Fedora", "ref": "registry.fedoraproject.org/fedora:44", "os": "linux", "family": "container" },
+  { "id": "ubuntu-toolbox", "name": "Ubuntu Toolbox", "note": "Ubuntu 24.04 LTS for toolbox-style use", "ref": "quay.io/toolbx/ubuntu-toolbox:24.04", "os": "linux", "family": "container" },
+  { "id": "debian-toolbox", "name": "Debian Toolbox", "note": "Debian 12 for toolbox-style use", "ref": "quay.io/toolbx-images/debian-toolbox:12", "os": "linux", "family": "container" },
+  { "id": "arch-toolbox", "name": "Arch Linux Toolbox", "note": "Rolling Arch Linux", "ref": "quay.io/toolbx/arch-toolbox:latest", "os": "linux", "family": "container" },
+  { "id": "opensuse-tumbleweed", "name": "openSUSE Tumbleweed", "note": "Rolling openSUSE", "ref": "registry.opensuse.org/opensuse/tumbleweed:latest", "os": "linux", "family": "container" },
+  { "id": "alpine", "name": "Alpine", "note": "Very small, musl based", "ref": "docker.io/library/alpine:latest", "os": "linux", "family": "container" },
+  { "id": "debian", "name": "Debian", "note": "Plain Debian stable", "ref": "docker.io/library/debian:stable-slim", "os": "linux", "family": "container" }
+]

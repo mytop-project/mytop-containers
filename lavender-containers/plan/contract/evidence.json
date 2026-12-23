@@ -1,0 +1,7 @@
+[
+  { "id": "KVM_DEVICE", "label": "hardware virtualization" },
+  { "id": "VIRTIOFS", "label": "virtiofsd, for sharing folders with a virtual machine" },
+  { "id": "SWTPM", "label": "a software TPM (swtpm)" },
+  { "id": "OVMF_UEFI", "label": "UEFI firmware (OVMF)" },
+  { "id": "OVMF_SECURE_BOOT", "label": "Secure Boot firmware" }
+]

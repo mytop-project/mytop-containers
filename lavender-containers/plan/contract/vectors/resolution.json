@@ -1,0 +1,994 @@
+{
+ "contract": "rainbow-environment-plan",
+ "version": 1,
+ "vectors": [
+  {
+   "name": "linux app, trusted, everything here: contained Podman wins",
+   "note": "Podman cannot enforce a disk quota, so enforced.disk is false and the UI must say so.",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "linux-app",
+     "files": "none",
+     "network": "internet",
+     "devices": [
+      "sound"
+     ],
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "podman-user",
+    "isolation": "contained",
+    "create": "integrated-create",
+    "ask": [],
+    "inferred": {
+     "display": "app-window",
+     "os": "linux",
+     "persistence": "keep"
+    },
+    "reasonContains": "libvirt (session) cannot show app windows on this desktop",
+    "preset": "medium",
+    "resources": {
+     "cpu": 2,
+     "memoryMiB": 2048,
+     "diskGiB": 10
+    },
+    "presets": {
+     "light": {
+      "cpu": 1,
+      "memoryMiB": 256,
+      "diskGiB": 2
+     },
+     "medium": {
+      "cpu": 2,
+      "memoryMiB": 2048,
+      "diskGiB": 10
+     },
+     "heavy": {
+      "cpu": 10,
+      "memoryMiB": 18432,
+      "diskGiB": 20
+     }
+    },
+    "enforced": {
+     "cpu": true,
+     "memory": true,
+     "disk": false
+    },
+    "errors": [],
+    "noWarnings": [
+     "PLAN_GRANTS_MORE"
+    ]
+   }
+  },
+  {
+   "name": "Simple: only the workload answered asks the unresolved questions in order",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "linux-app"
+    }
+   },
+   "expect": {
+    "status": "needs-answers",
+    "ask": [
+     "q.access.files",
+     "q.access.network",
+     "q.access.devices",
+     "q.trust"
+    ],
+    "visible": {
+     "simple": [
+      "q.access.files",
+      "q.access.network",
+      "q.access.devices",
+      "q.trust"
+     ],
+     "intermediate": [
+      "q.workload",
+      "q.os",
+      "q.display",
+      "q.access.files",
+      "q.access.network",
+      "q.access.devices",
+      "q.persistence",
+      "q.trust"
+     ],
+     "advanced": [
+      "q.workload",
+      "q.os",
+      "q.display",
+      "q.access.files",
+      "q.access.network",
+      "q.access.devices",
+      "q.persistence",
+      "q.trust",
+      "provider"
+     ]
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "answering overrides an inference",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "linux-app",
+     "display": "none",
+     "files": "home",
+     "network": "host",
+     "devices": [],
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "podman-user",
+    "answered": {
+     "display": "none"
+    },
+    "inferred": {
+     "os": "linux"
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "untrusted app windows: a trust conflict, never a weaker boundary",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "linux-app",
+     "files": "none",
+     "network": "internet",
+     "devices": [
+      "sound"
+     ],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "provider": "",
+    "conflict": {
+     "code": "PLAN_TRUST_CONFLICT",
+     "blocking": [
+      "display",
+      "trust"
+     ],
+     "resolutions": [
+      {
+       "key": "display",
+       "value": "full-desktop"
+      },
+      {
+       "key": "trust",
+       "value": "unsure"
+      },
+      {
+       "key": "trust",
+       "value": "trusted"
+      }
+     ]
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "not sure about it: Contained is the floor, Integrated is passed over",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": "UNSUPPORTED_HERE"
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "home",
+     "network": "internet",
+     "trust": "unsure"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "podman-user",
+    "isolation": "contained",
+    "errors": []
+   }
+  },
+  {
+   "name": "only Distrobox here, trusted: it works and says what it grants beyond the answers",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": {
+     "status": "NOT_INSTALLED",
+     "reason": "Podman is not installed."
+    },
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": "UNSUPPORTED_HERE"
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "distrobox",
+    "isolation": "integrated",
+    "create": "distrobox-create",
+    "warnings": [
+     "PLAN_GRANTS_MORE"
+    ],
+    "enforced": {
+     "cpu": false,
+     "memory": false,
+     "disk": false
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "only Distrobox here, not sure: a trust conflict that trusting it would resolve",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "NOT_INSTALLED",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": "UNSUPPORTED_HERE"
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "unsure"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "conflict": {
+     "code": "PLAN_TRUST_CONFLICT",
+     "resolutions": [
+      {
+       "key": "trust",
+       "value": "trusted"
+      }
+     ]
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "Windows without a software TPM: nothing can, and the closest says why",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI"
+   ],
+   "request": {
+    "answers": {
+     "workload": "windows",
+     "files": "none",
+     "network": "internet",
+     "devices": [],
+     "trust": "unsure"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "closest": "libvirt-session",
+     "blocking": [
+      "os"
+     ],
+     "resolutionCount": 0
+    },
+    "candidateReason": {
+     "libvirt-session": "PLAN_MISSING_EVIDENCE"
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "Windows with TPM and UEFI: a separate computer sized for Windows",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "windows",
+     "files": "none",
+     "network": "internet",
+     "devices": [
+      "sound"
+     ],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "libvirt-session",
+    "isolation": "separate-computer",
+    "create": "vm",
+    "reasonContains": "the strongest isolation there is",
+    "resources": {
+     "cpu": 4,
+     "memoryMiB": 8192,
+     "diskGiB": 80
+    },
+    "noWarnings": [
+     "PLAN_SLOW_EMULATION"
+    ],
+    "errors": []
+   }
+  },
+  {
+   "name": "Windows on a 4 GiB computer: it cannot spare the minimum",
+   "host": {
+    "threads": 4,
+    "memoryMiB": 4096,
+    "diskFreeGiB": 200
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "windows",
+     "files": "none",
+     "network": "internet",
+     "devices": [],
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "invalid",
+    "provider": "libvirt-session",
+    "errors": [
+     "PLAN_HOST_TOO_SMALL"
+    ]
+   }
+  },
+  {
+   "name": "a whole Linux system without hardware virtualization: works, slowly, and says so",
+   "host": {
+    "threads": 4,
+    "memoryMiB": 8192,
+    "diskFreeGiB": 100
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "OVMF_UEFI",
+    "SWTPM"
+   ],
+   "request": {
+    "answers": {
+     "workload": "operating-system",
+     "os": "linux",
+     "files": "none",
+     "network": "internet",
+     "devices": [
+      "sound"
+     ],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "libvirt-session",
+    "warnings": [
+     "PLAN_SLOW_EMULATION"
+    ],
+    "presets": {
+     "light": {
+      "cpu": 1,
+      "memoryMiB": 1024,
+      "diskGiB": 16
+     },
+     "medium": {
+      "cpu": 2,
+      "memoryMiB": 3072,
+      "diskGiB": 32
+     },
+     "heavy": {
+      "cpu": 2,
+      "memoryMiB": 4608,
+      "diskGiB": 64
+     }
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "shared folders in a VM need virtiofsd",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "operating-system",
+     "os": "linux",
+     "files": "chosen-read",
+     "network": "internet",
+     "devices": [],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "closest": "libvirt-session",
+     "blocking": [
+      "files"
+     ],
+     "resolutions": [
+      {
+       "key": "files",
+       "value": "none"
+      }
+     ]
+    },
+    "candidateReason": {
+     "libvirt-session": "PLAN_MISSING_EVIDENCE"
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "two equal providers: a tie, first by name, said so; it does not change anything noticeable",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": "AVAILABLE"
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "service",
+     "files": "none",
+     "network": "internet",
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "libvirt-session",
+    "tie": [
+     "libvirt-session",
+     "libvirt-system"
+    ],
+    "tieMatters": false,
+    "warnings": [
+     "PLAN_TIE"
+    ],
+    "visible": {
+     "simple": []
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "throwing changes away: nothing here can yet",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "persistence": "discard",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "blocking": [
+      "persistence"
+     ],
+     "resolutions": [
+      {
+       "key": "persistence",
+       "value": "keep"
+      }
+     ]
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "Advanced: a provider picked by hand still meets the trust floor",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "untrusted"
+    },
+    "provider": "distrobox"
+   },
+   "expect": {
+    "status": "invalid",
+    "provider": "distrobox",
+    "providerOrigin": "answered",
+    "errors": [
+     "PLAN_BELOW_TRUST_FLOOR"
+    ]
+   }
+  },
+  {
+   "name": "Advanced: a provider that does not exist",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    },
+    "provider": "lxd"
+   },
+   "expect": {
+    "status": "invalid",
+    "errors": [
+     "PLAN_PROVIDER_UNKNOWN"
+    ]
+   }
+  },
+  {
+   "name": "explicit sizes: out of range is an error, a limit the provider cannot enforce is a warning",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    },
+    "resources": {
+     "cpu": 15,
+     "memoryMiB": 100000,
+     "diskGiB": 10
+    }
+   },
+   "expect": {
+    "status": "invalid",
+    "provider": "podman-user",
+    "errors": [
+     "PLAN_FIELD_RANGE"
+    ],
+    "warnings": [
+     "PLAN_OVERSUBSCRIBED",
+     "PLAN_LIMIT_NOT_ENFORCED"
+    ]
+   }
+  },
+  {
+   "name": "explicit sizes within the spare room",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    },
+    "resources": {
+     "cpu": 4,
+     "memoryMiB": 4096,
+     "diskGiB": 10
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "preset": "",
+    "resources": {
+     "cpu": 4,
+     "memoryMiB": 4096,
+     "diskGiB": 10
+    },
+    "noWarnings": [
+     "PLAN_OVERSUBSCRIBED"
+    ],
+    "errors": []
+   }
+  },
+  {
+   "name": "an answer that is not a choice",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "spaceship",
+     "trust": "maybe"
+    }
+   },
+   "expect": {
+    "status": "invalid",
+    "errors": [
+     "PLAN_UNKNOWN_ANSWER",
+     "PLAN_UNKNOWN_ANSWER"
+    ]
+   }
+  },
+  {
+   "name": "a name with a space",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    },
+    "name": "my box"
+   },
+   "expect": {
+    "status": "invalid",
+    "errors": [
+     "PLAN_NAME_INVALID"
+    ]
+   }
+  },
+  {
+   "name": "the service reports nothing: no provider, and nothing to trade",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {},
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "cli-toolbox",
+     "files": "none",
+     "network": "internet",
+     "trust": "trusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "resolutionCount": 0
+    },
+    "errors": []
+   }
+  }
+ ]
+}

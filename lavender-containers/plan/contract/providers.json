@@ -1,0 +1,39 @@
+[
+  {
+    "id": "distrobox", "name": "Distrobox", "family": "container", "isolation": "integrated", "create": "distrobox-create",
+    "workloads": ["linux-app", "cli-toolbox"], "os": ["linux"],
+    "display": ["none", "app-window"], "files": ["home"], "network": ["host"],
+    "devices": ["sound", "microphone", "camera", "gpu", "usb"], "persistence": ["keep"],
+    "alwaysGrants": { "files": "home", "network": "host", "devices": ["sound", "microphone", "camera", "gpu", "usb"] },
+    "limits": { "cpu": false, "memory": false, "disk": false },
+    "panels": ["lifecycle", "applications", "terminal", "activity", "isolation"]
+  },
+  {
+    "id": "podman-user", "name": "Podman (you)", "family": "container", "isolation": "contained", "create": "integrated-create",
+    "workloads": ["linux-app", "cli-toolbox", "service"], "os": ["linux"],
+    "display": ["none", "app-window"], "files": ["none", "chosen-read", "chosen-write", "home"], "network": ["none", "internet", "host"],
+    "devices": ["sound", "gpu"], "persistence": ["keep"],
+    "limits": { "cpu": true, "memory": true, "disk": false },
+    "panels": ["lifecycle", "applications", "terminal", "cpu-memory-limits", "mounts", "network", "activity", "isolation"]
+  },
+  {
+    "id": "libvirt-session", "name": "libvirt (session)", "family": "vm", "isolation": "separate-computer", "create": "vm",
+    "workloads": ["linux-app", "operating-system", "service", "windows", "android"], "os": ["linux", "windows", "android", "other"],
+    "display": ["none", "full-desktop"], "files": ["none", "chosen-read", "chosen-write"], "network": ["none", "internet"],
+    "devices": ["sound", "microphone", "usb"], "persistence": ["keep"],
+    "limits": { "cpu": true, "memory": true, "disk": true },
+    "needsEvidence": { "files:chosen-read": ["VIRTIOFS"], "files:chosen-write": ["VIRTIOFS"], "os:windows": ["SWTPM", "OVMF_UEFI"] },
+    "warnWithout": { "KVM_DEVICE": "PLAN_SLOW_EMULATION" },
+    "panels": ["lifecycle", "console", "cpu-memory-limits", "boot-firmware", "disks", "snapshots", "mounts", "network", "devices", "activity", "isolation"]
+  },
+  {
+    "id": "libvirt-system", "name": "libvirt (system)", "family": "vm", "isolation": "separate-computer", "create": "vm",
+    "workloads": ["linux-app", "operating-system", "service", "windows", "android"], "os": ["linux", "windows", "android", "other"],
+    "display": ["none", "full-desktop"], "files": ["none", "chosen-read", "chosen-write"], "network": ["none", "internet", "host"],
+    "devices": ["sound", "microphone", "camera", "gpu", "usb"], "persistence": ["keep"],
+    "limits": { "cpu": true, "memory": true, "disk": true },
+    "needsEvidence": { "files:chosen-read": ["VIRTIOFS"], "files:chosen-write": ["VIRTIOFS"], "os:windows": ["SWTPM", "OVMF_UEFI"] },
+    "warnWithout": { "KVM_DEVICE": "PLAN_SLOW_EMULATION" },
+    "panels": ["lifecycle", "console", "cpu-memory-limits", "boot-firmware", "disks", "snapshots", "mounts", "network", "firewall", "devices", "passthrough", "activity", "isolation"]
+  }
+]

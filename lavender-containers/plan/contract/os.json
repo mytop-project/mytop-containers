@@ -1,0 +1,7 @@
+[
+  { "family": "container", "os": "linux", "minimum": { "cpu": 1, "memoryMiB": 256, "diskGiB": 2 }, "recommended": { "cpu": 2, "memoryMiB": 2048, "diskGiB": 10 } },
+  { "family": "vm", "os": "linux", "minimum": { "cpu": 1, "memoryMiB": 1024, "diskGiB": 16 }, "recommended": { "cpu": 2, "memoryMiB": 4096, "diskGiB": 32 } },
+  { "family": "vm", "os": "windows", "minimum": { "cpu": 2, "memoryMiB": 4096, "diskGiB": 64 }, "recommended": { "cpu": 4, "memoryMiB": 8192, "diskGiB": 80 } },
+  { "family": "vm", "os": "android", "minimum": { "cpu": 2, "memoryMiB": 2048, "diskGiB": 16 }, "recommended": { "cpu": 4, "memoryMiB": 4096, "diskGiB": 32 } },
+  { "family": "vm", "os": "other", "minimum": { "cpu": 1, "memoryMiB": 512, "diskGiB": 8 }, "recommended": { "cpu": 2, "memoryMiB": 2048, "diskGiB": 20 } }
+]

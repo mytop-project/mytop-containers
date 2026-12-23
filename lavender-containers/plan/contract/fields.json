@@ -1,0 +1,9 @@
+[
+  { "id": "name", "label": "Name", "type": "text", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", "appliesAt": "create", "modes": ["simple", "intermediate", "advanced"] },
+  { "id": "resources.preset", "label": "Size", "type": "choice", "choices": ["light", "medium", "heavy"], "default": "medium", "appliesAt": "next-start", "modes": ["simple"] },
+  { "id": "resources.cpu", "label": "Processor threads", "type": "integer", "unit": "threads", "min": 1, "step": 1, "limit": "cpu", "appliesAt": "next-start", "modes": ["intermediate", "advanced"] },
+  { "id": "resources.memoryMiB", "label": "Memory", "type": "integer", "unit": "MiB", "min": 256, "step": 256, "limit": "memory", "appliesAt": "next-start", "modes": ["intermediate", "advanced"] },
+  { "id": "resources.diskGiB", "label": "Storage", "type": "integer", "unit": "GiB", "min": 1, "step": 1, "limit": "disk", "appliesAt": "create", "modes": ["intermediate", "advanced"] },
+  { "id": "resources.linked", "label": "Change all three together", "type": "boolean", "default": true, "appliesAt": "now", "modes": ["intermediate", "advanced"] },
+  { "id": "provider", "label": "Provider", "type": "provider", "appliesAt": "create", "modes": ["advanced"] }
+]

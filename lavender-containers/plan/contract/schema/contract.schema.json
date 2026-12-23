@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mytop-project/mytop-containers/lavender-containers/plan/contract/schema/contract.schema.json",
+  "title": "rainbow-environment-plan contract, version 1",
+  "description": "One definition per contract file; contract.json names the files. Every implementation reads these files and must pass vectors/.",
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.:-]*$" },
+    "text": { "type": "string", "minLength": 1 },
+    "ids": { "type": "array", "items": { "$ref": "#/$defs/id" }, "uniqueItems": true },
+    "uiModes": { "type": "array", "items": { "enum": ["simple", "intermediate", "advanced"] }, "uniqueItems": true, "minItems": 1 },
+    "isolation": { "enum": ["integrated", "contained", "separate-computer"] },
+    "resources": {
+      "type": "object", "additionalProperties": false, "required": ["cpu", "memoryMiB", "diskGiB"],
+      "properties": { "cpu": { "type": "integer", "minimum": 1 }, "memoryMiB": { "type": "integer", "minimum": 1 }, "diskGiB": { "type": "integer", "minimum": 1 } }
+    },
+    "contract": {
+      "type": "object", "required": ["contract", "version", "files", "isolation", "trustFloor", "hostReserve", "presets", "defaultPreset", "uiModes", "defaultUiMode"],
+      "properties": {
+        "contract": { "const": "rainbow-environment-plan" },
+        "version": { "const": 1 },
+        "files": { "type": "object", "additionalProperties": { "type": "string" },
+                   "required": ["questions", "providers", "os", "images", "fields", "panels", "evidence", "errors"] },
+        "isolation": { "type": "array", "items": { "type": "object", "required": ["id", "label", "strength"],
+                       "properties": { "id": { "$ref": "#/$defs/isolation" }, "label": { "$ref": "#/$defs/text" }, "strength": { "type": "integer", "minimum": 1 } } } },
+        "trustFloor": { "type": "object", "additionalProperties": { "$ref": "#/$defs/isolation" }, "required": ["trusted", "unsure", "untrusted"] },
+        "hostReserve": { "type": "object", "required": ["threads", "memoryPercent", "memoryMinMiB", "diskGiB"],
+                         "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "presets": { "$ref": "#/$defs/ids" },
+        "defaultPreset": { "$ref": "#/$defs/id" },
+        "uiModes": { "$ref": "#/$defs/uiModes" },
+        "defaultUiMode": { "enum": ["simple", "intermediate", "advanced"] }
+      }
+    },
+    "questions": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "key", "text", "choices"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" }, "key": { "$ref": "#/$defs/id" }, "text": { "$ref": "#/$defs/text" },
+          "multi": { "type": "boolean" }, "ordered": { "type": "boolean" },
+          "choices": { "type": "array", "minItems": 1, "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "label", "need"],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/text" }, "help": { "type": "string" }, "need": { "$ref": "#/$defs/text" },
+              "implies": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["key", "value", "reason"],
+                           "properties": { "key": { "$ref": "#/$defs/id" }, "value": { "oneOf": [ { "$ref": "#/$defs/id" }, { "$ref": "#/$defs/ids" } ] },
+                                           "reason": { "$ref": "#/$defs/text" } } } }
+            } } }
+        }
+      }
+    },
+    "providers": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "family", "isolation", "create", "workloads", "os", "display", "files", "network", "devices", "persistence", "limits", "panels"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" }, "name": { "$ref": "#/$defs/text" },
+          "family": { "enum": ["container", "vm"] }, "isolation": { "$ref": "#/$defs/isolation" },
+          "create": { "enum": ["integrated-create", "vm", "distrobox-create"] },
+          "workloads": { "$ref": "#/$defs/ids" }, "os": { "$ref": "#/$defs/ids" }, "display": { "$ref": "#/$defs/ids" },
+          "files": { "$ref": "#/$defs/ids" }, "network": { "$ref": "#/$defs/ids" }, "devices": { "$ref": "#/$defs/ids" },
+          "persistence": { "$ref": "#/$defs/ids" }, "panels": { "$ref": "#/$defs/ids" },
+          "alwaysGrants": { "type": "object", "properties": { "files": { "$ref": "#/$defs/id" }, "network": { "$ref": "#/$defs/id" }, "devices": { "$ref": "#/$defs/ids" } },
+                            "additionalProperties": false },
+          "limits": { "type": "object", "required": ["cpu", "memory", "disk"], "additionalProperties": false,
+                      "properties": { "cpu": { "type": "boolean" }, "memory": { "type": "boolean" }, "disk": { "type": "boolean" } } },
+          "needsEvidence": { "type": "object", "propertyNames": { "pattern": "^[a-z]+:[a-z0-9-]+$" }, "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+          "warnWithout": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^PLAN_[A-Z_]+$" } }
+        }
+      }
+    },
+    "os": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["family", "os", "minimum", "recommended"],
+                 "properties": { "family": { "enum": ["container", "vm"] }, "os": { "$ref": "#/$defs/id" },
+                                 "minimum": { "$ref": "#/$defs/resources" }, "recommended": { "$ref": "#/$defs/resources" } } }
+    },
+    "images": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "note", "ref", "os", "family"],
+                 "properties": { "id": { "$ref": "#/$defs/id" }, "name": { "$ref": "#/$defs/text" }, "note": { "type": "string" },
+                                 "ref": { "type": "string", "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[^\\s]+$" }, "os": { "$ref": "#/$defs/id" },
+                                 "family": { "enum": ["container", "vm"] }, "default": { "type": "boolean" } } }
+    },
+    "fields": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "label", "type", "appliesAt", "modes"],
+                 "properties": { "id": { "type": "string", "pattern": "^[a-z][A-Za-z0-9.]*$" }, "label": { "$ref": "#/$defs/text" },
+                                 "type": { "enum": ["text", "choice", "integer", "boolean", "provider"] },
+                                 "unit": { "type": "string" }, "pattern": { "type": "string" }, "limit": { "enum": ["cpu", "memory", "disk"] },
+                                 "appliesAt": { "enum": ["now", "next-start", "create"] }, "choices": { "$ref": "#/$defs/ids" },
+                                 "modes": { "$ref": "#/$defs/uiModes" }, "default": {}, "min": { "type": "number" }, "step": { "type": "number", "exclusiveMinimum": 0 } } }
+    },
+    "panels": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "title", "needs", "modes"],
+                 "properties": { "id": { "$ref": "#/$defs/id" }, "title": { "$ref": "#/$defs/text" },
+                                 "needs": { "type": "array", "items": { "type": "string", "pattern": "^[a-z-]+(\\|[a-z-]+)*$" } },
+                                 "modes": { "$ref": "#/$defs/uiModes" } } }
+    },
+    "evidence": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["id", "label"],
+                 "properties": { "id": { "type": "string", "pattern": "^[A-Z0-9_]+$" }, "label": { "$ref": "#/$defs/text" } } }
+    },
+    "errors": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["code", "key", "text"],
+                 "properties": { "code": { "type": "string", "pattern": "^PLAN_[A-Z_]+$" }, "key": { "type": "string", "pattern": "^plan\\.[a-z-]+$" },
+                                 "text": { "$ref": "#/$defs/text" } } }
+    },
+    "vectors": {
+      "type": "object", "required": ["contract", "version", "vectors"],
+      "properties": {
+        "contract": { "const": "rainbow-environment-plan" }, "version": { "const": 1 },
+        "vectors": { "type": "array", "items": { "type": "object", "required": ["name", "host", "providers", "evidence", "request", "expect"],
+                     "properties": { "name": { "$ref": "#/$defs/text" }, "note": { "type": "string" },
+                                     "host": { "type": "object", "required": ["threads", "memoryMiB", "diskFreeGiB"] },
+                                     "providers": { "type": "object" }, "evidence": { "type": "array", "items": { "type": "string" } },
+                                     "request": { "type": "object", "required": ["answers"] }, "expect": { "type": "object", "required": ["status"] } } } }
+      }
+    }
+  }
+}

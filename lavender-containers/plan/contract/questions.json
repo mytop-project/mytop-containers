@@ -1,0 +1,110 @@
+[
+  {
+    "id": "q.workload", "key": "workload", "multi": false,
+    "text": "What are you trying to run or install?",
+    "choices": [
+      { "id": "linux-app", "label": "An app from a Linux distribution", "help": "For example a program your distribution does not package.", "need": "run Linux apps",
+        "implies": [
+          { "key": "os", "value": "linux", "reason": "Apps from a Linux distribution run on Linux." },
+          { "key": "display", "value": "app-window", "reason": "Apps from a Linux distribution show their windows on this desktop." },
+          { "key": "persistence", "value": "keep", "reason": "Installed apps are kept between uses." }
+        ] },
+      { "id": "cli-toolbox", "label": "A box of command-line tools", "help": "For development and everyday tools in a terminal.", "need": "run command-line tools",
+        "implies": [
+          { "key": "os", "value": "linux", "reason": "Command-line tool boxes run Linux." },
+          { "key": "display", "value": "none", "reason": "Command-line tools run in a terminal and need no windows." },
+          { "key": "devices", "value": [], "reason": "Command-line tools need no devices." },
+          { "key": "persistence", "value": "keep", "reason": "Installed tools are kept between uses." }
+        ] },
+      { "id": "operating-system", "label": "A whole operating system", "help": "A complete computer with its own desktop.", "need": "run a whole operating system",
+        "implies": [
+          { "key": "display", "value": "full-desktop", "reason": "A whole operating system shows its own desktop." },
+          { "key": "persistence", "value": "keep", "reason": "An installed operating system is kept." }
+        ] },
+      { "id": "service", "label": "A background service", "help": "Something that runs without windows, like a server.", "need": "run background services",
+        "implies": [
+          { "key": "os", "value": "linux", "reason": "Background services here run on Linux." },
+          { "key": "display", "value": "none", "reason": "A background service has no windows." },
+          { "key": "devices", "value": [], "reason": "A background service needs no devices." },
+          { "key": "persistence", "value": "keep", "reason": "A service keeps its data." }
+        ] },
+      { "id": "windows", "label": "Windows, or a Windows program", "help": "You bring your own Windows installer.", "need": "run Windows",
+        "implies": [
+          { "key": "os", "value": "windows", "reason": "Windows programs need Windows." },
+          { "key": "display", "value": "full-desktop", "reason": "Windows shows its own desktop." },
+          { "key": "persistence", "value": "keep", "reason": "An installed Windows is kept." }
+        ] },
+      { "id": "android", "label": "An Android app or Android itself", "help": "You bring an Android image for a computer.", "need": "run Android",
+        "implies": [
+          { "key": "os", "value": "android", "reason": "Android apps need Android." },
+          { "key": "persistence", "value": "keep", "reason": "Installed Android apps are kept." }
+        ] }
+    ]
+  },
+  {
+    "id": "q.os", "key": "os", "multi": false,
+    "text": "Which system should it run?",
+    "choices": [
+      { "id": "linux", "label": "Linux", "need": "run Linux" },
+      { "id": "windows", "label": "Windows", "need": "run Windows" },
+      { "id": "android", "label": "Android", "need": "run Android" },
+      { "id": "other", "label": "Something else", "need": "run other systems" }
+    ]
+  },
+  {
+    "id": "q.display", "key": "display", "multi": false,
+    "text": "Does it need a graphical desktop or just an application window?",
+    "choices": [
+      { "id": "none", "label": "Neither, it runs in a terminal or in the background", "need": "run without a display" },
+      { "id": "app-window", "label": "App windows on this desktop", "need": "show app windows on this desktop" },
+      { "id": "full-desktop", "label": "Its own full desktop", "need": "show its own full desktop" }
+    ]
+  },
+  {
+    "id": "q.access.files", "key": "files", "multi": false, "ordered": true,
+    "text": "Which of your folders must it reach?",
+    "choices": [
+      { "id": "none", "label": "None", "need": "keep your files out of reach" },
+      { "id": "chosen-read", "label": "Folders I choose, to read", "need": "read folders you choose" },
+      { "id": "chosen-write", "label": "Folders I choose, to read and change", "need": "change folders you choose" },
+      { "id": "home", "label": "My whole home folder", "need": "reach your home folder" }
+    ]
+  },
+  {
+    "id": "q.access.network", "key": "network", "multi": false, "ordered": true,
+    "text": "Does it need the network?",
+    "choices": [
+      { "id": "none", "label": "No network", "need": "run without a network" },
+      { "id": "internet", "label": "The internet", "need": "reach the internet" },
+      { "id": "host", "label": "The internet and services on this computer", "need": "reach services on this computer" }
+    ]
+  },
+  {
+    "id": "q.access.devices", "key": "devices", "multi": true,
+    "text": "Which devices must it use?",
+    "choices": [
+      { "id": "sound", "label": "Sound", "need": "play sound" },
+      { "id": "microphone", "label": "Microphone", "need": "use the microphone" },
+      { "id": "camera", "label": "Camera", "need": "use the camera" },
+      { "id": "gpu", "label": "Graphics card", "need": "use the graphics card" },
+      { "id": "usb", "label": "USB devices", "need": "use USB devices" }
+    ]
+  },
+  {
+    "id": "q.persistence", "key": "persistence", "multi": false,
+    "text": "Should its changes be kept?",
+    "choices": [
+      { "id": "keep", "label": "Keep them", "need": "keep changes" },
+      { "id": "discard", "label": "Throw them away when it stops", "need": "throw changes away when it stops" }
+    ]
+  },
+  {
+    "id": "q.trust", "key": "trust", "multi": false,
+    "text": "Do you trust what it runs?",
+    "choices": [
+      { "id": "trusted", "label": "Yes", "need": "run trusted software" },
+      { "id": "unsure", "label": "Not sure", "need": "run software you are not sure about" },
+      { "id": "untrusted", "label": "No", "need": "run untrusted software" }
+    ]
+  }
+]

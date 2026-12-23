@@ -1,0 +1,212 @@
+# rainbow-environment-plan public API (generated from src/RainbowEnvironmentPlan.h by tools/check-api.py)
+namespace RainbowPlan {
+enum class UiMode {
+Simple, Intermediate, Advanced }
+QString uiModeName(UiMode mode);
+std::optional<UiMode> uiModeFromName(const QString &name);
+struct Implication {
+QString key;
+QJsonValue value;
+QString reason;
+}
+struct Choice {
+QString id;
+QString label;
+QString help;
+QString need;
+QList<Implication> implies;
+}
+struct Question {
+QString id;
+QString key;
+QString text;
+bool multi = false;
+bool ordered = false;
+QList<Choice> choices;
+const Choice *choice(const QString &id) const;
+int rank(const QString &choiceId) const;
+}
+struct Field {
+QString id;
+QString label;
+QString type;
+QString unit;
+QString pattern;
+QString limit;
+QString appliesAt;
+QStringList choices;
+QStringList modes;
+QJsonValue defaultValue;
+double min = 0;
+double step = 1;
+}
+struct Panel {
+QString id;
+QString title;
+QStringList needs;
+QStringList modes;
+}
+struct PanelState {
+Panel panel;
+bool available = false;
+QStringList missing;
+}
+struct ProviderDescriptor {
+QString id;
+QString name;
+QString family;
+QString isolation;
+QString create;
+QStringList workloads, os, display, files, network, devices, persistence, panels;
+QJsonObject alwaysGrants;
+QMap<QString, bool> limits;
+QMap<QString, QStringList> needsEvidence;
+QMap<QString, QString> warnWithout;
+QStringList supported(const QString &key) const;
+}
+struct ImageEntry {
+QString id, name, note, ref, os, family;
+bool isDefault = false;
+}
+struct Resources {
+int cpu = 0;
+qint64 memoryMiB = 0;
+qint64 diskGiB = 0;
+bool operator==(const Resources &o) const;
+QJsonObject toJson() const;
+static Resources fromJson(const QJsonObject &object);
+}
+struct OsRequirement {
+QString family, os;
+Resources minimum, recommended;
+}
+struct HostResources {
+int threads = 0;
+qint64 memoryMiB = 0;
+qint64 diskFreeGiB = 0;
+bool known() const;
+static HostResources detect(const QString &path);
+static HostResources fromJson(const QJsonObject &object);
+}
+struct ProviderStatus {
+QString id;
+QString status;
+QString reason;
+}
+struct Capabilities {
+QMap<QString, ProviderStatus> providers;
+QSet<QString> evidence;
+HostResources host;
+static Capabilities fromReplies(const QJsonObject &providersReply, const QJsonObject &hostReply, const HostResources &host);
+}
+struct ValidationResult {
+QString code;
+QString translationKey;
+QString text;
+QString field;
+QJsonObject toJson() const;
+}
+struct Requirement {
+QString key;
+QJsonValue value;
+QString origin;
+QString reason;
+QString question;
+}
+struct Candidate {
+QString provider;
+QString isolation;
+bool fits = false;
+QList<ValidationResult> reasons;
+QJsonObject toJson() const;
+}
+struct Resolution {
+QString question;
+QString key;
+QJsonValue value;
+QString label;
+QJsonObject toJson() const;
+}
+struct Conflict {
+ValidationResult problem;
+QStringList blocking;
+QString closest;
+QList<Resolution> resolutions;
+}
+struct Request {
+QJsonObject answers;
+QString provider;
+QString preset;
+std::optional<Resources> resources;
+QString name;
+}
+struct Plan {
+int contractVersion = 0;
+QString status;
+QMap<QString, Requirement> requirements;
+QStringList ask;
+QString provider, providerName, isolation, create, family;
+QString providerOrigin;
+QString reason;
+QStringList tie;
+bool tieMatters = false;
+QList<Candidate> candidates;
+QMap<QString, Resources> presets;
+QString preset;
+Resources resources;
+QMap<QString, bool> enforced;
+QList<ValidationResult> warnings;
+QList<ValidationResult> errors;
+std::optional<Conflict> conflict;
+QJsonObject toJson() const;
+bool ready() const;
+}
+struct CreateInput {
+QString name;
+QString image;
+struct Folder {
+QString path;
+bool readOnly = true;
+}
+QList<Folder> folders;
+QString installer;
+QString diskPath;
+QString runtimeDir;
+QString bridge = QStringLiteral("virbr0");
+QString hostArch = QStringLiteral("X86_64");
+}
+class Contract {
+static const Contract &builtin();
+static std::optional<Contract> load(const QString &directory, QString *error);
+int version() const;
+const QList<Question> &questions() const;
+const Question *question(const QString &id) const;
+const Question *questionForKey(const QString &key) const;
+const QList<ProviderDescriptor> &providers() const;
+const ProviderDescriptor *provider(const QString &id) const;
+const QList<Field> &fields() const;
+const Field *field(const QString &id) const;
+const QList<Panel> &panels() const;
+const QList<ImageEntry> &images() const;
+std::optional<OsRequirement> osRequirement(const QString &family, const QString &os) const;
+QString evidenceLabel(const QString &id) const;
+QString isolationLabel(const QString &id) const;
+int isolationStrength(const QString &id) const;
+QString trustFloor(const QString &trust) const;
+QStringList errorCodes() const;
+QString errorTranslationKey(const QString &code) const;
+QString errorSource(const QString &code) const;
+ValidationResult message(const QString &code, const QStringList &args, const QString &field = QString()) const;
+QStringList presets() const;
+QString defaultPreset() const;
+QJsonObject hostReserve() const;
+}
+class Planner {
+explicit Planner(const Contract &contract = Contract::builtin());
+Plan plan(const Request &request, const Capabilities &capabilities) const;
+QStringList visibleQuestions(const Plan &plan, UiMode mode) const;
+QList<PanelState> panels(const QString &provider, UiMode mode) const;
+QJsonObject createRequest(const Plan &plan, const CreateInput &input, QString *error) const;
+bool validName(const QString &name) const;
+}
+}

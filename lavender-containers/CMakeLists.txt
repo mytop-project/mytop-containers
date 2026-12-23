@@ -10,6 +10,9 @@ include(GNUInstallDirs)
 enable_testing()
 set(LAVENDER_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic")
 
+# The shared plan, capability and validation model (tracker #1016). Built and tested here; nothing installs it yet.
+add_subdirectory(plan)
+
 # The client library: protocol client, models, controller, and the QML views as resources.
 add_library(lavendercontainers SHARED
     src/DaemonClient.cpp

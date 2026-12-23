@@ -1,0 +1,25 @@
+{
+  "contract": "rainbow-environment-plan",
+  "version": 1,
+  "files": {
+    "questions": "questions.json",
+    "providers": "providers.json",
+    "os": "os.json",
+    "images": "images.json",
+    "fields": "fields.json",
+    "panels": "panels.json",
+    "evidence": "evidence.json",
+    "errors": "errors.json"
+  },
+  "isolation": [
+    { "id": "integrated", "label": "Integrated", "strength": 1 },
+    { "id": "contained", "label": "Contained", "strength": 2 },
+    { "id": "separate-computer", "label": "Separate computer", "strength": 3 }
+  ],
+  "trustFloor": { "trusted": "integrated", "unsure": "contained", "untrusted": "separate-computer" },
+  "hostReserve": { "threads": 2, "memoryPercent": 25, "memoryMinMiB": 2048, "diskGiB": 10 },
+  "presets": ["light", "medium", "heavy"],
+  "defaultPreset": "medium",
+  "uiModes": ["simple", "intermediate", "advanced"],
+  "defaultUiMode": "simple"
+}
