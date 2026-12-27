@@ -234,11 +234,13 @@ esac
         auto message = [&] { return items("discoveryMessage").first()->property("text").toString(); };
         const QString button = vm ? "discoverSession" : "discoverPodman";
         QVERIFY(items("emptyLabel").first()->isVisible());
-        click("addExisting");
-        QVERIFY(message().contains("unsupported"));
+        QVERIFY(items("firstRunHelp").first()->isVisible());
+        QVERIFY(!items("addExisting").first()->isVisible());
+        QVERIFY(!QFile::exists(dir.filePath("calls"))); // no automatic discovery
         controller->discoverExisting("LIBVIRT_QEMU_SYSTEM");
         QVERIFY(!QFile::exists(dir.filePath("calls")));
-        click(button);
+        click(vm ? "findFirstSession" : "findFirstPodman");
+        QVERIFY(waitFor([&] { return items(button).first()->hasActiveFocus(); }));
         QVERIFY(waitFor([&] { return message().contains("unavailable"); }));
         QVERIFY(QFile(dir.filePath("available")).open(QIODevice::WriteOnly));
         click("retryDiscovery");

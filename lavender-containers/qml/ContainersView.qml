@@ -11,6 +11,17 @@ Rectangle {
     /// The manager window's layout: a table with a toolbar acting on the selection, instead of one card per environment.
     property bool managerLayout: false
     readonly property var enrollment: controller ? controller.enrollment : ({})
+    readonly property bool firstRun: allowEnrollment && !!controller && controller.connected
+                                     && controller.model.count === 0 && !picking
+    function findEnvironments(backend) {
+        picking = true
+        controller.discoverExisting(backend)
+        // The first-run button disappears; continue keyboard navigation in the picker.
+        Qt.callLater(function() {
+            if (view.picking)
+                (backend === "LIBVIRT_QEMU_SESSION" ? discoverSessionButton : discoverPodmanButton).forceActiveFocus()
+        })
+    }
     onEnrollmentChanged: if (enrollment.stage === "done") picking = false
     signal isolationRequested(string workloadId)
     signal viewerRequested(string workloadId, string which)
@@ -92,11 +103,39 @@ Rectangle {
         }
         Label {
             objectName: "emptyLabel"
-            visible: !!view.controller && view.controller.connected && view.controller.model.count === 0
+            visible: view.firstRun || (!view.allowEnrollment && !!view.controller && view.controller.connected && view.controller.model.count === 0)
             width: parent.width
             wrapMode: Text.Wrap
             color: LavenderPalette.textMuted
-            text: view.allowEnrollment ? "No environments enrolled yet." : "No containers or virtual machines yet. Add one in Settings."
+            text: view.allowEnrollment ? "Find your environments" : "No containers or virtual machines yet. Add one in Settings."
+            font.bold: view.allowEnrollment
+            font.pixelSize: view.allowEnrollment ? LavenderPalette.fontSizeTitle : LavenderPalette.fontSizeSmall
+        }
+        Label {
+            objectName: "firstRunHelp"
+            visible: view.firstRun
+            width: parent.width
+            wrapMode: Text.Wrap
+            color: LavenderPalette.textMuted
+            text: "Nothing is enrolled yet. Search this user’s rootless Podman containers or libvirt user virtual machines. Searching won’t start, change, or enroll anything."
+        }
+        Flow {
+            visible: view.firstRun
+            width: parent.width
+            spacing: LavenderPalette.spacing / 2
+            enabled: !view.enrollment.busy
+            Button {
+                id: findFirstPodmanButton
+                objectName: "findFirstPodman"
+                text: "Find containers"
+                onClicked: view.findEnvironments("ROOTLESS_PODMAN")
+            }
+            Button {
+                id: findFirstSessionButton
+                objectName: "findFirstSession"
+                text: "Find virtual machines"
+                onClicked: view.findEnvironments("LIBVIRT_QEMU_SESSION")
+            }
         }
         Button {
             objectName: "retryConnection"
@@ -106,10 +145,18 @@ Rectangle {
         }
         Button {
             objectName: "addExisting"
-            visible: view.allowEnrollment && !!view.controller && view.controller.connected
+            visible: view.allowEnrollment && !!view.controller && view.controller.connected && !view.firstRun
             enabled: !view.enrollment.busy
-            text: view.picking ? "Back to environments" : "Enroll existing environment…"
-            onClicked: view.picking = !view.picking
+            text: view.picking ? "Back to environments" : "Find existing environments…"
+            onClicked: {
+                const backend = view.enrollment.backend
+                view.picking = !view.picking
+                if (!view.picking && view.firstRun)
+                    Qt.callLater(function() {
+                        if (view.firstRun)
+                            (backend === "LIBVIRT_QEMU_SESSION" ? findFirstSessionButton : findFirstPodmanButton).forceActiveFocus()
+                    })
+            }
         }
         ScrollView {
             id: picker
@@ -127,11 +174,13 @@ Rectangle {
                     visible: view.enrollment.stage !== "reloadFailed"
                     enabled: !view.enrollment.busy
                     Button {
+                        id: discoverPodmanButton
                         objectName: "discoverPodman"
                         text: "Rootless Podman"
                         onClicked: view.controller.discoverExisting("ROOTLESS_PODMAN")
                     }
                     Button {
+                        id: discoverSessionButton
                         objectName: "discoverSession"
                         text: "Libvirt user session"
                         onClicked: view.controller.discoverExisting("LIBVIRT_QEMU_SESSION")

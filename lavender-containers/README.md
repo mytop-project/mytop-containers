@@ -43,3 +43,11 @@ Everything below was NOT exercised; the tests use a fake daemon that reproduces 
   the QML plugin load path (`import Lavender.Containers` from an installed module), icons, translations, accessibility, dark/light themes.
 - Creation and removal against a real provider: the Environments page can create a container or a virtual machine, and the tests drive that flow
   against the fake daemon only. No create has run against a real Podman or libvirt session yet.
+
+### First run
+
+An empty inventory is not a search result. **Find containers** and **Find virtual machines** use the existing
+read-only discovery of this user's rootless Podman and libvirt user-session workloads. Results distinguish
+no unenrolled workloads from a failed provider lookup. A failed inventory connection offers retry instead.
+Explicit enrollment remains separate from discovery; this does not start or change an unenrolled workload.
+Distrobox-backed entries can be identified by the existing provider metadata when available.

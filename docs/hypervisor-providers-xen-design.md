@@ -1,5 +1,9 @@
 # Xen as a second hypervisor provider: design
 
+> Historical research snapshot merged for design provenance. This is not a current implementation or
+> an approved rbVM architecture. Later Rainbow API/provider decisions supersede any conflicting
+> component assumptions; deployment and isolation claims require independent current qualification.
+
 Status: design only. No product code, no host change, no build was made for this document.
 Base: `49c8358` (`ci/daemon-runbook`). Date: 2026-12-03. Tracker context: #985, #322.
 

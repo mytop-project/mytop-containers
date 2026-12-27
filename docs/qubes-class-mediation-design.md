@@ -1,5 +1,9 @@
 # Qubes-class mediation for the Lavender desktop: design
 
+> Historical research snapshot merged for design provenance. This is not a current implementation or
+> an approved rbVM architecture. Later Rainbow API/provider decisions supersede any conflicting
+> component assumptions; deployment and isolation claims require independent current qualification.
+
 Status: **design only**. Nothing in this document is implemented unless a row says **exists**, and each such row names the
 file it was read from. Nothing here was compiled or run. Where a mechanism needs a kernel, PipeWire, libvirt or Podman
 behaviour I could not confirm from source on this workstation, it is marked **to verify**.
