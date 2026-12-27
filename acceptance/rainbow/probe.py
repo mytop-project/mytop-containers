@@ -18,7 +18,7 @@ out = Path("evidence")
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
 width, height = map(int, sys.argv[1].split("x"))
 # The top navigation of tracker #1016, with a piece of text only that page shows.
-pages = [("Environments", "No environments enrolled yet"), ("Templates and images", "Fedora Toolbox"),
+pages = [("Environments", "Find your environments"), ("Templates and images", "Fedora Toolbox"),
          ("Activity", "No activity yet"), ("Settings", "UI mode")]
 desktop = Gio.DesktopAppInfo.new("mytop-containers.desktop")
 binary = desktop.get_executable()
@@ -184,10 +184,13 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 win, pid = launch()
 capture("loading", "Loading environments")
 release.set()
-empty, light = capture("empty-light", "No environments enrolled yet")
+empty, light = capture("empty-light", "Find your environments")
+for action in ("Find containers", "Find virtual machines"):
+    check(any(n["name"] == action and n["enabled"] for n in empty), "first-run accessible " + action)
+check(not (out / "direct-exec").exists(), "first-run does not discover automatically")
 check(any("New environment" in n["name"] and n["enabled"] for n in empty), "creation enabled")
 scheme("BreezeDark")
-_, dark = capture("empty-dark", "No environments enrolled yet")
+_, dark = capture("empty-dark", "Find your environments")
 check(light - dark > 40, "live Breeze palette change in same process")
 for i, (title, marker) in enumerate(pages, 1):
     key("alt+" + str(i))

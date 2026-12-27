@@ -35,6 +35,10 @@ jobs:
       matrix:
         size: [1180x760, 360x480]
     steps:
+      # Minimal Fedora images lack Git; install it before checkout so that the
+      # checked-out source has a verifiable commit, not the API archive fallback.
+      - name: Install Git for exact revision checkout
+        run: dnf install -y git
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ needs.resolve.outputs.revision }}
