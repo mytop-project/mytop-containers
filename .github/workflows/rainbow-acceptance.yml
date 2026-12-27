@@ -49,7 +49,7 @@ jobs:
           SOURCE_REVISION: ${{ needs.resolve.outputs.revision }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          test "$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)" = "$SOURCE_REVISION"
           mkdir evidence
           echo "$SOURCE_REVISION" > evidence/revision
           dnf install -y cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel \
