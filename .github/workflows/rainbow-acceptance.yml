@@ -1,12 +1,32 @@
 name: Rainbow installed accessibility
 on:
-  push:
-    branches: ['candidate/rainbow-atspi-*', develop]
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Branch, tag or full commit SHA to qualify (empty uses the dispatch revision)
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Resolve one immutable source revision
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse --verify HEAD^{commit})
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
   desktop:
+    needs: resolve
     runs-on: ubuntu-24.04
     container: registry.fedoraproject.org/fedora:44
     timeout-minutes: 25
@@ -17,13 +37,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ needs.resolve.outputs.revision }}
           persist-credentials: false
       - name: Install and identify the native client
         shell: bash
+        env:
+          SOURCE_REVISION: ${{ needs.resolve.outputs.revision }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
           mkdir evidence
-          echo "$GITHUB_SHA" > evidence/revision
+          echo "$SOURCE_REVISION" > evidence/revision
           dnf install -y cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel \
             xorg-x11-server-Xvfb xorg-x11-xauth xdotool dbus-daemon at-spi2-core \
             python3-gobject python3-pillow plasma-integration plasma-workspace breeze-icon-theme dejavu-sans-fonts
@@ -46,6 +70,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: mock-${{ matrix.size }}-${{ github.sha }}
+          name: mock-${{ matrix.size }}-${{ needs.resolve.outputs.revision }}
           path: evidence/
           if-no-files-found: error
