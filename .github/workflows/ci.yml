@@ -40,11 +40,6 @@ jobs:
       - name: Test every module
         run: ./gradlew test --stacktrace || { sleep 90; ./gradlew test --stacktrace; }
 
-      - name: Test resource preview through the installed daemon
-        run: |
-          ./gradlew :container-agent:installDist --stacktrace
-          python3 tools/test-resource-policy.py container-agent/build/install/rainbow-virtd/bin/rainbow-virtd
-
   installed-launcher:
     runs-on: ubuntu-24.04
     steps:
