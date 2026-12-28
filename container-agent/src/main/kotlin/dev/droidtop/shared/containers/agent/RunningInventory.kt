@@ -89,6 +89,8 @@ internal class RunningInventory(
         }
     }
 
+    fun stillCurrent(snapshot: InventorySnapshot): Boolean = synchronized(this) { !closed && current === snapshot }
+
     fun stillBound(id: String, runtime: CompartmentRuntime, provider: ManagedContainerBackend): Boolean = synchronized(this) {
         val binding = current.bindings[id] ?: return@synchronized false
         !closed && binding.first.runtime == runtime && binding.second === provider

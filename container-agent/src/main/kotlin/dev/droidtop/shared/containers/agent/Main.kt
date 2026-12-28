@@ -1,6 +1,8 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentResourceObservationReply
+import dev.droidtop.shared.containers.engine.ResourceReadingReason
 import dev.droidtop.shared.containers.engine.ComposeProjectsReply
 import dev.droidtop.shared.containers.engine.DockerCompatReport
 import dev.droidtop.shared.containers.engine.CompartmentBackend
@@ -13,6 +15,8 @@ import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.CompartmentEnterReply
 import dev.droidtop.shared.containers.engine.DistroboxSpec
 import dev.droidtop.shared.containers.engine.ProvidersReply
+import dev.droidtop.shared.containers.engine.ResourcePolicyReply
+import dev.droidtop.shared.containers.engine.ResourceObservationReport
 import dev.droidtop.shared.containers.engine.DaemonHello
 import dev.droidtop.shared.containers.engine.EngineInfoReply
 import dev.droidtop.shared.containers.engine.EngineRequest
@@ -86,6 +90,9 @@ fun main(args: Array<String>) {
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use snapshot-create|snapshot-list|snapshot-delete COMPARTMENT_ID [NAME] for committed Podman images or libvirt internal snapshots; snapshot-revert COMPARTMENT_ID NAME --confirm for a VM.")
+        println("Use $COMPARTMENT_RESOURCE_OBSERVATIONS [SOCKET] COMPARTMENT_ID to read execution-bound Podman cgroup accounting.")
+        println("Use $RESOURCE_OBSERVATIONS [SOCKET] to read the current daemon cgroup accounting, without managing workloads.")
+        println("Use $RESOURCE_POLICY_PREVIEW [SOCKET] KIND VISIBILITY BACKGROUND_POLICY CPU_PRESSURE MEMORY_PRESSURE to preview advisory resource policy without changing a workload.")
         println("Use compartment-metrics for a CPU, memory and process reading of each enrolled workload, and compartment-events [SECONDS] for recent container events.")
         println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
@@ -259,6 +266,57 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(InventoryReloadReply.serializer(), reply))
                 if (reply is InventoryReloadReply.Rejected) exitProcess(2)
+            }
+            COMPARTMENT_RESOURCE_OBSERVATIONS -> {
+                require(args.size in 2..3) { "Usage: rainbow-virtd $COMPARTMENT_RESOURCE_OBSERVATIONS [SOCKET] COMPARTMENT_ID" }
+                val id = requireNotNull(resourceCompartmentId("$COMPARTMENT_RESOURCE_OBSERVATIONS ${args.last()}")) {
+                    "Invalid compartment ID"
+                }
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 3) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "$COMPARTMENT_RESOURCE_OBSERVATIONS $id", 12_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(CompartmentResourceObservationReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The service did not return compartment resource observations", error)
+                }
+                if (reply is CompartmentResourceObservationReply.BoundReadings && reply.compartmentId != id) {
+                    throw UnconfirmedAgentReply("The service returned a different compartment")
+                }
+                println(json.encodeToString(CompartmentResourceObservationReply.serializer(), reply))
+                if (reply is CompartmentResourceObservationReply.Unavailable) exitProcess(2)
+            }
+            RESOURCE_OBSERVATIONS -> {
+                require(args.size <= 2) { USAGE }
+                val runtime = currentUserRuntime()
+                val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, RESOURCE_OBSERVATIONS, IO_TIMEOUT_NS)
+                val reply = try {
+                    json.decodeFromString(ResourceObservationReport.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The service did not return resource observations", error)
+                }
+                println(json.encodeToString(ResourceObservationReport.serializer(), reply))
+            }
+            RESOURCE_POLICY_PREVIEW -> {
+                require(args.size in 6..7) {
+                    "Usage: rainbow-virtd $RESOURCE_POLICY_PREVIEW [SOCKET] KIND VISIBILITY BACKGROUND_POLICY CPU_PRESSURE MEMORY_PRESSURE"
+                }
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 7) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val command = (listOf(RESOURCE_POLICY_PREVIEW) + args.takeLast(5)).joinToString(" ")
+                val scenario = requireNotNull(parseResourcePolicyScenario(command)) { "Invalid resource policy scenario" }
+                val record = exchange(runtime, socket, command, IO_TIMEOUT_NS)
+                val reply = try {
+                    json.decodeFromString(ResourcePolicyReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The service did not return a resource policy preview", error)
+                }
+                if (reply is ResourcePolicyReply.Preview && reply.scenario != scenario) {
+                    throw UnconfirmedAgentReply("The service returned a different resource policy scenario")
+                }
+                println(json.encodeToString(ResourcePolicyReply.serializer(), reply))
+                if (reply is ResourcePolicyReply.Invalid) exitProcess(1)
             }
             "compartment-statuses" -> {
                 require(args.size <= 2) { USAGE }
@@ -1084,6 +1142,10 @@ private fun servePeer(
             when (command) {
                 "info" -> infoJson.encodeToString(EngineInfoReply.serializer(), infoFor(protocol, dispatch(EngineRequest.Info)))
                 "daemon-capabilities" -> json.encodeToString(DaemonHello.serializer(), daemonHello())
+                RESOURCE_OBSERVATIONS -> json.encodeToString(
+                    ResourceObservationReport.serializer(),
+                    collectResourceObservations(observeCurrentCgroup()),
+                )
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
                 "libvirt-capabilities" -> {
                     // Share the preview slots so capability queries cannot starve lifecycle requests.
@@ -1139,6 +1201,27 @@ private fun servePeer(
                     }
                 }
                 else -> when {
+                    command.substringBefore(' ') == COMPARTMENT_RESOURCE_OBSERVATIONS -> {
+                        val binding = resourceCompartmentId(command)?.let(bindings::get)
+                        val reply = when {
+                            binding == null -> CompartmentResourceObservationReply.Unavailable(ResourceReadingReason.COMPARTMENT_NOT_VISIBLE)
+                            binding.second !is RootlessPodman -> CompartmentResourceObservationReply.Unavailable(ResourceReadingReason.BACKEND_NOT_SUPPORTED)
+                            !previewSlots.tryAcquire() -> CompartmentResourceObservationReply.Unavailable(ResourceReadingReason.PROVIDER_BUSY)
+                            else -> try {
+                                val provider = binding.second as RootlessPodman
+                                observeCompartmentResources(
+                                    binding.first, provider::inspectResourceIdentity,
+                                    { inventory.stillCurrent(snapshot) && inventory.stillBound(binding.first.id, binding.first.runtime, provider) },
+                                )
+                            } finally {
+                                previewSlots.release()
+                            }
+                        }
+                        json.encodeToString(CompartmentResourceObservationReply.serializer(), reply)
+                    }
+                    command.substringBefore(' ') == RESOURCE_POLICY_PREVIEW -> json.encodeToString(
+                        ResourcePolicyReply.serializer(), resourcePolicyCommand(command),
+                    )
                     command.startsWith("compartment-execution-current ") -> {
                         val current = forSelectedVm(command.substringAfter(' '), bindings, { false }) { compartment, vm, expected ->
                             expected != null && vm.observeExecution()?.id == expected &&

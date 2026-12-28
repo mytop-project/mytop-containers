@@ -69,6 +69,20 @@ filesystems, whether controllers could be read for the agent's current cgroup, a
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply.
 
+### Resource policy preview
+
+The daemon can preview foreground/background policy for native processes,
+containers, VMs and system services without changing any host settings.
+For example, `rainbow-virtd resource-policy-preview CONTAINER HIDDEN MANAGED ELEVATED CRITICAL`.
+The scenario is supplied by the caller; it cannot authorize or apply changes.
+Use `rainbow-virtd resource-observations` for read-only accounting of the
+current daemon cgroup. That aggregate is not an individual workload.
+Use `rainbow-virtd compartment-resource-observations COMPARTMENT_ID` for a
+verified enrolled rootless Podman workload; unsupported providers or changed
+execution bindings are unavailable rather than idle. See
+[resource lifecycle policy](docs/resource-lifecycle-policy.md) for the wire
+tokens, safety gates and planned provider boundaries.
+
 ### Compartment inventory
 
 Save the JSON array of compartment definitions at

@@ -1,0 +1,151 @@
+# Rainbow resource lifecycle policy
+
+A phone still pays for native application processes, runtimes, GPU buffers,
+background activity and service dependencies. Isolation and resource management
+are independent: the first limits authority; the second controls contention
+and process lifetime. Keep one workload manager that accepts visibility hints
+from Carabiner and presents information to Lavender, Lilac and OniiDroid. It
+must not replace a provider, systemd, or the compositor's rendering policy.
+
+## First slice: policy preview
+
+The existing Kotlin `rainbow-virtd` now has a separate, owner-authenticated
+socket command and CLI for hypothetical scenarios:
+
+    rainbow-virtd resource-policy-preview CONTAINER HIDDEN MANAGED ELEVATED CRITICAL
+
+Fields, all uppercase enum tokens:
+
+- Workload: NATIVE_PROCESS, CONTAINER, VIRTUAL_MACHINE, SYSTEM_SERVICE.
+- Visibility: FOREGROUND, HIDDEN, UNKNOWN.
+- Background policy: UNMANAGED, MANAGED, KEEP_ACTIVE.
+- CPU pressure and memory pressure, independently: NORMAL, ELEVATED, CRITICAL,
+  UNKNOWN.
+
+The separate response has type `preview`, echoes the scenario, carries
+`mode=PREVIEW_ONLY`, a stable reason and zero or more recommendation codes.
+There is no runtime identity, numeric budget, cgroup path, PID, unit name or
+provider invocation on this interface. Its data is synthetic, not observed
+host state or authorization. An older daemon has no such handler; that is
+unsupported, not consent. Existing request and reply shapes are unchanged.
+
+Foreground, missing visibility, no opt-in, and explicit background keep-alive
+do not receive restrictive recommendations. Hidden, managed workloads can be
+considered for a lower relative CPU weight when CPU is strained and
+cooperative memory trimming when memory is strained. Neither recommendation
+is an instruction to freeze or terminate. Missing pressure data remains
+UNKNOWN; one known pressure domain can inform its own recommendation only.
+System services always require separate authority, regardless of visibility.
+The contract includes native processes and system services as scenario
+classes without falsely advertising their provider support.
+
+## Read-only observations
+
+`rainbow-virtd resource-observations` returns a separate typed report with
+scope `CURRENT_DAEMON_CGROUP_AGGREGATE` and authority `READ_ONLY`. The client
+cannot supply a PID, unit, runtime ID, cgroup or filesystem path. The daemon
+derives its current cgroup from its own kernel membership and mountinfo,
+accepts only a canonical cgroup v2 filesystem directory, checks identity and
+membership around the bounded reads, and refuses traversal or missing
+membership rather than falling back to an ancestor. The cgroup may include
+the daemon's peers and descendants, so this is aggregate accounting, not
+per-daemon resource use or proof of a separate workload.
+
+Each reading independently carries OBSERVED (typed value), UNAVAILABLE
+(reason), or UNSUPPORTED (counter or cgroup v2 not exposed). CPU cumulative
+microseconds and throttling counters, memory.current bytes, memory.events
+counters, and CPU/memory/I/O PSI percentages and cumulative microseconds
+remain separate. Optional missing fields are null. Unknown or malformed
+counters are never substituted with zero, and an observed zero remains
+zero. A change of cgroup membership or identity invalidates the batch.
+The current report makes no claim of controller delegation/writability and
+is not fed into an automatic policy executor.
+
+The current-daemon aggregate does not establish any individual workload
+scope. Use the separate enrolled-workload command below for an identified
+container; never use the daemon aggregate as a per-workload policy signal.
+
+## Execution-bound Podman observations
+
+`rainbow-virtd compartment-resource-observations COMPARTMENT_ID` accepts
+only a visible enrolled compartment ID, not a PID, cgroup path, systemd unit,
+container ID, or arbitrary command. The dedicated socket operation uses the
+existing owner authentication, protocol visibility, inventory snapshot and
+bounded provider slots. An older daemon or provider may not support this
+operation; do not fall back to an arbitrary cgroup. The regular lifecycle
+inspection format is unchanged.
+
+For rootless Podman-family workloads the internal provider inspection returns
+the full enrolled ID, active state, init PID, provider start timestamp and
+provider-reported cgroup. The current execution token includes the kernel
+boot ID and PID start ticks. The cgroup must be a dedicated scope named by
+the full container ID, the init's actual cgroup membership must be that
+scope or an exact descendant, and the daemon must not be inside it. A
+canonical cgroup v2 filesystem directory is resolved from the kernel
+mountinfo (no ancestor or alias guessing). The private PID/path are never
+serialized. The provider execution, inventory snapshot, membership and
+directory identity are rechecked around the counter batch; a restart, move,
+missing evidence, unrecognized scope, changed enrollment or provider failure
+discards the readings. This is a point-in-time read-only observation, not an
+atomic control/delegation guarantee.
+
+A successful binding returns `bound-readings`, the compartment ID, opaque
+execution token, and a report with scope `ENROLLED_PODMAN_CGROUP_AGGREGATE`
+and authority `READ_ONLY`. Missing counters retain individual reasons.
+A shared scope, vanished or stopped runtime, VM, native process, system
+service or unverified provider is unavailable rather than an idle zero.
+The aggregate may include descendants; it does not establish exclusive
+membership or per-application consumption. No control files are opened for
+writing; no CPU weight, quota, memory limit, freeze or termination can be
+requested here.
+
+## Follow-up enforcement stages
+
+1. Current-daemon and execution-bound Podman read-only observations are available.
+   Expand verified observation to other providers and establish actual controller delegation evidence.
+   Pressure thresholds and dwell times must be explicit policy with hysteresis,
+   not permanent magic numbers. Missing evidence means no control change.
+2. Bind native applications and additional managed user workloads to a verified
+   execution under the user manager at spawn or enrollment. Do not infer
+   management authority from a window title, PID alone, or a cgroup pathname
+   supplied by a client. Where systemd owns scopes or services, use its
+   authenticated provider/control interfaces. Podman/VM provider limits must
+   be written through their respective APIs, not their private cgroup files.
+3. Reserve the foreground budget, then consider relative CPU weights on
+   eligible background work. Capability-check controller delegation,
+   verify execution identity immediately before applying, and read values
+   back. Record what changed and restore on policy transition, restart or
+   unmanage. An unsuccessful update is not an applied policy.
+4. Provide opt-in background allowances for calls, alarms, notifications,
+   active audio, synchronization, downloads and user-requested work. Use
+   verified leases with expiry where appropriate. Visibility loss never means
+   a safe point. Prefer explicit cooperation for state saving and trimming.
+   Freeze must be a separately authorized provider capability and opt-in,
+   with bounded thaw latency and explicit recovery; it does not free RAM.
+   Do not automatically terminate or freeze arbitrary services.
+5. System-wide services remain outside the session daemon's authority.
+   Introduce explicitly admitted service definitions and an independently
+   authenticated privileged provider (e.g. systemd system-manager API with
+   narrowly scoped authorization). No service-name guesses, shell-based
+   privileged commands, or automatic changes to boot, telephony, networking
+   or other system-critical services. Native desktop/mobile users may choose
+   profiles, but neither UI nor Carabiner owns these provider decisions.
+6. Port the same contract and matrix to rainbow-virt-daemon before switching
+   desktop/mobile to its native runtime. Current native daemon is still at
+   the discovery stage; do not advertise an enforcement capability until
+   the native provider is implemented and qualified.
+
+## Qualification
+
+The agent JUnit suite checks all 576 policy combinations plus counter parsing,
+wire round trips, stale execution/PID, membership changes, inventory replacement
+and unsupported scope/command refusal. The installed-service smoke
+(`tools/test-resource-policy.py`) runs a private temporary daemon and compares
+available aggregate counters with independently sampled kernel values.
+
+For machines with rootless Podman and cgroup v2, explicitly run
+`python3 tools/test-enrolled-podman-resources.py PATH_TO_INSTALLED_AGENT --image LOCAL_TEST_IMAGE`.
+It uses one disposable, no-network fixture from an already-local image;
+verifies independent CPU/memory readings, stopped refusal and a new execution
+token after restarting the same fixture; and removes only its own container.
+It does not pull images or change resource-controller settings.

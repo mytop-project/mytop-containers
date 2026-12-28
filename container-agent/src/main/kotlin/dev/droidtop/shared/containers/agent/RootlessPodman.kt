@@ -21,13 +21,24 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         val args = when (request) {
             is EngineRequest.Inspect -> listOf(
                 operation, "--format",
-                "{{.ID}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
-                    "{{range .Mounts}}{{if eq .Type \"bind\"}}x{{break}}{{end}}{{end}}-",
+                INSPECT_FORMAT,
             )
             is EngineRequest.Stop -> listOf(operation, "--time", "10")
             is EngineRequest.Start -> listOf(operation)
         }
         return localPodmanCommand(args + listOf("--", allowedId))
+    }
+
+    /** Optional cgroup observation must not change the normal lifecycle inspect contract on older providers. */
+    fun inspectResourceIdentity(): BackendInspection {
+        val request = EngineRequest.Inspect(listOf(allowedId))
+        val command = localPodmanCommand(listOf(
+            "inspect", "--format", "$INSPECT_FORMAT {{if .State.CgroupPath}}{{.State.CgroupPath}}{{else}}-{{end}}",
+            "--", allowedId,
+        ))
+        var observation: RuntimeObservation? = null
+        val reply = executeOperation(request, processBuilder = command) { observation = it }
+        return BackendInspection(reply, observation)
     }
 
     override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply =
@@ -53,7 +64,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size != 5 || fields[0] != allowedId ||
+        if (fields.size !in 5..6 || fields[0] != allowedId ||
             !containerStateName.matches(fields[1]) || fields[4] !in setOf("-", "x-")
         ) return null
         val state = fields[1]
@@ -73,6 +84,9 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
             residualAuthority = if (active) bindMount else emptySet(),
             plannedResidualAuthority = if (active) emptySet() else bindMount,
             executionId = executionId,
+            podmanResourceIdentity = if (pid != null && executionId != null) fields.getOrNull(5)
+                ?.takeIf { validPodmanCgroupPath(allowedId, it) }
+                ?.let { PodmanResourceIdentity(pid, executionId, it) } else null,
         )
     }
 
@@ -82,6 +96,10 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         else -> "Podman rejected the operation"
     }
 }
+
+private const val INSPECT_FORMAT =
+    "{{.ID}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt.UnixNano}} " +
+        "{{range .Mounts}}{{if eq .Type \"bind\"}}x{{break}}{{end}}{{end}}-"
 
 private val bootIdPath = Path.of("/proc/sys/kernel/random/boot_id")
 private val hex = HexFormat.of()
