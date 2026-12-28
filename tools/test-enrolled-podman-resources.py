@@ -2,7 +2,8 @@
 """Explicit live qualification against an isolated rootless Podman fixture only.
 
 Requires an already-local image with 'sleep', a non-root user, cgroup v2 and
-the installed agent. Never pulls an image or changes a resource controller.
+the installed agent. Never pulls an image. The explicit CPU exercise changes
+only the disposable container through the ordinary provider API.
 """
 import argparse
 import json
@@ -18,6 +19,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("agent", type=Path)
     parser.add_argument("--image", required=True, help="Already-local fixture image containing sleep")
+    parser.add_argument("--exercise-persistent-cpu", action="store_true",
+                        help="Approve a CPU-share change only in the disposable fixture")
     args = parser.parse_args()
     agent = str(args.agent.resolve(strict=True))
     assert os.getuid() != 0, "Test requires the current rootless user"
@@ -41,7 +44,8 @@ def main():
         container_id = None
         try:
             name = "rainbow-resource-fixture-" + uuid.uuid4().hex[:12]
-            container_id = podman("run", "--detach", "--pull=never", "--network=none",
+            cpu_args = ["--cpu-shares=1024"] if args.exercise_persistent_cpu else []
+            container_id = podman("run", "--detach", "--pull=never", "--network=none", *cpu_args,
                                   "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
                                   "--name", name, args.image, "sleep", "180")
             assert len(container_id) == 64 and all(c in "0123456789abcdef" for c in container_id)
@@ -90,13 +94,51 @@ def main():
                 assert group not in json.dumps(result), "The cgroup path must not cross the public API"
                 return result["executionId"]
 
+            def cpu_request(command, *values, expected=0):
+                result = subprocess.run([agent, command, str(endpoint), "fixture", *values],
+                                        env=test_env, capture_output=True, text=True, timeout=65)
+                assert result.returncode == expected, (result.stdout, result.stderr)
+                return json.loads(result.stdout)
+
+            def cpu_configuration():
+                return int(podman("container", "inspect", "--format", "{{.HostConfig.CpuShares}}", container_id))
+
             first = check_reading()
+            if args.exercise_persistent_cpu:
+                before = cpu_configuration()
+                assert before == 1024
+                plan = cpu_request("compartment-cpu-plan", "512")
+                assert plan["type"] == "plan", plan
+                assert plan["runtime"]["instanceId"] == container_id, plan
+                assert plan["persistence"] == "PERSISTS_ACROSS_RESTART", plan
+                assert plan["executionId"] == first
+                assert cpu_configuration() == before, "Planning changed a workload"
+                applied = cpu_request("compartment-cpu-apply", "512", plan["approvalToken"], "CONFIRM_PERSISTENT_CPU_SHARES")
+                assert applied["type"] == "applied", applied
+                assert applied["approvalId"] == plan["approvalId"] and "approvalToken" not in applied
+                assert applied["before"]["configuredShares"] == 1024
+                assert applied["after"]["configuredShares"] == 512
+                assert applied["after"]["cgroupWeight"] < applied["before"]["cgroupWeight"]
+                assert cpu_configuration() == 512
+                replay = cpu_request("compartment-cpu-apply", "512", plan["approvalToken"], "CONFIRM_PERSISTENT_CPU_SHARES", expected=2)
+                assert replay == {"type": "rejected", "reason": "PLAN_EXPIRED_OR_USED"}, replay
+                stale = cpu_request("compartment-cpu-plan", "1024")
+                assert stale["executionId"] == first
+
             podman("container", "stop", "--time=1", container_id)
             stopped = observe()
             assert stopped == {"type": "unavailable", "reason": "EXECUTION_BINDING_UNVERIFIED"}, stopped
             podman("container", "start", container_id)
             second = check_reading()
             assert first != second, "Restart must create a new execution binding"
+            if args.exercise_persistent_cpu:
+                assert cpu_configuration() == 512, "Explicit persistent shares must survive restart"
+                expired_execution = cpu_request("compartment-cpu-apply", "1024", stale["approvalToken"],
+                                                 "CONFIRM_PERSISTENT_CPU_SHARES", expected=2)
+                assert expired_execution == {"type": "rejected", "reason": "EXECUTION_UNVERIFIED"}, expired_execution
+                assert cpu_configuration() == 512, "Stale execution approval changed the restarted container"
+                print("Real persistent CPU plan/approval, kernel readback, replay and stale execution refusal passed")
+
             print("Real rootless Podman fixture: independently checked CPU and memory, stopped refusal, restart identity change")
         finally:
             if daemon is not None:

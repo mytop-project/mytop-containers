@@ -28,7 +28,7 @@ private const val MAX_MOUNTINFO_BYTES = 1024 * 1024
 private val whitespace = Regex("\\s+")
 
 internal enum class CgroupCounter(val filename: String) {
-    CPU("cpu.stat"), MEMORY_EVENTS("memory.events"), MEMORY_CURRENT("memory.current"),
+    CPU("cpu.stat"), CPU_WEIGHT("cpu.weight"), MEMORY_EVENTS("memory.events"), MEMORY_CURRENT("memory.current"),
     CPU_PRESSURE("cpu.pressure"), MEMORY_PRESSURE("memory.pressure"), IO_PRESSURE("io.pressure"),
 }
 

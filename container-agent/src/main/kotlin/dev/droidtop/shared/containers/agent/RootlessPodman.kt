@@ -11,7 +11,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 
-internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allowedId, "Podman") {
+internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allowedId, "Podman"), PersistentCpuProvider {
     init {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }
@@ -41,6 +41,45 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         return BackendInspection(reply, observation)
     }
 
+    private fun inspectCpuConfiguration(): RuntimeObservation? {
+        val request = EngineRequest.Inspect(listOf(allowedId))
+        val command = localPodmanCommand(listOf(
+            "inspect", "--format",
+            "$INSPECT_FORMAT {{if .State.CgroupPath}}{{.State.CgroupPath}}{{else}}-{{end}} {{.HostConfig.CpuShares}}",
+            "--", allowedId,
+        ))
+        var observation: RuntimeObservation? = null
+        val reply = executeOperation(request, processBuilder = command) { observation = it }
+        return observation?.takeIf { reply is ContainerLifecycleReply.Completed && it.state == "running" }
+    }
+
+    override fun <T> withCpuOperation(busy: () -> T, operation: () -> T): T =
+        withRuntimeOperation({ busy() }, operation)
+
+    override fun readCpuEvidence(): CpuResourceEvidence? {
+        val before = inspectCpuConfiguration() ?: return null
+        val identity = before.podmanResourceIdentity ?: return null
+        val configured = before.podmanCpuShares ?: return null
+        val cgroup = bindPodmanCgroup(allowedId, identity) as? CurrentCgroup.Bound ?: return null
+        val reader = cgroup.reader
+        if (!reader.stillCurrent()) return null
+        val weight = reader.read(CgroupCounter.CPU_WEIGHT).value?.trim()?.toIntOrNull()?.takeIf { it in 1..10000 } ?: return null
+        val after = inspectCpuConfiguration() ?: return null
+        if (after.podmanResourceIdentity != identity || after.podmanCpuShares != configured || !reader.stillCurrent()) return null
+        return CpuResourceEvidence(identity, dev.droidtop.shared.containers.engine.CpuShareReading(configured, weight), reader::stillCurrent)
+    }
+
+    override fun updatePersistentCpuShares(shares: Int): Boolean {
+        if (shares !in supportedCpuShares) return false
+        val reply = executeRuntimeOperation(
+            "cpu-share-update",
+            localPodmanCommand(listOf("update", "--cpu-shares=$shares", "--", allowedId)),
+            { ContainerLifecycleReply.Failed("Podman did not confirm the CPU-share update", it) },
+            confirmsOutput = { it == allowedId },
+        )
+        return reply is ContainerLifecycleReply.Completed
+    }
+
     override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply =
         executeOperation(request, confirmsOutput = { request is EngineRequest.Inspect || it == allowedId })
 
@@ -64,7 +103,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size !in 5..6 || fields[0] != allowedId ||
+        if (fields.size !in 5..7 || fields[0] != allowedId ||
             !containerStateName.matches(fields[1]) || fields[4] !in setOf("-", "x-")
         ) return null
         val state = fields[1]
@@ -87,6 +126,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
             podmanResourceIdentity = if (pid != null && executionId != null) fields.getOrNull(5)
                 ?.takeIf { validPodmanCgroupPath(allowedId, it) }
                 ?.let { PodmanResourceIdentity(pid, executionId, it) } else null,
+            podmanCpuShares = fields.getOrNull(6)?.toIntOrNull()?.takeIf { it == 0 || it in 2..262144 },
         )
     }
 

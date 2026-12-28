@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CompartmentResourceObservationReply
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.ResourceObservationScope
@@ -27,7 +28,7 @@ internal fun observeCompartmentResources(
     bind: (String, PodmanResourceIdentity) -> CurrentCgroup = ::bindPodmanCgroup,
 ): CompartmentResourceObservationReply {
     fun missing(reason: ResourceReadingReason) = CompartmentResourceObservationReply.Unavailable(reason)
-    if (!compartment.runtime.backend.isPodmanFamily) return missing(ResourceReadingReason.BACKEND_NOT_SUPPORTED)
+    if (compartment.runtime.backend != CompartmentBackend.ROOTLESS_PODMAN) return missing(ResourceReadingReason.BACKEND_NOT_SUPPORTED)
     if (!stillEnrolled()) return missing(ResourceReadingReason.INVENTORY_CHANGED)
     val id = compartment.runtime.instanceId
     fun identity(): PodmanResourceIdentity? {

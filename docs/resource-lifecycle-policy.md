@@ -75,7 +75,7 @@ bounded provider slots. An older daemon or provider may not support this
 operation; do not fall back to an arbitrary cgroup. The regular lifecycle
 inspection format is unchanged.
 
-For rootless Podman-family workloads the internal provider inspection returns
+For enrolled `ROOTLESS_PODMAN` workloads the internal provider inspection returns
 the full enrolled ID, active state, init PID, provider start timestamp and
 provider-reported cgroup. The current execution token includes the kernel
 boot ID and PID start ticks. The cgroup must be a dedicated scope named by
@@ -92,12 +92,59 @@ atomic control/delegation guarantee.
 A successful binding returns `bound-readings`, the compartment ID, opaque
 execution token, and a report with scope `ENROLLED_PODMAN_CGROUP_AGGREGATE`
 and authority `READ_ONLY`. Missing counters retain individual reasons.
-A shared scope, vanished or stopped runtime, VM, native process, system
-service or unverified provider is unavailable rather than an idle zero.
+A shared scope, vanished or stopped runtime, integrated container, VM, native
+process, system service or unverified provider is unavailable rather than an idle zero.
 The aggregate may include descendants; it does not establish exclusive
 membership or per-application consumption. No control files are opened for
 writing; no CPU weight, quota, memory limit, freeze or termination can be
 requested here.
+
+## Explicit persistent CPU shares
+
+The existing local rootless Podman provider can change the relative CPU share
+configuration of a **running, enrolled ROOTLESS_PODMAN container** after the owner explicitly
+approves persistence. This is a manual workload configuration action, not a
+visibility-triggered policy, CPU quota, or promise of absolute CPU time.
+
+    rainbow-virtd compartment-cpu-plan COMPARTMENT_ID 512
+    rainbow-virtd compartment-cpu-apply COMPARTMENT_ID 512 TOKEN CONFIRM_PERSISTENT_CPU_SHARES
+
+The plan displays the exact enrolled runtime ID, execution ID, current
+configured CPU shares and observed kernel weight, requested value, and
+`PERSISTS_ACROSS_RESTART`. Available settings are 128, 256, 512, 1024, 2048,
+4096. A provider-configured 0 represents its default, not a zero CPU budget.
+An equivalent setting is rejected without mutation. Plans are in-memory,
+limited in number, single-use, expire after 120 seconds and are invalidated
+by an inventory or execution change. The caller must send the exact plan
+token, compartment and value with the explicit persistence confirmation.
+The result's approval ID is a token fingerprint for correlation, not the
+spent token. This records exact intent on the owner-authenticated socket;
+it does not authenticate a separate human or provide a durable audit log.
+
+The resource operation holds the existing per-runtime provider lock,
+revalidates provider identity, current cgroup scope, baseline shares/weight
+and inventory before invoking only `podman container update --cpu-shares`
+with the exact full container ID. Readback requires the same execution and
+enrollment, exact configured value, and a real kernel weight change in the
+expected direction. Controller files are only read by the daemon. Unsupported
+providers or missing evidence cannot make a plan. Before mutation a stale
+approval is rejected. Once the provider update is issued, timeout, provider
+error, changed execution, mismatching readback or lost confirmation means
+`unknown`: persistence may already have changed; inspect again, never blindly
+retry or automatically roll back. The CLI exit status is 2 for a rejection
+and 3 for a returned unknown outcome.
+
+Podman updates durable configuration ([Podman 6.2.1 update documentation](https://docs.podman.io/en/v6.2.1/markdown/podman-update.1.html)).
+Its public update operation has no atomic expected-execution compare-and-set.
+The before/after execution fence detects but cannot exclude an outside
+stop/start race during the operation. Owner approval explicitly authorizes
+this durable container's persistent share change; execution token equality
+is still required before the call and for a positive acknowledgement. An
+execution-only limit or automatic adaptive background weight remains
+unsupported until a provider can supply the required atomic authority and
+safe lifecycle restoration. No service, VM, native app, memory limit or
+quota mutation is implemented here. Integrated containers use a different
+provider adapter and are not admitted for this operation.
 
 ## Follow-up enforcement stages
 
@@ -111,7 +158,8 @@ requested here.
    supplied by a client. Where systemd owns scopes or services, use its
    authenticated provider/control interfaces. Podman/VM provider limits must
    be written through their respective APIs, not their private cgroup files.
-3. Reserve the foreground budget, then consider relative CPU weights on
+3. The manual Podman persistent-share path is separate from adaptive policy.
+   Reserve the foreground budget, then consider relative CPU weights on
    eligible background work. Capability-check controller delegation,
    verify execution identity immediately before applying, and read values
    back. Record what changed and restore on policy transition, restart or
@@ -148,4 +196,8 @@ For machines with rootless Podman and cgroup v2, explicitly run
 It uses one disposable, no-network fixture from an already-local image;
 verifies independent CPU/memory readings, stopped refusal and a new execution
 token after restarting the same fixture; and removes only its own container.
-It does not pull images or change resource-controller settings.
+It does not pull images or change resource-controller settings by default.
+With the explicit `--exercise-persistent-cpu` switch it additionally performs
+the approved persistent CPU-share change on that same disposable fixture,
+checks the real kernel and provider readback, confirms restart persistence,
+and rejects replay and stale execution approval.

@@ -79,7 +79,9 @@ Use `rainbow-virtd resource-observations` for read-only accounting of the
 current daemon cgroup. That aggregate is not an individual workload.
 Use `rainbow-virtd compartment-resource-observations COMPARTMENT_ID` for a
 verified enrolled rootless Podman workload; unsupported providers or changed
-execution bindings are unavailable rather than idle. See
+execution bindings are unavailable rather than idle. An explicit
+`compartment-cpu-plan` / `compartment-cpu-apply` can approve a persistent relative
+CPU share for an enrolled rootless container; no automatic adaptive mutation. See
 [resource lifecycle policy](docs/resource-lifecycle-policy.md) for the wire
 tokens, safety gates and planned provider boundaries.
 

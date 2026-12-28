@@ -163,6 +163,18 @@ def main():
                     with peer.makefile("rb") as response:
                         refusal = json.loads(response.readline())
                         assert refusal == {"type": "unavailable", "reason": "COMPARTMENT_NOT_VISIBLE"}, refusal
+            for command, reason in (
+                    ("compartment-cpu-plan missing-workload 512", "COMPARTMENT_NOT_VISIBLE"),
+                    ("compartment-cpu-plan /sys/fs/cgroup 512", "INVALID_REQUEST"),
+                    ("compartment-cpu-apply missing-workload 512 " + "a" * 32, "INVALID_REQUEST")):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                    peer.settimeout(5)
+                    peer.connect(str(endpoint))
+                    peer.sendall((command + "\n").encode())
+                    with peer.makefile("rb") as response:
+                        refusal = json.loads(response.readline())
+                        assert refusal == {"type": "rejected", "reason": reason}, refusal
+            print("Persistent CPU IPC refuses unknown IDs, paths and unconfirmed requests")
             print("Compartment resource IPC rejects unknown IDs and arbitrary PID/path selectors")
             print("Resource observations CLI/socket checks passed")
             assert list(config.iterdir()) == [], "Preview and observations must not persist anything"

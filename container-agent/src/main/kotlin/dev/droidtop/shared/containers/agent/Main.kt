@@ -1,6 +1,8 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
+import dev.droidtop.shared.containers.engine.PersistentCpuReply
+import dev.droidtop.shared.containers.engine.PersistentCpuReason
 import dev.droidtop.shared.containers.engine.CompartmentResourceObservationReply
 import dev.droidtop.shared.containers.engine.ResourceReadingReason
 import dev.droidtop.shared.containers.engine.ComposeProjectsReply
@@ -90,6 +92,8 @@ fun main(args: Array<String>) {
         println("Use integrated-create SPEC.json COMPARTMENT_ID to create and enroll a distrobox-style container that shares only what the spec lists.")
         println("Use compose-enroll PROJECT [--dry-run] to enroll a Compose project's containers as one group, in start order.")
         println("Use snapshot-create|snapshot-list|snapshot-delete COMPARTMENT_ID [NAME] for committed Podman images or libvirt internal snapshots; snapshot-revert COMPARTMENT_ID NAME --confirm for a VM.")
+        println("Use $CPU_PLAN [SOCKET] COMPARTMENT_ID SHARES to preview a persistent Podman CPU-share change.")
+        println("Use $CPU_APPLY [SOCKET] COMPARTMENT_ID SHARES TOKEN $PERSISTENT_CPU_CONFIRMATION after approving persistence.")
         println("Use $COMPARTMENT_RESOURCE_OBSERVATIONS [SOCKET] COMPARTMENT_ID to read execution-bound Podman cgroup accounting.")
         println("Use $RESOURCE_OBSERVATIONS [SOCKET] to read the current daemon cgroup accounting, without managing workloads.")
         println("Use $RESOURCE_POLICY_PREVIEW [SOCKET] KIND VISIBILITY BACKGROUND_POLICY CPU_PRESSURE MEMORY_PRESSURE to preview advisory resource policy without changing a workload.")
@@ -266,6 +270,28 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(InventoryReloadReply.serializer(), reply))
                 if (reply is InventoryReloadReply.Rejected) exitProcess(2)
+            }
+            CPU_PLAN, CPU_APPLY -> {
+                val count = if (args[0] == CPU_PLAN) 2 else 4
+                require(args.size in count + 1..count + 2) {
+                    "Usage: $CPU_PLAN [SOCKET] ID SHARES or $CPU_APPLY [SOCKET] ID SHARES TOKEN $PERSISTENT_CPU_CONFIRMATION"
+                }
+                val command = (listOf(args[0]) + args.takeLast(count)).joinToString(" ")
+                requireNotNull(parseCpuRequest(command)) { "Invalid CPU shares or missing explicit persistence confirmation" }
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == count + 2) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, command, 60_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(PersistentCpuReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The service did not confirm the CPU-share request; inspect before retrying", error)
+                }
+                println(json.encodeToString(PersistentCpuReply.serializer(), reply))
+                when (reply) {
+                    is PersistentCpuReply.Rejected -> exitProcess(2)
+                    is PersistentCpuReply.Unknown -> exitProcess(3)
+                    else -> Unit
+                }
             }
             COMPARTMENT_RESOURCE_OBSERVATIONS -> {
                 require(args.size in 2..3) { "Usage: rainbow-virtd $COMPARTMENT_RESOURCE_OBSERVATIONS [SOCKET] COMPARTMENT_ID" }
@@ -855,6 +881,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
             listener.bind(UnixDomainSocketAddress.of(socket))
             val socketKey = checkNotNull(fileKey(socket)) { "Cannot identify the bound agent socket" }
             val workers = ThreadPoolExecutor(SERVICE_WORKERS, SERVICE_WORKERS, 0, TimeUnit.SECONDS, SynchronousQueue())
+            val cpuPlans = PersistentCpuPlans()
             val previewSlots = Semaphore(MAX_VM_PREVIEWS)
             val statusOverviewSlot = Semaphore(MAX_STATUS_OVERVIEWS)
             val cleaned = AtomicBoolean()
@@ -901,7 +928,7 @@ private fun serve(runtime: UserRuntime, requestedSocket: Path?, backend: Managed
                         workers.execute {
                             peer.use {
                                 try {
-                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot)
+                                    servePeer(peer, runtime.owner, backend, inventory, previewSlots, statusOverviewSlot, cpuPlans)
                                 } catch (_: IOException) {
                                     // A disconnected client should not stop the service.
                                 } catch (_: InterruptedException) {
@@ -1073,6 +1100,7 @@ private fun servePeer(
     inventory: RunningInventory,
     previewSlots: Semaphore,
     statusOverviewSlot: Semaphore,
+    cpuPlans: PersistentCpuPlans,
 ) {
     val credentials = peer.getOption(SO_PEERCRED)
     if (credentials?.user() != owner) return
@@ -1201,6 +1229,25 @@ private fun servePeer(
                     }
                 }
                 else -> when {
+                    command.substringBefore(' ') in setOf(CPU_PLAN, CPU_APPLY) -> {
+                        val request = parseCpuRequest(command)
+                        val binding = request?.id?.let(bindings::get)
+                        val reply = when {
+                            request == null -> PersistentCpuReply.Rejected(PersistentCpuReason.INVALID_REQUEST)
+                            binding == null -> PersistentCpuReply.Rejected(PersistentCpuReason.COMPARTMENT_NOT_VISIBLE)
+                            binding.second !is RootlessPodman -> PersistentCpuReply.Rejected(PersistentCpuReason.BACKEND_NOT_SUPPORTED)
+                            !previewSlots.tryAcquire() -> PersistentCpuReply.Rejected(PersistentCpuReason.PROVIDER_BUSY)
+                            else -> try {
+                                val provider = binding.second as RootlessPodman
+                                val enrolled = { inventory.stillCurrent(snapshot) && inventory.stillBound(binding.first.id, binding.first.runtime, provider) }
+                                if (request.token == null) cpuPlans.plan(binding.first, snapshot, provider, request.shares, enrolled)
+                                else cpuPlans.apply(binding.first, snapshot, provider, request, enrolled)
+                            } finally {
+                                previewSlots.release()
+                            }
+                        }
+                        json.encodeToString(PersistentCpuReply.serializer(), reply)
+                    }
                     command.substringBefore(' ') == COMPARTMENT_RESOURCE_OBSERVATIONS -> {
                         val binding = resourceCompartmentId(command)?.let(bindings::get)
                         val reply = when {
