@@ -40,7 +40,7 @@ class DesktopApiTest {
     }
 
     @Test
-    fun viewersAndExportFollowKindAndState() {
+    fun viewersFollowKindAndStateWithoutPromisingAppExport() {
         val list = desktopWorkloads(
             listOf(podman, vm, integrated),
             listOf(status(podman, "running"), status(vm, "running"), status(integrated, "exited")),
@@ -48,10 +48,23 @@ class DesktopApiTest {
         assertFalse(list[0].display)
         assertTrue(list[1].display && list[1].console)
         assertFalse(list[0].exportable)
-        assertTrue(list[2].exportable)
+        assertFalse(list[2].exportable)
         assertEquals("stack", list[2].group)
         val paused = desktopWorkloads(listOf(vm), listOf(status(vm, "paused")))[0]
         assertFalse(paused.display)
+    }
+
+    @Test
+    fun integratedContainerNeverOffersUnimplementedExport() {
+        for (state in listOf("running", "paused", "exited", null)) {
+            val workload = desktopWorkloads(listOf(integrated), listOf(status(integrated, state))).single()
+            assertFalse("Export is not a native daemon operation in state $state", workload.exportable)
+            val snapshot = DesktopSnapshot(0, false, listOf(workload), emptyList())
+            val text = desktopJson.encodeToString(snapshot)
+            assertTrue(text.contains("\"exportable\":false"))
+            assertEquals(snapshot, desktopJson.decodeFromString(DesktopSnapshot.serializer(), text))
+        }
+        assertTrue(desktopCapabilities().operations.none { it.name.contains("export") })
     }
 
     @Test

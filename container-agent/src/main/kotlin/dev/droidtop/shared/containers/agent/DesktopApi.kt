@@ -31,7 +31,7 @@ internal data class DesktopWorkload(
     /** A viewer can be opened now: a VM that is running. */
     val display: Boolean,
     val console: Boolean,
-    /** Applications of this workload can be exported to the launcher. */
+    /** The daemon can export applications from this workload through a supported operation. */
     val exportable: Boolean,
 )
 
@@ -74,7 +74,9 @@ internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<Compart
             actions = actionsFor(state) + (if (forceStopOffered(compartment.runtime.backend, state)) setOf(DesktopAction.FORCE_STOP) else emptySet()),
             display = vmRunning,
             console = vmRunning,
-            exportable = compartment.runtime.backend == CompartmentBackend.INTEGRATED_CONTAINER,
+            // No native export/discovery operation or launch shim exists yet. Existing Distrobox-exported
+            // desktop entries are read separately by the desktop and do not grant the daemon this capability.
+            exportable = false,
         )
     }
 }
