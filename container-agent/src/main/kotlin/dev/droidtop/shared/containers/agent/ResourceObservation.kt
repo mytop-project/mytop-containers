@@ -29,12 +29,14 @@ private val whitespace = Regex("\\s+")
 
 internal enum class CgroupCounter(val filename: String) {
     CPU("cpu.stat"), CPU_WEIGHT("cpu.weight"), MEMORY_EVENTS("memory.events"), MEMORY_CURRENT("memory.current"),
+    MEMORY_MAX("memory.max"), MEMORY_SWAP_MAX("memory.swap.max"), MEMORY_SWAP_CURRENT("memory.swap.current"),
     CPU_PRESSURE("cpu.pressure"), MEMORY_PRESSURE("memory.pressure"), IO_PRESSURE("io.pressure"),
 }
 
 /** Only the provider constructs a reader for a scope it has established. No paths are accepted on the IPC. */
 internal interface CgroupCounterReader {
     fun read(counter: CgroupCounter): ResourceReading<String>
+    fun readInit(counter: CgroupCounter): ResourceReading<String> = ResourceReading.unavailable(ResourceReadingReason.EXECUTION_BINDING_UNVERIFIED)
     fun stillCurrent(): Boolean
 }
 
@@ -258,16 +260,25 @@ internal fun bindPodmanCgroup(containerId: String, execution: PodmanResourceIden
     if (matched.any { it.second != bound.second }) {
         return CurrentCgroup.Missing(ResourceReadingReason.EXECUTION_BINDING_UNVERIFIED)
     }
+    // Resolve the init's independently reported subgroup inside the proven provider scope.
+    val initDirectory = bound.first.resolve(actual.removePrefix(cgroup).trimStart('/'))
+    val initIdentity = cgroupIdentity(initDirectory)
     return CurrentCgroup.Bound(object : CgroupCounterReader {
         override fun stillCurrent(): Boolean = runCatching {
             readBounded(proc, MAX_COUNTER_BYTES) == membership &&
                 readBounded(membershipPath, MAX_COUNTER_BYTES) == daemonMembership &&
                 LinuxKernelFacts.cgroup2ControllerPaths("0::$cgroup", readBounded(mountInfoPath, MAX_MOUNTINFO_BYTES)) == candidates &&
-                cgroupIdentity(bound.first) == bound.second
+                cgroupIdentity(bound.first) == bound.second &&
+                (initIdentity == null || cgroupIdentity(initDirectory) == initIdentity)
         }.getOrDefault(false)
 
-        override fun read(counter: CgroupCounter): ResourceReading<String> = try {
-            ResourceReading.observed(readBounded(bound.first.resolve(counter.filename), MAX_COUNTER_BYTES))
+        override fun read(counter: CgroupCounter): ResourceReading<String> = readCounter(bound.first, counter)
+        override fun readInit(counter: CgroupCounter): ResourceReading<String> =
+            if (initIdentity == null) ResourceReading.unavailable(ResourceReadingReason.CURRENT_CGROUP_NOT_VISIBLE)
+            else readCounter(initDirectory, counter)
+
+        private fun readCounter(directory: Path, counter: CgroupCounter): ResourceReading<String> = try {
+            ResourceReading.observed(readBounded(directory.resolve(counter.filename), MAX_COUNTER_BYTES))
         } catch (_: NoSuchFileException) {
             ResourceReading.unsupported(ResourceReadingReason.COUNTER_NOT_EXPOSED)
         } catch (_: IOException) {

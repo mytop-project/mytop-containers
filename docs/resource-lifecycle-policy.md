@@ -142,9 +142,58 @@ this durable container's persistent share change; execution token equality
 is still required before the call and for a positive acknowledgement. An
 execution-only limit or automatic adaptive background weight remains
 unsupported until a provider can supply the required atomic authority and
-safe lifecycle restoration. No service, VM, native app, memory limit or
-quota mutation is implemented here. Integrated containers use a different
+safe lifecycle restoration. No service, VM, native app or quota mutation is
+implemented by the CPU-share operation. Integrated containers use a different
 provider adapter and are not admitted for this operation.
+
+## Explicit persistent memory-cap increases
+
+A separate owner-authenticated transaction can **raise an existing finite
+hard memory limit** on a running, enrolled `ROOTLESS_PODMAN` container. It
+uses the same one-use 120-second approval mechanism, but an action-specific
+token and explicit persistence acknowledgement:
+
+    rainbow-virtd compartment-memory-plan COMPARTMENT_ID 192
+    rainbow-virtd compartment-memory-apply COMPARTMENT_ID 192 TOKEN CONFIRM_PERSISTENT_MEMORY_INCREASE
+
+The requested value is whole MiB, 64–65536. This changes a cap, not a host
+memory allocation or guarantee of free RAM. Lowering any running-workload
+hard cap or converting unlimited to limited is refused: even an apparently
+safe sampled margin does not prove memory use will not spike and an imposed
+cap could kill an application. A future reduction needs separately qualified
+quiesced/stopped-workload handling. Current usage is sampled again before
+mutation; a target at or below it is refused. Existing finite limits,
+active execution, exact inventory and current scope identity must be proven.
+
+The plan exposes both the old and requested memory limit, current consumption,
+the provider's combined memory+swap limit, and the independently observed
+swap-only limit. [Podman update](https://docs.podman.io/en/v6.2.1/markdown/podman-update.1.html)
+takes the combined value when setting memory and swap. For a qualified
+finite positive swap ceiling the target explicitly computes
+`new memory cap + unchanged swap-only cap`. For example, a 128 MiB memory
+limit and 256 MiB combined memory+swap limit have a 128 MiB swap ceiling.
+Raising memory to 192 MiB requires a visible combined limit of 320 MiB, not
+a hidden change to the 128 MiB swap-only ceiling. Unknown, default, zero,
+unlimited or inconsistent swap limits are refused in this first slice.
+
+The daemon requires exact matching finite `memory.max` and
+`memory.swap.max` at the provider's full-ID scope **and** the kernel-identified
+init subgroup. The provider receives only the approved memory and combined
+values with the full enrolled ID; the daemon does not write kernel files.
+The same execution and baseline limits are checked before mutation; dynamic
+usage is observed, not forced to match the preview. Readback checks both
+configured values and both kernel groups exactly, with the original swap
+ceiling preserved. Approval and result share a fingerprint. After issuing
+the update, a lost acknowledgement, restart/rebinding, unexpected readback,
+or current usage above the new cap returns `unknown`, not success. No retry
+or rollback is attempted. This is a persistent approved durable-container
+operation, not an atomic per-execution compare-and-set; external lifecycle
+races may still leave a persistent change with an unknown outcome.
+
+Only the normal rootless provider is admitted. This path does not implement
+memory pressure adaptation, memory.high throttling, reductions, swap
+adjustment, VM or service limits, or a claim that other workloads cannot be
+affected by greater memory consumption in the approved container.
 
 ## Follow-up enforcement stages
 
@@ -197,7 +246,8 @@ It uses one disposable, no-network fixture from an already-local image;
 verifies independent CPU/memory readings, stopped refusal and a new execution
 token after restarting the same fixture; and removes only its own container.
 It does not pull images or change resource-controller settings by default.
-With the explicit `--exercise-persistent-cpu` switch it additionally performs
-the approved persistent CPU-share change on that same disposable fixture,
-checks the real kernel and provider readback, confirms restart persistence,
-and rejects replay and stale execution approval.
+With explicit `--exercise-persistent-cpu` and/or
+`--exercise-persistent-memory` it additionally performs the approved changes
+on that same disposable fixture, verifies actual kernel and provider readback
+(including independent memory/swap maxima at the init and scope), confirms
+restart persistence, and rejects replay, reductions and stale execution approval.

@@ -5,17 +5,11 @@ import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.CpuShareReading
 import dev.droidtop.shared.containers.engine.PersistentCpuReason
 import dev.droidtop.shared.containers.engine.PersistentCpuReply
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.HexFormat
-import java.util.concurrent.TimeUnit
 
 internal const val CPU_PLAN = "compartment-cpu-plan"
 internal const val CPU_APPLY = "compartment-cpu-apply"
 internal const val PERSISTENT_CPU_CONFIRMATION = "CONFIRM_PERSISTENT_CPU_SHARES"
 internal val supportedCpuShares = setOf(128, 256, 512, 1024, 2048, 4096)
-private const val PLAN_TTL_SECONDS = 120
-private const val MAX_PLANS = 32
 
 internal data class CpuResourceEvidence(val identity: PodmanResourceIdentity, val reading: CpuShareReading, val current: () -> Boolean)
 
@@ -40,17 +34,14 @@ internal fun parseCpuRequest(command: String): CpuRequest? {
 }
 
 /** Only explicit owner-authorized persistence requests; preview recommendations never enter this controller. */
-internal class PersistentCpuPlans(private val now: () -> Long = System::nanoTime) {
+internal class PersistentCpuPlans(now: () -> Long = System::nanoTime) {
     private data class Record(
         val plan: PersistentCpuReply.Plan,
         val snapshot: InventorySnapshot,
         val provider: PersistentCpuProvider,
         val evidence: CpuResourceEvidence,
-        val deadline: Long,
     )
-    private val plans = LinkedHashMap<String, Record>()
-    private val random = SecureRandom()
-    private fun expired(record: Record): Boolean = now() - record.deadline >= 0L
+    private val plans = PersistentApprovalStore<Record>(now)
     private fun reject(reason: PersistentCpuReason) = PersistentCpuReply.Rejected(reason)
     private fun effectiveShares(reading: CpuShareReading): Int = if (reading.configuredShares == 0) 1024 else reading.configuredShares
     private fun valid(evidence: CpuResourceEvidence, compartment: Compartment): Boolean =
@@ -71,16 +62,11 @@ internal class PersistentCpuPlans(private val now: () -> Long = System::nanoTime
         if (!valid(evidence, compartment)) return@withCpuOperation reject(PersistentCpuReason.EXECUTION_UNVERIFIED)
         if (effectiveShares(evidence.reading) == requested) return@withCpuOperation reject(PersistentCpuReason.ALREADY_CONFIGURED)
         if (!stillEnrolled()) return@withCpuOperation reject(PersistentCpuReason.ENROLLMENT_CHANGED)
-        synchronized(this) {
-            plans.entries.removeIf { expired(it.value) || it.value.plan.runtime == compartment.runtime }
-            if (plans.size >= MAX_PLANS) return@withCpuOperation reject(PersistentCpuReason.PROVIDER_BUSY)
-            val token = HexFormat.of().formatHex(ByteArray(16).also(random::nextBytes))
-            val approvalId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8)))
-            val reply = PersistentCpuReply.Plan(token, approvalId, compartment.id, compartment.runtime,
-                evidence.identity.executionId, evidence.reading, requested, expiresInSeconds = PLAN_TTL_SECONDS)
-            plans[token] = Record(reply, snapshot, provider, evidence, now() + TimeUnit.SECONDS.toNanos(PLAN_TTL_SECONDS.toLong()))
-            reply
-        }
+        plans.issue(compartment.runtime) { approval ->
+            val reply = PersistentCpuReply.Plan(approval.secret, approval.id, compartment.id, compartment.runtime,
+                evidence.identity.executionId, evidence.reading, requested, expiresInSeconds = approval.expiresInSeconds)
+            Record(reply, snapshot, provider, evidence)
+        }?.plan ?: reject(PersistentCpuReason.PROVIDER_BUSY)
     }
 
     fun apply(
@@ -88,9 +74,8 @@ internal class PersistentCpuPlans(private val now: () -> Long = System::nanoTime
         request: CpuRequest, stillEnrolled: () -> Boolean,
     ): PersistentCpuReply {
         val token = request.token ?: return reject(PersistentCpuReason.APPROVAL_MISMATCH)
-        val record = synchronized(this) { plans.remove(token) }
-            ?: return reject(PersistentCpuReason.PLAN_EXPIRED_OR_USED)
-        if (expired(record)) return reject(PersistentCpuReason.PLAN_EXPIRED_OR_USED)
+        val entry = plans.consume(token) ?: return reject(PersistentCpuReason.PLAN_EXPIRED_OR_USED)
+        val record = entry.payload
         val plan = record.plan
         if (request.id != plan.compartmentId || request.shares != plan.requestedShares ||
             compartment.id != plan.compartmentId || compartment.runtime != plan.runtime) {
@@ -105,7 +90,7 @@ internal class PersistentCpuPlans(private val now: () -> Long = System::nanoTime
                 return@withCpuOperation reject(PersistentCpuReason.EXECUTION_UNVERIFIED)
             }
             if (current.reading != plan.before) return@withCpuOperation reject(PersistentCpuReason.BASELINE_CHANGED)
-            if (expired(record)) return@withCpuOperation reject(PersistentCpuReason.PLAN_EXPIRED_OR_USED)
+            if (plans.expired(entry)) return@withCpuOperation reject(PersistentCpuReason.PLAN_EXPIRED_OR_USED)
             if (!current.current()) return@withCpuOperation reject(PersistentCpuReason.EXECUTION_UNVERIFIED)
             if (!stillEnrolled()) return@withCpuOperation reject(PersistentCpuReason.ENROLLMENT_CHANGED)
 

@@ -81,7 +81,9 @@ Use `rainbow-virtd compartment-resource-observations COMPARTMENT_ID` for a
 verified enrolled rootless Podman workload; unsupported providers or changed
 execution bindings are unavailable rather than idle. An explicit
 `compartment-cpu-plan` / `compartment-cpu-apply` can approve a persistent relative
-CPU share for an enrolled rootless container; no automatic adaptive mutation. See
+CPU share for an enrolled rootless container. The separate `compartment-memory-plan` /
+`compartment-memory-apply` can approve a finite persistent memory-cap increase
+with the existing measured swap-only limit preserved; no reductions or automatic adaptive mutation. See
 [resource lifecycle policy](docs/resource-lifecycle-policy.md) for the wire
 tokens, safety gates and planned provider boundaries.
 

@@ -4,6 +4,9 @@ import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.MemoryIncreaseTarget
+import dev.droidtop.shared.containers.engine.MemoryLimitConfiguration
+import dev.droidtop.shared.containers.engine.MemoryLimitReading
 import dev.droidtop.shared.containers.engine.ManagedContainer.Companion.isContainerId
 import java.io.IOException
 import java.nio.file.Files
@@ -11,7 +14,7 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 
-internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allowedId, "Podman"), PersistentCpuProvider {
+internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allowedId, "Podman"), PersistentCpuProvider, PersistentMemoryProvider {
     init {
         require(isContainerId(allowedId)) { "Configure Podman with a full 64-character lowercase container ID" }
     }
@@ -80,6 +83,63 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
         return reply is ContainerLifecycleReply.Completed
     }
 
+    private fun inspectMemoryConfiguration(): RuntimeObservation? {
+        val request = EngineRequest.Inspect(listOf(allowedId))
+        val command = localPodmanCommand(listOf(
+            "inspect", "--format",
+            "$INSPECT_FORMAT {{if .State.CgroupPath}}{{.State.CgroupPath}}{{else}}-{{end}} {{.HostConfig.CpuShares}} " +
+                "{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}",
+            "--", allowedId,
+        ))
+        var observation: RuntimeObservation? = null
+        val reply = executeOperation(request, processBuilder = command) { observation = it }
+        return observation?.takeIf { reply is ContainerLifecycleReply.Completed && it.state == "running" }
+    }
+
+    override fun <T> withMemoryOperation(busy: () -> T, operation: () -> T): T =
+        withRuntimeOperation({ busy() }, operation)
+
+    override fun readMemoryEvidence(): MemoryResourceEvidence? {
+        val before = inspectMemoryConfiguration() ?: return null
+        val identity = before.podmanResourceIdentity ?: return null
+        val configured = before.podmanMemoryBytes ?: return null
+        val combined = before.podmanCombinedMemorySwapBytes ?: return null
+        val cgroup = bindPodmanCgroup(allowedId, identity) as? CurrentCgroup.Bound ?: return null
+        val reader = cgroup.reader
+        if (!reader.stillCurrent()) return null
+        fun counter(kind: CgroupCounter, init: Boolean = false): Long? =
+            (if (init) reader.readInit(kind) else reader.read(kind)).value
+                ?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+        val limits = MemoryLimitConfiguration(configured, combined,
+            counter(CgroupCounter.MEMORY_MAX) ?: return null,
+            counter(CgroupCounter.MEMORY_SWAP_MAX) ?: return null,
+            counter(CgroupCounter.MEMORY_MAX, true) ?: return null,
+            counter(CgroupCounter.MEMORY_SWAP_MAX, true) ?: return null)
+        val reading = MemoryLimitReading(limits,
+            counter(CgroupCounter.MEMORY_CURRENT) ?: return null,
+            counter(CgroupCounter.MEMORY_SWAP_CURRENT) ?: return null)
+        val after = inspectMemoryConfiguration() ?: return null
+        if (after.podmanResourceIdentity != identity || after.podmanMemoryBytes != configured ||
+            after.podmanCombinedMemorySwapBytes != combined || !reader.stillCurrent()) return null
+        if (!finiteMemoryConfiguration(reading)) return null
+        return MemoryResourceEvidence(identity, reading, reader::stillCurrent)
+    }
+
+    override fun increasePersistentMemory(target: MemoryIncreaseTarget): Boolean {
+        val mib = 1024L * 1024
+        if (target.memoryBytes % mib != 0L || target.memoryBytes / mib !in supportedMemoryMiB.first.toLong()..supportedMemoryMiB.last.toLong() ||
+            target.preservedSwapOnlyBytes <= 0L || target.totalMemoryAndSwapBytes <= target.memoryBytes ||
+            target.totalMemoryAndSwapBytes - target.memoryBytes != target.preservedSwapOnlyBytes) return false
+        val reply = executeRuntimeOperation(
+            "memory-limit-increase",
+            localPodmanCommand(listOf("update", "--memory=${target.memoryBytes}b",
+                "--memory-swap=${target.totalMemoryAndSwapBytes}b", "--", allowedId)),
+            { ContainerLifecycleReply.Failed("Podman did not confirm the persistent memory increase", it) },
+            confirmsOutput = { it == allowedId },
+        )
+        return reply is ContainerLifecycleReply.Completed
+    }
+
     override fun execute(request: EngineRequest.Lifecycle): ContainerLifecycleReply =
         executeOperation(request, confirmsOutput = { request is EngineRequest.Inspect || it == allowedId })
 
@@ -103,7 +163,7 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
 
     override fun decodeObservation(output: String): RuntimeObservation? {
         val fields = output.split(' ')
-        if (fields.size !in 5..7 || fields[0] != allowedId ||
+        if (fields.size !in setOf(5, 6, 7, 9) || fields[0] != allowedId ||
             !containerStateName.matches(fields[1]) || fields[4] !in setOf("-", "x-")
         ) return null
         val state = fields[1]
@@ -127,6 +187,8 @@ internal class RootlessPodman(allowedId: String) : ProcessLifecycleBackend(allow
                 ?.takeIf { validPodmanCgroupPath(allowedId, it) }
                 ?.let { PodmanResourceIdentity(pid, executionId, it) } else null,
             podmanCpuShares = fields.getOrNull(6)?.toIntOrNull()?.takeIf { it == 0 || it in 2..262144 },
+            podmanMemoryBytes = fields.getOrNull(7)?.toLongOrNull()?.takeIf { it >= 0 },
+            podmanCombinedMemorySwapBytes = fields.getOrNull(8)?.toLongOrNull()?.takeIf { it >= -1 },
         )
     }
 

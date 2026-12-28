@@ -23,6 +23,8 @@ internal data class RuntimeObservation(
     val providerDomainId: Int? = null,
     val podmanResourceIdentity: PodmanResourceIdentity? = null,
     val podmanCpuShares: Int? = null,
+    val podmanMemoryBytes: Long? = null,
+    val podmanCombinedMemorySwapBytes: Long? = null,
 )
 
 /** A bounded subprocess provider with one operation in flight per runtime. */

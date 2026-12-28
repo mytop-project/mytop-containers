@@ -2,8 +2,8 @@
 """Explicit live qualification against an isolated rootless Podman fixture only.
 
 Requires an already-local image with 'sleep', a non-root user, cgroup v2 and
-the installed agent. Never pulls an image. The explicit CPU exercise changes
-only the disposable container through the ordinary provider API.
+the installed agent. Never pulls an image. Explicit CPU or memory exercises
+change only the disposable container through the ordinary provider API.
 """
 import argparse
 import json
@@ -21,6 +21,8 @@ def main():
     parser.add_argument("--image", required=True, help="Already-local fixture image containing sleep")
     parser.add_argument("--exercise-persistent-cpu", action="store_true",
                         help="Approve a CPU-share change only in the disposable fixture")
+    parser.add_argument("--exercise-persistent-memory", action="store_true",
+                        help="Approve a finite memory-cap increase only in the disposable fixture")
     args = parser.parse_args()
     agent = str(args.agent.resolve(strict=True))
     assert os.getuid() != 0, "Test requires the current rootless user"
@@ -45,7 +47,8 @@ def main():
         try:
             name = "rainbow-resource-fixture-" + uuid.uuid4().hex[:12]
             cpu_args = ["--cpu-shares=1024"] if args.exercise_persistent_cpu else []
-            container_id = podman("run", "--detach", "--pull=never", "--network=none", *cpu_args,
+            memory_args = ["--memory=128m", "--memory-swap=256m"] if args.exercise_persistent_memory else []
+            container_id = podman("run", "--detach", "--pull=never", "--network=none", *cpu_args, *memory_args,
                                   "--read-only", "--cap-drop=all", "--security-opt=no-new-privileges",
                                   "--name", name, args.image, "sleep", "180")
             assert len(container_id) == 64 and all(c in "0123456789abcdef" for c in container_id)
@@ -125,6 +128,43 @@ def main():
                 stale = cpu_request("compartment-cpu-plan", "1024")
                 assert stale["executionId"] == first
 
+            def memory_configuration():
+                pid, group, configured, combined = podman(
+                    "container", "inspect", "--format",
+                    "{{.State.Pid}} {{.State.CgroupPath}} {{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}", container_id,
+                ).split(" ", 3)
+                actual = Path("/proc", pid, "cgroup").read_text().strip().removeprefix("0::")
+                assert actual == group or actual.startswith(group + "/")
+                def limits(path):
+                    root = Path("/sys/fs/cgroup") / path.lstrip("/")
+                    return (int((root / "memory.max").read_text()), int((root / "memory.swap.max").read_text()))
+                return (int(configured), int(combined), limits(group), limits(actual))
+
+            if args.exercise_persistent_memory:
+                mib = 1024 ** 2
+                before_memory = memory_configuration()
+                assert before_memory == (128*mib, 256*mib, (128*mib,128*mib), (128*mib,128*mib)), before_memory
+                rejected = cpu_request("compartment-memory-plan", "96", expected=2)
+                assert rejected == {"type": "rejected", "reason": "REDUCTION_NOT_SUPPORTED"}, rejected
+                memory_plan = cpu_request("compartment-memory-plan", "192")
+                assert memory_plan["type"] == "plan", memory_plan
+                assert memory_plan["runtime"]["instanceId"] == container_id
+                assert memory_plan["executionId"] == first
+                assert memory_plan["persistence"] == "PERSISTS_ACROSS_RESTART"
+                assert memory_plan["target"] == {"memoryBytes":192*mib, "totalMemoryAndSwapBytes":320*mib,
+                                                 "preservedSwapOnlyBytes":128*mib}
+                assert memory_configuration() == before_memory, "Planning changed a workload"
+                memory_applied = cpu_request("compartment-memory-apply", "192", memory_plan["approvalToken"],
+                                             "CONFIRM_PERSISTENT_MEMORY_INCREASE")
+                assert memory_applied["type"] == "applied", memory_applied
+                assert memory_applied["approvalId"] == memory_plan["approvalId"] and "approvalToken" not in memory_applied
+                expected_memory = (192*mib,320*mib,(192*mib,128*mib),(192*mib,128*mib))
+                assert memory_configuration() == expected_memory, "Provider or independent kernel readback mismatches"
+                replay = cpu_request("compartment-memory-apply", "192", memory_plan["approvalToken"],
+                                     "CONFIRM_PERSISTENT_MEMORY_INCREASE", expected=2)
+                assert replay == {"type":"rejected","reason":"PLAN_EXPIRED_OR_USED"}, replay
+                stale_memory = cpu_request("compartment-memory-plan", "256")
+                assert stale_memory["executionId"] == first
             podman("container", "stop", "--time=1", container_id)
             stopped = observe()
             assert stopped == {"type": "unavailable", "reason": "EXECUTION_BINDING_UNVERIFIED"}, stopped
@@ -139,6 +179,13 @@ def main():
                 assert cpu_configuration() == 512, "Stale execution approval changed the restarted container"
                 print("Real persistent CPU plan/approval, kernel readback, replay and stale execution refusal passed")
 
+            if args.exercise_persistent_memory:
+                assert memory_configuration() == expected_memory, "Memory increase and exact swap limits must persist"
+                stale = cpu_request("compartment-memory-apply","256",stale_memory["approvalToken"],
+                                    "CONFIRM_PERSISTENT_MEMORY_INCREASE",expected=2)
+                assert stale == {"type":"rejected","reason":"EXECUTION_OR_FINITE_LIMITS_UNVERIFIED"}, stale
+                assert memory_configuration() == expected_memory
+                print("Real persistent finite memory increase, independent scope/init swap preservation, replay/stale refusal passed")
             print("Real rootless Podman fixture: independently checked CPU and memory, stopped refusal, restart identity change")
         finally:
             if daemon is not None:
