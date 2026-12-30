@@ -7,7 +7,7 @@ import Lavender.Containers 1.0
 ApplicationWindow {
     id: window
     visible: true
-    title: "Environments"
+    title: "Rainbow Environment Manager"
     width: 1180
     height: 760
     minimumWidth: 360

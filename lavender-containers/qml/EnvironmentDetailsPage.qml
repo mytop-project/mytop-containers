@@ -9,7 +9,11 @@ Rectangle {
 
     required property var manager
     required property string workloadId
+    // Embedded in the manager's persistent inspector, with the same real sections.
     property bool compact: false
+    property bool initialized: false
+    readonly property bool compactSections: compact || width < 600
+    signal expanded()
     /// The section to open on (`--section` on the command line): overview, network, isolation, activity or apps.
     property string section: ""
     signal closed()
@@ -41,6 +45,21 @@ Rectangle {
         if (index >= 0) tabs.currentIndex = index
     }
     onSectionsChanged: applySection()
+    function showSection(key) {
+        const index = sections.findIndex(s => s.enabled && (s.key === key || (s.aliases || []).indexOf(key) >= 0))
+        if (index < 0) return false
+        tabs.currentIndex = index
+        return true
+    }
+    onWorkloadIdChanged: {
+        if (!initialized) return
+        detail = manager.model.get(workloadId)
+        tabs.currentIndex = 0
+        sectionApplied = false
+        applySection()
+        activityPane.lines = manager.activityFor(workloadId)
+        manager.loadIsolation(workloadId)
+    }
     readonly property var sections: {
         if (!known) return []
         const list = []
@@ -70,6 +89,7 @@ Rectangle {
         function onRowsRemoved() { page.detail = page.manager.model.get(page.workloadId) }
     }
     Component.onCompleted: {
+        page.initialized = true
         page.manager.loadIsolation(workloadId)
         applySection()
     }
@@ -88,15 +108,22 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            Button { objectName: "detailsBack"; text: "Back to environments"; onClicked: page.closed() }
+            Button { objectName: "detailsBack"; visible: !page.compact; text: "Back to environments"; onClicked: page.closed() }
             Label {
-                objectName: "detailsTitle"
+                objectName: page.compact ? "inspectorTitle" : "detailsTitle"
                 Layout.fillWidth: true
                 text: page.known ? page.detail.name : "This environment is no longer in the list"
                 color: LavenderPalette.textPrimary
-                font.pixelSize: LavenderPalette.fontSizeTitle
+                font.pixelSize: page.compact ? LavenderPalette.fontSizeTitle + 5 : LavenderPalette.fontSizeTitle
                 font.bold: true
                 elide: Text.ElideRight
+            }
+            ToolButton {
+                objectName: "expandInspector"
+                visible: page.compact
+                text: "Open details"
+                icon.name: "go-next"
+                onClicked: page.expanded()
             }
         }
         Label {
@@ -105,23 +132,28 @@ Rectangle {
             Layout.fillWidth: true
             text: page.glyph + " " + page.stateWord + " · " + (page.known ? page.isolationGlyph + " " + page.detail.isolationLabel + " · " + page.detail.provider : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
             color: page.tone
+            wrapMode: Text.Wrap
             Accessible.name: page.stateWord
         }
 
-        RowLayout {
+        GridLayout {
             visible: page.known
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: LavenderPalette.spacing
+            columns: page.compactSections ? 1 : 2
+            rowSpacing: LavenderPalette.spacing
+            columnSpacing: LavenderPalette.spacing
 
         // The section list on the left, as in virt-manager's hardware list and System Settings' sub-categories. A Column, so
         // every section's entry exists at once; Up and Down move between them when it has focus.
-        Column {
+        Flow {
             id: tabs
             objectName: "detailsTabs"
             property int currentIndex: 0
-            Layout.preferredWidth: page.width < 520 ? 110 : 150
+            Layout.fillWidth: page.compactSections
+            Layout.preferredWidth: page.compactSections ? -1 : (page.width < 520 ? 110 : 150)
             Layout.alignment: Qt.AlignTop
+            spacing: page.compactSections ? 2 : 0
             activeFocusOnTab: true
             Accessible.role: Accessible.List
             Accessible.name: "Sections"
@@ -131,13 +163,15 @@ Rectangle {
             }
             Keys.onUpPressed: step(-1)
             Keys.onDownPressed: step(1)
+            Keys.onLeftPressed: step(-1)
+            Keys.onRightPressed: step(1)
             Repeater {
                 model: page.sections
                 ItemDelegate {
                     required property var modelData
                     required property int index
                     objectName: modelData.tab
-                    width: tabs.width
+                    width: page.compactSections ? Math.min(tabs.width, implicitWidth) : tabs.width
                     focusPolicy: Qt.NoFocus
                     highlighted: tabs.currentIndex === index
                     enabled: modelData.enabled
@@ -175,11 +209,49 @@ Rectangle {
                 Column {
                     width: overviewScroll.availableWidth
                     spacing: LavenderPalette.spacing
+                    Label {
+                        visible: page.compact
+                        text: "Environment identity"
+                        font.bold: true
+                        color: LavenderPalette.textPrimary
+                        font.pixelSize: LavenderPalette.fontSizeTitle
+                    }
                     Repeater {
-                        model: page.known ? [
+                        model: page.known && page.compact ? [
+                            ["Type", page.detail.kindLabel],
+                            ["State", page.stateWord],
+                            ["Host", "This computer"],
+                            ["Provider", page.detail.provider],
+                            ["Isolation", page.detail.isolationLabel],
+                            ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
+                            ["Identifier", page.detail.instanceId]
+                        ] : []
+                        RowLayout {
+                            required property var modelData
+                            width: parent.width
+                            spacing: LavenderPalette.spacing
+                            Label {
+                                Layout.preferredWidth: 96
+                                color: LavenderPalette.textMuted
+                                text: modelData[0]
+                                Layout.alignment: Qt.AlignTop
+                            }
+                            Label {
+                                objectName: "inspectorFact"
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAnywhere
+                                textFormat: Text.PlainText
+                                color: LavenderPalette.textPrimary
+                                text: modelData[1]
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: page.known && !page.compact ? [
                             ["Kind", page.detail.kindLabel],
                             ["Status", page.glyph + " " + page.stateWord],
                             ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
+                            ["Host", "This computer"],
                             ["Provider", page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Libvirt user session (qemu:///session)" : page.detail.kind === "INTEGRATED_CONTAINER" ? "Rootless Podman, Distrobox-style: integrated with this desktop" : "Rootless Podman"],
                             ["Identifier", page.detail.instanceId]
                         ] : []
@@ -234,6 +306,7 @@ Rectangle {
                     }
                     Flow {
                         width: parent.width
+                        visible: !page.compact
                         spacing: LavenderPalette.spacing / 2
                         Button { objectName: "detailStart"; text: "Start"; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
                         Button { objectName: "detailStop"; text: "Stop"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
@@ -248,7 +321,7 @@ Rectangle {
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
                         font.pixelSize: LavenderPalette.fontSizeSmall
-                        text: "Removing and deleting stay in the list, under More, with their confirmations. Hardware, snapshots and activity appear here once the daemon reports them."
+                        text: page.compact ? "Hardware and snapshot details are not reported by this version of the service." : "Removing and deleting stay in the list, under More, with their confirmations. Hardware, snapshots and activity appear here once the daemon reports them."
                     }
                 }
             }

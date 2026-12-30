@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
+#include <QImage>
 #include <QJSValue>
 #include <QTemporaryDir>
 #include <QQuickItem>
@@ -2167,6 +2168,87 @@ esac
 
         QVERIFY(QMetaObject::invokeMethod(host, "doubleClicked"));
         QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("settings"); }));
+        controller.setUiMode(QStringLiteral("simple"));
+        delete frame;
+    }
+
+    // The manager uses a real persistent selectable inventory/details surface on a desktop,
+    // while the compact window preserves all actions and the explicit full details page.
+    void theManagerKeepsSelectedDetailsBesideTheInventory()
+    {
+        FakeDaemon daemon;
+        daemon.addWorkload(daemon.workload("build", "Build runner", "ROOTLESS_PODMAN", QString(64, QLatin1Char('4')), "exited"));
+        daemon.addWorkload(daemon.workload("lab", "Lab workstation", "LIBVIRT_QEMU_SESSION", QStringLiteral("adfd7047-bbbb-cccc-dddd-123456789001"), "paused"));
+        daemon.addWorkload(daemon.workload("mail", "Mail sandbox", "ROOTLESS_PODMAN", QString(64, QLatin1Char('5')), "running"));
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("intermediate"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 6; }));
+        controller.stopPolling();
+        QQmlEngine engine;
+        QQuickWindow window;
+        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(frame);
+        window.resize(1440, 820);
+        frame->setParentItem(window.contentItem());
+        frame->setSize(QSizeF(1440, 820));
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 6; }));
+        const auto one = [&](const QString &name) -> QQuickItem * {
+            const auto found = allItems(frame, name);
+            return found.isEmpty() ? nullptr : found.first();
+        };
+        const auto clickRow = [&](const QString &id, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+            for (auto *row : allItems(frame, QStringLiteral("tableRow"))) {
+                if (row->property("workloadId").toString() == id) {
+                    QTest::mouseClick(&window, Qt::LeftButton, modifiers, row->mapToScene(row->boundingRect().center()).toPoint());
+                    return true;
+                }
+            }
+            return false;
+        };
+        const auto capture = [&](const QString &name) {
+            const QString output = qEnvironmentVariable("RAINBOW_MANAGER_SCREENSHOT_DIR");
+            if (output.isEmpty()) return true;
+            QTest::qWait(250);
+            const QImage picture = window.grabWindow();
+            return !picture.isNull() && picture.save(QDir(output).filePath(name));
+        };
+        QVERIFY(one("inspectorPane") && one("inspectorPane")->isVisible());
+        QVERIFY(one("environmentTable")->isVisible());
+        QVERIFY(!one("toolbarStart")->isEnabled());
+
+        // Real click selects the VM and reveals its actual known status/identity without leaving inventory.
+        QVERIFY(clickRow("win"));
+        QVERIFY(waitFor([&] { return one("inspectorTitle") && one("inspectorTitle")->property("text").toString() == QStringLiteral("Windows"); }));
+        QVERIFY(one("environmentTable")->isVisible());
+        QVERIFY(one("toolbarConsole")->isEnabled());
+        QVERIFY(!one("toolbarTerminal")->isEnabled());
+        QVERIFY(capture("rainbow-wide.png"));
+
+        // Switching the selection updates exact details and leaves available actions tied to the selected provider.
+        QVERIFY(clickRow("dev"));
+        QVERIFY(waitFor([&] { return one("inspectorTitle") && one("inspectorTitle")->property("text").toString() == QStringLiteral("Dev"); }));
+        QVERIFY(one("toolbarStart")->isEnabled());
+        QVERIFY(!one("toolbarConsole")->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(one("toolbarStart"), "clicked"));
+        QVERIFY(waitFor([&] { return controller.model()->get("dev").value("workloadState").toString() == QStringLiteral("running"); }));
+        QVERIFY(daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-start dev")));
+        QVERIFY(!daemon.requests.join(QLatin1Char('\n')).contains(QStringLiteral("compartment-start win")));
+        QVERIFY(one("toolbarTerminal")->isEnabled());
+
+        // Compact fallback omits the inspector, but the same selected row and explicit Details action remain useful.
+        window.resize(540, 760);
+        frame->setSize(QSizeF(540, 760));
+        QVERIFY(waitFor([&] { return !one("inspectorPane")->isVisible(); }));
+        QVERIFY(one("environmentTable")->isVisible());
+        QVERIFY(one("toolbarDetails")->isEnabled());
+        QVERIFY(capture("rainbow-compact.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("toolbarDetails"), "clicked"));
+        QVERIFY(waitFor([&] { return one("detailsTitle") && one("detailsTitle")->property("text").toString() == QStringLiteral("Dev"); }));
+        QVERIFY(capture("rainbow-compact-details.png"));
         controller.setUiMode(QStringLiteral("simple"));
         delete frame;
     }

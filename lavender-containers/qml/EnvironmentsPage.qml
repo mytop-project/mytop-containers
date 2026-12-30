@@ -25,6 +25,8 @@ ColumnLayout {
     property bool showBuild: false
     /// The environment whose page is open; empty while the list shows.
     property string detailId: ""
+    property string detailSection: ""
+    onDetailIdChanged: if (detailId.length === 0) detailSection = ""
     readonly property var creation: manager.creation
     /// Whether the providers panel under the list is open.
     property bool providersOpen: false
@@ -127,11 +129,21 @@ ColumnLayout {
                 id: listView
                 allowEnrollment: true
                 managerLayout: true
+                inspectorEnabled: environmentPage.framed
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 controller: environmentPage.manager
-                onIsolationRequested: workloadId => { environmentPage.manager.loadIsolation(workloadId) }
-                onDetailsRequested: workloadId => { environmentPage.detailId = workloadId }
+                onIsolationRequested: workloadId => {
+                    if (!listView.showInspectorSection("isolation")) {
+                        if (environmentPage.framed) {
+                            environmentPage.detailSection = "isolation"
+                            environmentPage.detailId = workloadId
+                        } else {
+                            environmentPage.manager.loadIsolation(workloadId)
+                        }
+                    }
+                }
+                onDetailsRequested: workloadId => { environmentPage.detailSection = ""; environmentPage.detailId = workloadId }
                 onCreateRequested: { environmentPage.showBuild = false; environmentPage.creating = true }
                 onHostRequested: environmentPage.hostSettingsRequested()
             }
@@ -218,7 +230,7 @@ ColumnLayout {
                 Layout.fillWidth: true
                 // The list keeps the rest of the page; the isolation details never take more than 30% of it.
                 Layout.preferredHeight: Math.min(220, environmentPage.height * 0.3)
-                visible: environmentPage.manager.isolation.type !== undefined
+                visible: !environmentPage.framed && environmentPage.manager.isolation.type !== undefined
                 clip: true
                 contentWidth: availableWidth
                 ScrollBar.vertical.policy: ScrollBar.AlwaysOn
@@ -263,8 +275,8 @@ ColumnLayout {
             sourceComponent: EnvironmentDetailsPage {
                 manager: environmentPage.manager
                 workloadId: environmentPage.detailId
-                section: environmentPage.startSection
-                onClosed: environmentPage.detailId = ""
+                section: environmentPage.detailSection.length > 0 ? environmentPage.detailSection : environmentPage.startSection
+                onClosed: { environmentPage.detailId = ""; environmentPage.detailSection = "" }
             }
         }
     }

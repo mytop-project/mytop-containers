@@ -11,6 +11,8 @@ Rectangle {
     id: table
 
     property var controller
+    property bool concise: false
+    readonly property bool narrowColumns: width < 580
     /// The environment the toolbar acts on when one is needed: the last one clicked. Empty when nothing is selected.
     property string selectedId: ""
     /// Every selected environment, in the order they were picked.
@@ -52,6 +54,9 @@ Rectangle {
         columns = next
     }
     function shown(key) {
+        // Narrow inventory retains the essential name/status and puts actual type/provider
+        // under the name. The original chosen columns return on widening.
+        if (narrowColumns && key !== "label" && key !== "name" && key !== "state") return false
         for (const c of columns) if (c.key === key) return c.shown
         return false
     }
@@ -122,7 +127,7 @@ Rectangle {
     }
     function stateTone(state) {
         return state === "running" ? LavenderPalette.ok : state === "paused" || state === "suspended" ? LavenderPalette.caution
-             : state === "crashed" ? LavenderPalette.danger : LavenderPalette.textMuted
+             : state === "crashed" ? LavenderPalette.danger : LavenderPalette.textPrimary
     }
     function isolationGlyph(isolation) {
         return isolation === "separate" ? "■" : isolation === "contained" ? "◧" : isolation === "integrated" ? "⧉"
@@ -168,7 +173,7 @@ Rectangle {
                 ToolButton {
                     required property var modelData
                     objectName: "header_" + (modelData.key === "environmentKind" ? "kind" : modelData.key)
-                    visible: modelData.shown
+                    visible: table.shown(modelData.key)
                     enabled: modelData.sorts
                     Layout.fillWidth: modelData.weight > 0
                     Layout.preferredWidth: modelData.weight > 0 ? modelData.weight : modelData.width
@@ -176,7 +181,14 @@ Rectangle {
                     text: modelData.key === "label" ? "" : modelData.title + (table.sortBy === modelData.key ? (table.sortDescending ? "  ▾" : "  ▴") : "")
                     font.bold: table.sortBy === modelData.key
                     Accessible.name: modelData.sorts ? "Sort by " + modelData.title.toLowerCase() : modelData.title
-                    contentItem: Label { text: parent.text; font: parent.font; color: LavenderPalette.textMuted; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight }
+                    // Draw the header once: KDE's native ToolButton backing may otherwise
+                    // paint its text as well as this custom contentItem.
+                    background: Rectangle {
+                        color: parent.hovered ? LavenderPalette.lavenderSoft : LavenderPalette.surfaceRaised
+                        border.width: parent.activeFocus ? 1 : 0
+                        border.color: LavenderPalette.lavender
+                    }
+                    contentItem: Label { text: parent.text; font: parent.font; color: LavenderPalette.textPrimary; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight }
                     onClicked: table.toggleSort(modelData.key)
                 }
             }
@@ -366,14 +378,28 @@ Rectangle {
                             color: row.highlighted ? LavenderPalette.textOnAccent : table.stateTone(row.workloadState)
                             Accessible.ignored: true
                         }
-                        Label {
-                            objectName: "nameLabel"
+                        Column {
                             Layout.fillWidth: true
-                            text: row.name
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                            font.bold: true
-                            color: row.fg
+                            spacing: 1
+                            Label {
+                                objectName: "nameLabel"
+                                width: parent.width
+                                text: row.name
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                font.bold: true
+                                color: row.fg
+                            }
+                            Label {
+                                objectName: "inventoryType"
+                                width: parent.width
+                                visible: table.concise
+                                text: row.kindLabel + (table.narrowColumns && row.provider.length > 0 ? " · " + row.provider : "")
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.fgMuted
+                            }
                         }
                     }
                     Label {
@@ -438,7 +464,8 @@ Rectangle {
                     }
                 }
                 background: Rectangle {
-                    color: row.highlighted ? LavenderPalette.lavender : (row.hovered ? LavenderPalette.lavenderSoft : "transparent")
+                    color: row.highlighted ? LavenderPalette.lavender : (row.hovered ? LavenderPalette.lavenderSoft
+                           : (row.index % 2 === 1 ? Qt.tint(LavenderPalette.surface, Qt.rgba(LavenderPalette.textPrimary.r, LavenderPalette.textPrimary.g, LavenderPalette.textPrimary.b, 0.035)) : LavenderPalette.surface))
                     border.width: list.activeFocus && list.currentIndex === row.index ? 1 : 0
                     border.color: LavenderPalette.textPrimary
                 }

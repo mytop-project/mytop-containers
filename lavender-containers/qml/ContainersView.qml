@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 // The applet's expanded view and the settings module's list share this one component.
 Rectangle {
@@ -10,6 +11,16 @@ Rectangle {
     property bool picking: false
     /// The manager window's layout: a table with a toolbar acting on the selection, instead of one card per environment.
     property bool managerLayout: false
+    // The standalone manager keeps inventory and the current environment visible side by side.
+    // KCM/panel and narrow windows retain the original full-list/detail navigation.
+    property bool inspectorEnabled: false
+    readonly property bool inlineInspector: inspectorEnabled && managerLayout && width >= 1030
+    function showInspectorSection(section) {
+        if (inspector.active && inspector.item) {
+            return inspector.item.showSection(section)
+        }
+        return false
+    }
     readonly property var enrollment: controller ? controller.enrollment : ({})
     readonly property bool firstRun: allowEnrollment && !!controller && controller.connected
                                      && controller.model.count === 0 && !picking
@@ -146,6 +157,7 @@ Rectangle {
         Button {
             objectName: "addExisting"
             visible: view.allowEnrollment && !!view.controller && view.controller.connected && !view.firstRun
+                     && (!view.inspectorEnabled || view.picking)
             enabled: !view.enrollment.busy
             text: view.picking ? "Back to environments" : "Find existing environments…"
             onClicked: {
@@ -228,6 +240,35 @@ Rectangle {
                 }
             }
         }
+        RowLayout {
+            visible: view.inspectorEnabled && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            Label {
+                text: "Environment inventory"
+                font.bold: true
+                font.pixelSize: LavenderPalette.fontSizeTitle
+                color: LavenderPalette.textPrimary
+            }
+            Item { Layout.fillWidth: true }
+            Label {
+                text: view.controller ? view.controller.model.count + (view.controller.model.count === 1 ? " environment" : " environments") : ""
+                color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+            }
+        }
+        EnvironmentToolbar {
+            id: toolbar
+            objectName: "environmentToolbar"
+            visible: view.managerLayout && !view.picking && !!view.controller && view.controller.model.count > 0
+            width: parent.width
+            controller: view.controller
+            selectedId: envTable.selectedId
+            selectedIds: envTable.selectedIds
+            onCreateRequested: view.createRequested()
+            onEnrollRequested: view.picking = true
+            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
+            onIsolationRequested: workloadId => view.isolationRequested(workloadId)
+        }
         // Find and arrange environments once there are enough to need it (the manager window, not the applet).
         Row {
             objectName: "listTools"
@@ -245,7 +286,7 @@ Rectangle {
             ComboBox {
                 id: groupChoice
                 objectName: "groupChoice"
-                width: 190
+                width: Math.min(190, Math.max(110, Math.floor(parent.width * 0.34)))
                 Accessible.name: "Group by"
                 model: ["No grouping", "Group by group", "Group by kind", "Group by status", "Group by provider", "Group by isolation"]
                 readonly property string groupKey: ["none", "group", view.managerLayout ? "environmentKind" : "kind", "state", "provider", "isolation"][currentIndex]
@@ -254,7 +295,7 @@ Rectangle {
             Button {
                 id: columnsButton
                 objectName: "columnsButton"
-                visible: view.managerLayout
+                visible: view.managerLayout && view.width >= 600
                 text: "Columns"
                 onClicked: envTable.openColumnsMenu()
             }
@@ -314,31 +355,80 @@ Rectangle {
                 view.controller.filteredModel.kindFilter = ""
             }
         }
-        EnvironmentToolbar {
-            id: toolbar
-            objectName: "environmentToolbar"
+        SplitView {
+            id: inventorySplit
+            objectName: "inventorySplit"
             visible: view.managerLayout && !view.picking && !!view.controller && view.controller.model.count > 0
+            orientation: Qt.Horizontal
             width: parent.width
-            controller: view.controller
-            selectedId: envTable.selectedId
-            selectedIds: envTable.selectedIds
-            onCreateRequested: view.createRequested()
-            onEnrollRequested: view.picking = true
-            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
-            onIsolationRequested: workloadId => view.isolationRequested(workloadId)
-        }
-        EnvironmentTable {
-            id: envTable
-            visible: view.managerLayout && !view.picking && !!view.controller && view.controller.model.count > 0
-            width: parent.width
-            height: parent.height - y
-            controller: view.controller
-            query: searchField.text
-            groupBy: view.managerLayout ? groupChoice.groupKey : "none"
-            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
-            onActionMenuRequested: toolbar.openMenu()
-            onDeleteRequested: toolbar.askDelete()
-            onHostRequested: view.hostRequested()
+            height: Math.max(0, parent.height - y)
+            handle: Rectangle {
+                implicitWidth: LavenderPalette.spacing / 2
+                color: SplitHandle.pressed || SplitHandle.hovered ? LavenderPalette.lavender : LavenderPalette.surfaceRaised
+            }
+
+            EnvironmentTable {
+                id: envTable
+                SplitView.minimumWidth: view.inlineInspector ? 430 : 0
+                SplitView.preferredWidth: view.inlineInspector ? inventorySplit.width * 0.58 : inventorySplit.width
+                SplitView.fillWidth: true
+                concise: view.inlineInspector || view.width < 760
+                controller: view.controller
+                query: searchField.text
+                groupBy: view.managerLayout ? groupChoice.groupKey : "none"
+                onDetailsRequested: workloadId => view.detailsRequested(workloadId)
+                onActionMenuRequested: toolbar.openMenu()
+                onDeleteRequested: toolbar.askDelete()
+                onHostRequested: view.hostRequested()
+            }
+
+            Rectangle {
+                id: inspectorPane
+                objectName: "inspectorPane"
+                visible: view.inlineInspector
+                SplitView.minimumWidth: 360
+                SplitView.preferredWidth: inventorySplit.width * 0.42
+                color: LavenderPalette.surface
+                border.width: 1
+                border.color: Qt.tint(LavenderPalette.surface, Qt.rgba(LavenderPalette.textMuted.r, LavenderPalette.textMuted.g, LavenderPalette.textMuted.b, 0.2))
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Selected environment details"
+
+                Loader {
+                    id: inspector
+                    anchors.fill: parent
+                    active: inspectorPane.visible && inventorySplit.visible && view.visible
+                            && envTable.selectedIds.length === 1 && envTable.selectedId.length > 0
+                    sourceComponent: EnvironmentDetailsPage {
+                        manager: view.controller
+                        workloadId: envTable.selectedId
+                        compact: true
+                        onExpanded: view.detailsRequested(workloadId)
+                    }
+                }
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 32)
+                    spacing: LavenderPalette.spacing
+                    visible: !inspector.active
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: envTable.selectedIds.length > 1 ? "Multiple environments selected" : "Select an environment"
+                        color: LavenderPalette.textPrimary
+                        font.bold: true
+                        font.pixelSize: LavenderPalette.fontSizeTitle
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textMuted
+                        text: envTable.selectedIds.length > 1
+                              ? "Start, shut down or pause the selection using the toolbar. Select one to inspect its details."
+                              : "Choose a container or virtual machine to see its status, identity and available settings."
+                    }
+                }
+            }
         }
         WorkloadList {
             id: workloads

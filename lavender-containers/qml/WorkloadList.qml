@@ -87,7 +87,7 @@ ListView {
                     color: row.workloadState === "running" ? LavenderPalette.ok
                          : row.workloadState === "paused" || row.workloadState === "suspended" ? LavenderPalette.caution
                          : row.workloadState === "crashed" ? LavenderPalette.danger
-                         : LavenderPalette.textMuted
+                         : LavenderPalette.textPrimary
                     Accessible.ignored: true
                 }
                 Label {

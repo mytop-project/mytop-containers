@@ -93,13 +93,13 @@ ColumnLayout {
     Shortcut { sequence: "Ctrl+P"; enabled: bar.visible && bar.canPauseAny; onActivated: bar.performAll("canPause", "pause") }
     Shortcut { sequence: "Ctrl+T"; enabled: bar.visible && bar.has && !bar.several && bar.env.canTerminal; onActivated: bar.controller.openTerminal(bar.selectedId) }
 
-    RowLayout {
+    Flow {
         Layout.fillWidth: true
-        spacing: 0
+        spacing: 2
         ToolButton {
             id: newButton
             objectName: "toolbarNew"
-            text: "New"
+            text: "New environment"
             icon.name: "list-add"
             ToolTip.visible: hovered
             ToolTip.text: "New environment (Ctrl+N)"
@@ -155,6 +155,7 @@ ColumnLayout {
         ToolButton {
             objectName: "toolbarDisplay"
             text: "Display"
+            icon.name: "video-display"
             enabled: !bar.several && bar.has && bar.env.canDisplay
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.single(bar.has && bar.env.canDisplay, "It has no display to show now.")
@@ -163,6 +164,7 @@ ColumnLayout {
         ToolButton {
             objectName: "toolbarConsole"
             text: "Console"
+            icon.name: "utilities-terminal"
             enabled: !bar.several && bar.has && bar.env.canConsole
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.single(bar.has && bar.env.canConsole, "It has no console to open now.")
@@ -171,6 +173,7 @@ ColumnLayout {
         ToolButton {
             objectName: "toolbarTerminal"
             text: "Terminal"
+            icon.name: "utilities-terminal"
             enabled: !bar.several && bar.has && bar.env.canTerminal
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.single(bar.has && bar.env.canTerminal, "A terminal opens in a running container.")
@@ -185,22 +188,6 @@ ColumnLayout {
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.single(true, "")
             onClicked: bar.detailsRequested(bar.selectedId)
-        }
-        ToolButton {
-            objectName: "toolbarClone"
-            text: "Clone…"
-            icon.name: "edit-copy"
-            enabled: false
-            ToolTip.visible: hovered
-            ToolTip.text: bar.unsupported
-        }
-        ToolButton {
-            objectName: "toolbarSnapshot"
-            text: "Snapshot"
-            icon.name: "camera-photo"
-            enabled: false
-            ToolTip.visible: hovered
-            ToolTip.text: bar.unsupported
         }
         ToolButton {
             id: moreButton
@@ -222,6 +209,9 @@ ColumnLayout {
                 }
                 MenuItem { objectName: "menuForce"; text: "Force stop…"; enabled: bar.has && bar.env.canForceStop; onTriggered: bar.confirming = "force" }
                 MenuSeparator {}
+                MenuItem { objectName: "toolbarClone"; text: "Clone…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
+                MenuItem { objectName: "toolbarSnapshot"; text: "Snapshot…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
+                MenuSeparator {}
                 MenuItem { objectName: "menuRemove"; text: "Remove from list…"; onTriggered: bar.confirming = "remove" }
                 MenuItem {
                     objectName: "menuDelete"
@@ -230,7 +220,6 @@ ColumnLayout {
                 }
             }
         }
-        Item { Layout.fillWidth: true }
     }
 
     // A question: what changes, what we recommend, Cancel on the left and the risky button on the right.
