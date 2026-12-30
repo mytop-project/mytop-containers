@@ -110,3 +110,23 @@ data class DistroboxSpec(
         fun validName(name: String): Boolean = NAME.matches(name)
     }
 }
+
+/** Native Distrobox operations. An upgrade command is an interactive handoff, not a completion receipt. */
+@Serializable
+data class DistroboxExportedApp(val name: String, val desktopId: String)
+
+@Serializable
+sealed interface CompartmentDistroboxReply {
+    @Serializable
+    @SerialName("command")
+    data class Command(val argv: List<String>, val via: String = "distrobox") : CompartmentDistroboxReply
+    @Serializable
+    @SerialName("apps")
+    data class Apps(val apps: List<DistroboxExportedApp>) : CompartmentDistroboxReply
+    @Serializable
+    @SerialName("completed")
+    data class Completed(val operation: String) : CompartmentDistroboxReply
+    @Serializable
+    @SerialName("unavailable")
+    data class Unavailable(val reason: String) : CompartmentDistroboxReply
+}

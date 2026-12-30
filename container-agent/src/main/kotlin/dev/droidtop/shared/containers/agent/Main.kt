@@ -18,6 +18,7 @@ import dev.droidtop.shared.containers.engine.CompartmentRuntime
 import dev.droidtop.shared.containers.engine.CompartmentVmConfigurationReply
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.CompartmentEnterReply
+import dev.droidtop.shared.containers.engine.CompartmentDistroboxReply
 import dev.droidtop.shared.containers.engine.DistroboxSpec
 import dev.droidtop.shared.containers.engine.ProvidersReply
 import dev.droidtop.shared.containers.engine.ResourcePolicyReply
@@ -125,6 +126,7 @@ fun main(args: Array<String>) {
         println("Use container-delete ID BACKEND INSTANCE to delete a stopped container and unlist it; it never forces and never removes volumes.")
         println("Use providers [SOCKET] to list the providers this service can drive (Distrobox, libvirt, Podman), each with its status and evidence.")
         println("Use compartment-enter [SOCKET] ID INSTANCE for the command that opens a shell in an enrolled container (distrobox enter for a Distrobox box).")
+        println("Use compartment-distrobox [--socket SOCKET] ID INSTANCE OPERATION [DESKTOP_FILE] for native box upgrade, list-apps, export-app, or unexport-app.")
         println("Use distrobox-create SPEC.json COMPARTMENT_ID to create a Distrobox box with Distrobox and enroll it.")
         println("With no arguments, start the service and print its socket path.")
         return
@@ -529,6 +531,22 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(CompartmentEnterReply.serializer(), reply))
                 if (reply is CompartmentEnterReply.Unavailable) exitProcess(2)
+            }
+            "compartment-distrobox" -> {
+                // Pass socket explicitly with --socket; operation and optional literal desktop path are positional.
+                val explicitSocket = args.getOrNull(1) == "--socket"
+                val positional = args.drop(if (explicitSocket) 3 else 1)
+                require(positional.size in 3..4) { "Usage: rainbow-virtd compartment-distrobox [--socket SOCKET] ID INSTANCE OPERATION [DESKTOP_FILE]" }
+                validateCompartmentId(positional[0])
+                validateRuntimeId(positional[1])
+                require(positional[2] in setOf("upgrade", "list-apps", "export-app", "unexport-app"))
+                require(positional.getOrNull(3)?.let(::validDistroboxDesktopPath) != false) { "Use an exact guest desktop file" }
+                val runtime = currentUserRuntime()
+                val socket = if (explicitSocket) Path.of(args[2]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-distrobox " + positional.joinToString(" "), 70_000_000_000L)
+                val reply = json.decodeFromString(CompartmentDistroboxReply.serializer(), record)
+                println(json.encodeToString(CompartmentDistroboxReply.serializer(), reply))
+                if (reply is CompartmentDistroboxReply.Unavailable) exitProcess(2)
             }
             "compose-enroll" -> {
                 require(args.size in 2..3 && (args.size == 2 || args[2] == "--dry-run")) {
@@ -1343,6 +1361,10 @@ private fun servePeer(
                         }
                         if (current) "current" else "unavailable"
                     }
+                    command.startsWith("compartment-distrobox ") -> json.encodeToString(
+                        CompartmentDistroboxReply.serializer(),
+                        compartmentDistrobox(command.substringAfter(' '), bindings),
+                    )
                     command.startsWith("compartment-enter ") -> json.encodeToString(
                         CompartmentEnterReply.serializer(),
                         compartmentEnter(command.substringAfter(' '), bindings),
@@ -1476,6 +1498,18 @@ private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilitie
 /** Short provider queries for `providers` and `compartment-enter`: ten seconds, 64 KiB, never a remote engine. */
 private fun providerQuery(command: List<String>): ProviderOutput =
     runProvider(command, null, 10, 64 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION"))
+
+private fun compartmentDistrobox(
+    arguments: String,
+    bindings: Map<String, Pair<Compartment, ManagedContainerBackend>>,
+): CompartmentDistroboxReply {
+    val fields = arguments.split(' ')
+    if (fields.size !in 3..4) return CompartmentDistroboxReply.Unavailable("Specify an enrolled Distrobox ID, runtime ID and operation.")
+    val compartment = bindings[fields[0]]?.first ?: return CompartmentDistroboxReply.Unavailable("Unknown compartment ID")
+    return distroboxOperation(compartment, fields[1], fields[2], fields.getOrNull(3), findDistrobox(RealHost), distroboxEngine(RealHost)) { argv ->
+        runProvider(argv, null, 20, 64 * 1024, listOf("CONTAINER_HOST", "CONTAINER_CONNECTION"))
+    }
+}
 
 private fun compartmentEnter(
     arguments: String,

@@ -42,7 +42,7 @@ internal fun parseDistroboxContainerManager(text: String?): String? {
 private val CONFIG_LINE = Regex("""container_manager\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s#;]*))\s*(?:#.*)?""")
 
 /** The engine Distrobox will use, and what decided it, in Distrobox's own order (config files, later wins; then the environment). */
-internal data class DistroboxEngine(val manager: String?, val source: String)
+internal data class DistroboxEngine(val manager: String?, val source: String, val rootless: Boolean = true)
 
 private val ENGINE_DIRS = listOf("/usr/bin", "/usr/local/bin")
 
@@ -81,7 +81,7 @@ internal fun distroboxEngine(host: HostView): DistroboxEngine {
         manager = listOf("podman", "podman-launcher", "docker", "lilipod").firstOrNull { tool -> ENGINE_DIRS.any { host.exists("$it/$tool") } }
     }
     // `sudo podman` and similar settings mean a rootful engine, which this rootless daemon does not manage.
-    return DistroboxEngine(manager?.substringAfterLast(' ')?.substringAfterLast('/'), source)
+    return DistroboxEngine(manager?.substringAfterLast(' ')?.substringAfterLast('/'), source, manager?.none(Char::isWhitespace) != false)
 }
 
 /** The version from `distrobox version`, which prints `distrobox: 1.8.1.2`. */
