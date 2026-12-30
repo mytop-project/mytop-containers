@@ -2099,11 +2099,13 @@ esac
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("detailsTitle")).isEmpty(); }));
         QCOMPARE(one(QStringLiteral("detailsTitle"))->property("text").toString(), QStringLiteral("Dev"));
 
-        // Narrow (Lilac, a small window): no status bar, and the bar shows icons with the label as the accessible name.
+        // Narrow (Lilac, a small window): no status bar, and the bar shows labeled tabs with their full accessible names.
         window.resize(500, 760);
         frame->setSize(QSizeF(500, 760));
         QVERIFY(waitFor([&] { return !one(QStringLiteral("statusBar"))->isVisible(); }));
-        QCOMPARE(items.at(2)->property("display").toInt(), 0); // AbstractButton.IconOnly
+        QCOMPARE(items.at(2)->property("display").toInt(), 3); // AbstractButton.TextUnderIcon
+        QCOMPARE(items.at(1)->property("text").toString(), QStringLiteral("Templates"));
+        QCOMPARE(items.at(0)->property("text").toString(), QStringLiteral("Environments"));
         QVERIFY(items.at(2)->isVisible());
         controller.setUiMode(QStringLiteral("simple"));
         delete frame;
@@ -2226,7 +2228,7 @@ esac
         QVERIFY(one("environmentTable")->isVisible());
         QVERIFY(one("toolbarConsole")->isEnabled());
         QVERIFY(!one("toolbarTerminal")->isEnabled());
-        QVERIFY(capture("rainbow-wide.png"));
+        QVERIFY(capture("rainbow-wide-current.png"));
 
         // Switching the selection updates exact details and leaves available actions tied to the selected provider.
         QVERIFY(clickRow("dev"));
@@ -2245,10 +2247,26 @@ esac
         QVERIFY(waitFor([&] { return !one("inspectorPane")->isVisible(); }));
         QVERIFY(one("environmentTable")->isVisible());
         QVERIFY(one("toolbarDetails")->isEnabled());
-        QVERIFY(capture("rainbow-compact.png"));
+        QVERIFY(capture("rainbow-compact-header.png"));
         QVERIFY(QMetaObject::invokeMethod(one("toolbarDetails"), "clicked"));
         QVERIFY(waitFor([&] { return one("detailsTitle") && one("detailsTitle")->property("text").toString() == QStringLiteral("Dev"); }));
-        QVERIFY(capture("rainbow-compact-details.png"));
+        QVERIFY(one("detailTerminal")->isVisible());
+        QVERIFY(one("detailTerminal")->property("highlighted").toBool());
+        QVERIFY(one("detailStop")->isVisible());
+        QVERIFY(!one("detailConsole")->isVisible());
+        QVERIFY(one("technicalDetailsToggle")->isVisible());
+        QVERIFY(!one("modeNote")->isVisible());
+        const auto overviewFacts = allItems(frame, QStringLiteral("overviewLine"));
+        QVERIFY(!overviewFacts.isEmpty());
+        for (auto *fact : overviewFacts) QVERIFY(!fact->isVisible());
+        QVERIFY(!one("sharingNote")->isVisible());
+        QVERIFY(capture("rainbow-compact-details-header.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("technicalDetailsToggle"), "clicked"));
+        QVERIFY(waitFor([&] { return overviewFacts.first()->isVisible(); }));
+        QVERIFY(one("sharingNote")->isVisible());
+        QVERIFY(capture("rainbow-compact-details-technical-header.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("technicalDetailsToggle"), "clicked"));
+        QVERIFY(waitFor([&] { return !overviewFacts.first()->isVisible(); }));
         controller.setUiMode(QStringLiteral("simple"));
         delete frame;
     }

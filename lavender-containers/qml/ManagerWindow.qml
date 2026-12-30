@@ -16,7 +16,7 @@ Item {
         const page = pageFor(currentPage)
         if (page !== currentPage) currentPage = page
     }
-    /// Below 760 px the navigation shows icons only and the status bar steps aside (Lilac, small windows).
+    /// Below 760 px the navigation uses short labels under icons and the status bar steps aside (Lilac, small windows).
     readonly property bool narrow: width < 760
 
     // What the command line asked for. Applied once the inventory has loaded, and again by `apply()`.
@@ -26,7 +26,7 @@ Item {
 
     readonly property var pages: [
         { id: "environments", title: "Environments", icon: "computer" },
-        { id: "templates", title: "Templates and images", icon: "document-new-from-template" },
+        { id: "templates", title: "Templates and images", shortTitle: "Templates", icon: "document-new-from-template" },
         { id: "activity", title: "Activity", icon: "view-history" },
         { id: "settings", title: "Settings", icon: "configure" }
     ]

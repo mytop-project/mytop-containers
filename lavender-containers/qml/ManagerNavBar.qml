@@ -2,8 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The manager's top navigation (tracker #1016 section 1): one icon-and-label button per page that works. Narrow windows show
-// the icons alone, with the label as the tooltip and the accessible name. Actions live in each page's own toolbar, not here.
+// The manager's top navigation (tracker #1016 section 1): one icon-and-label button per page that works. Narrow windows show evenly spaced labeled tabs, retaining the full accessible name and tooltip. Actions live in each page's own toolbar, not here.
 Rectangle {
     id: bar
 
@@ -42,8 +41,20 @@ Rectangle {
                 checked: bar.currentPage === modelData.id
                 autoExclusive: false
                 icon.name: modelData.icon
-                text: modelData.title
-                display: bar.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                text: bar.compact && modelData.shortTitle ? modelData.shortTitle : modelData.title
+                display: bar.compact ? AbstractButton.TextUnderIcon : AbstractButton.TextBesideIcon
+                Layout.fillWidth: bar.compact
+                Layout.preferredWidth: bar.compact ? 1 : implicitWidth
+                Layout.minimumWidth: bar.compact ? 44 : implicitWidth
+                font.pixelSize: bar.compact ? LavenderPalette.fontSizeSmall : LavenderPalette.fontSize
+                Rectangle {
+                    visible: bar.compact && button.checked
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(parent.width - 12, 64)
+                    height: 2
+                    color: LavenderPalette.lavender
+                }
                 Accessible.role: Accessible.PageTab
                 Accessible.name: modelData.title + (badge > 0 ? ", " + badge + " need attention" : "")
                 ToolTip.visible: hovered && bar.compact
@@ -68,7 +79,7 @@ Rectangle {
                 }
             }
         }
-        Item { Layout.fillWidth: true }
+        Item { visible: !bar.compact; Layout.fillWidth: true }
     }
     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: LavenderPalette.textMuted; opacity: 0.25 }
 }

@@ -13,6 +13,8 @@ Rectangle {
     property bool compact: false
     property bool initialized: false
     readonly property bool compactSections: compact || width < 600
+    readonly property bool conciseOverview: !compact && width < 600
+    property bool technicalExpanded: false
     signal expanded()
     /// The section to open on (`--section` on the command line): overview, network, isolation, activity or apps.
     property string section: ""
@@ -53,6 +55,7 @@ Rectangle {
     }
     onWorkloadIdChanged: {
         if (!initialized) return
+        technicalExpanded = false
         detail = manager.model.get(workloadId)
         tabs.currentIndex = 0
         sectionApplied = false
@@ -108,13 +111,13 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            Button { objectName: "detailsBack"; visible: !page.compact; text: "Back to environments"; onClicked: page.closed() }
+            Button { objectName: "detailsBack"; visible: !page.compact; text: page.conciseOverview ? "Back" : "Back to environments"; icon.name: "go-previous"; Accessible.name: "Back to environments"; onClicked: page.closed() }
             Label {
                 objectName: page.compact ? "inspectorTitle" : "detailsTitle"
                 Layout.fillWidth: true
                 text: page.known ? page.detail.name : "This environment is no longer in the list"
                 color: LavenderPalette.textPrimary
-                font.pixelSize: page.compact ? LavenderPalette.fontSizeTitle + 5 : LavenderPalette.fontSizeTitle
+                font.pixelSize: page.compact || page.conciseOverview ? LavenderPalette.fontSizeTitle + 5 : LavenderPalette.fontSizeTitle
                 font.bold: true
                 elide: Text.ElideRight
             }
@@ -130,7 +133,8 @@ Rectangle {
             objectName: "detailsStatus"
             visible: page.known
             Layout.fillWidth: true
-            text: page.glyph + " " + page.stateWord + " · " + (page.known ? page.isolationGlyph + " " + page.detail.isolationLabel + " · " + page.detail.provider : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
+            text: page.conciseOverview && page.known ? page.detail.kindLabel + " · " + page.glyph + " " + page.stateWord + " · " + page.detail.isolationLabel
+                  : page.glyph + " " + page.stateWord + " · " + (page.known ? page.isolationGlyph + " " + page.detail.isolationLabel + " · " + page.detail.provider : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
             color: page.tone
             wrapMode: Text.Wrap
             Accessible.name: page.stateWord
@@ -246,6 +250,25 @@ Rectangle {
                             }
                         }
                     }
+                    Flow {
+                        width: parent.width
+                        visible: !page.compact
+                        spacing: LavenderPalette.spacing / 2
+                        Button { objectName: "detailStart"; text: "Start"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
+                        Button { objectName: "detailResume"; text: "Resume"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
+                        Button { objectName: "detailDisplay"; text: "Display"; icon.name: "video-display"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
+                        Button { objectName: "detailTerminal"; text: "Terminal"; icon.name: "utilities-terminal"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
+                        Button { objectName: "detailConsole"; text: "Console"; icon.name: "utilities-terminal"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
+                        Button { objectName: "detailStop"; text: "Stop"; icon.name: "system-shutdown"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
+                        Button { objectName: "detailPause"; text: "Pause"; icon.name: "media-playback-pause"; visible: page.known && page.detail.canPause; onClicked: page.manager.perform(page.workloadId, "pause") }
+                    }
+                    Button {
+                        objectName: "technicalDetailsToggle"
+                        visible: page.conciseOverview
+                        text: page.technicalExpanded ? "Hide technical details" : "Technical details"
+                        icon.name: page.technicalExpanded ? "go-up" : "go-down"
+                        onClicked: page.technicalExpanded = !page.technicalExpanded
+                    }
                     Repeater {
                         model: page.known && !page.compact ? [
                             ["Kind", page.detail.kindLabel],
@@ -258,6 +281,7 @@ Rectangle {
                         Label {
                             required property var modelData
                             objectName: "overviewLine"
+                            visible: !page.conciseOverview || page.technicalExpanded
                             width: parent.width
                             wrapMode: Text.WrapAnywhere
                             textFormat: Text.PlainText
@@ -268,7 +292,7 @@ Rectangle {
                     // A Distrobox-style container shares parts of this computer. Say which, from the daemon's own report.
                     Label {
                         objectName: "sharingTitle"
-                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER"
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && (!page.conciseOverview || page.technicalExpanded)
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textPrimary
@@ -280,6 +304,7 @@ Rectangle {
                         Label {
                             required property var modelData
                             objectName: "sharingLine"
+                            visible: !page.conciseOverview || page.technicalExpanded
                             width: parent.width
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -289,7 +314,7 @@ Rectangle {
                     }
                     Label {
                         objectName: "sharingNote"
-                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER"
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && (!page.conciseOverview || page.technicalExpanded)
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
@@ -304,23 +329,12 @@ Rectangle {
                         color: LavenderPalette.caution
                         text: page.known ? page.detail.feedback : ""
                     }
-                    Flow {
-                        width: parent.width
-                        visible: !page.compact
-                        spacing: LavenderPalette.spacing / 2
-                        Button { objectName: "detailStart"; text: "Start"; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
-                        Button { objectName: "detailStop"; text: "Stop"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
-                        Button { objectName: "detailPause"; text: "Pause"; visible: page.known && page.detail.canPause; onClicked: page.manager.perform(page.workloadId, "pause") }
-                        Button { objectName: "detailResume"; text: "Resume"; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
-                        Button { objectName: "detailDisplay"; text: "Display"; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
-                        Button { objectName: "detailConsole"; text: "Console"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
-                        Button { objectName: "detailTerminal"; text: "Terminal"; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
-                    }
                     Label {
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
                         font.pixelSize: LavenderPalette.fontSizeSmall
+                        visible: !page.conciseOverview || page.technicalExpanded
                         text: page.compact ? "Hardware and snapshot details are not reported by this version of the service." : "Removing and deleting stay in the list, under More, with their confirmations. Hardware, snapshots and activity appear here once the daemon reports them."
                     }
                 }

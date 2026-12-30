@@ -285,7 +285,7 @@ ColumnLayout {
     ModeNote {
         Layout.fillWidth: true
         Layout.margins: LavenderPalette.spacing
-        visible: environmentPage.framed && (environmentPage.creating || environmentPage.detailId.length > 0)
+        visible: environmentPage.framed && (environmentPage.creating || (environmentPage.detailId.length > 0 && environmentPage.width >= 600))
         onSettingsRequested: environmentPage.settingsRequested()
     }
 }
