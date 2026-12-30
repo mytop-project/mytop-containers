@@ -76,8 +76,30 @@ QVariantList ContainersController::planProviders() const
     const RainbowPlan::Contract &contract = RainbowPlan::Contract::builtin();
     for (const RainbowPlan::ProviderDescriptor &p : contract.providers())
         list.append(QVariantMap{{QStringLiteral("id"), p.id}, {QStringLiteral("name"), p.name}, {QStringLiteral("family"), p.family},
-                                {QStringLiteral("isolation"), p.isolation}, {QStringLiteral("isolationLabel"), contract.isolationLabel(p.isolation)}});
+                                {QStringLiteral("isolation"), p.isolation}, {QStringLiteral("isolationLabel"), contract.isolationLabel(p.isolation)},
+                                {QStringLiteral("os"), p.os}});
     return list;
+}
+
+// Direct provider selection is an explicit choice of isolation. The provider contract supplies its
+// mandatory grants; use ordinary minimal defaults for optional access, then let the same planner validate.
+QVariantMap ContainersController::directCreationAnswers(const QString &providerId) const
+{
+    const auto *provider = RainbowPlan::Contract::builtin().provider(providerId);
+    if (!provider) return {};
+    const bool vm = provider->family == QLatin1String("vm");
+    QVariantMap answers{{QStringLiteral("workload"), vm ? QStringLiteral("operating-system") : QStringLiteral("cli-toolbox")},
+                        {QStringLiteral("os"), QStringLiteral("linux")},
+                        {QStringLiteral("display"), vm ? QStringLiteral("full-desktop") : QStringLiteral("none")},
+                        {QStringLiteral("files"), QStringLiteral("none")},
+                        {QStringLiteral("network"), QStringLiteral("internet")},
+                        {QStringLiteral("devices"), QStringList{}},
+                        {QStringLiteral("persistence"), QStringLiteral("keep")},
+                        {QStringLiteral("trust"), provider->isolation == QLatin1String("integrated") ? QStringLiteral("trusted")
+                                                : provider->isolation == QLatin1String("contained") ? QStringLiteral("unsure") : QStringLiteral("untrusted")}};
+    const QVariantMap grants = provider->alwaysGrants.toVariantMap();
+    for (auto it = grants.cbegin(); it != grants.cend(); ++it) answers.insert(it.key(), it.value());
+    return answers;
 }
 
 // What the planner needs from this controller: the service's providers report and host probe, and this computer's size.
@@ -852,6 +874,32 @@ void ContainersController::loadIsolation(const QString &id)
                                                        : QVariantMap{{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), error}};
                          Q_EMIT isolationChanged();
                      });
+}
+
+void ContainersController::loadResourceObservation(const QString &id)
+{
+    const quint64 request = ++m_resourceObservationRequest;
+    m_resourceObservation = {};
+    Q_EMIT resourceObservationChanged();
+    const QJsonObject item = m_model.workload(id);
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    if (item.value(QStringLiteral("kind")).toString() != QLatin1String("ROOTLESS_PODMAN") || instance.isEmpty()) return;
+    // This is a point-in-time read from the existing, execution-bound cgroup provider, not a continuous poll.
+    m_resourceObservation = {{QStringLiteral("id"), id}, {QStringLiteral("instance"), instance}, {QStringLiteral("pending"), true}};
+    Q_EMIT resourceObservationChanged();
+    m_client.request(QStringLiteral("compartment-resource-observations %1").arg(id), [this, request, id, instance](const QJsonObject &reply, const QString &error) {
+        if (request != m_resourceObservationRequest || m_model.workload(id).value(QStringLiteral("instanceId")).toString() != instance) return;
+        const QJsonObject report = reply.value(QStringLiteral("report")).toObject();
+        const bool bound = error.isEmpty() && reply.value(QStringLiteral("type")).toString() == QLatin1String("bound-readings")
+            && reply.value(QStringLiteral("compartmentId")).toString() == id
+            && report.value(QStringLiteral("scope")).toString() == QLatin1String("ENROLLED_PODMAN_CGROUP_AGGREGATE")
+            && report.value(QStringLiteral("authority")).toString() == QLatin1String("READ_ONLY")
+            && QRegularExpression(QStringLiteral("^[a-f0-9]{64}$")).match(reply.value(QStringLiteral("executionId")).toString()).hasMatch();
+        m_resourceObservation = {{QStringLiteral("id"), id}, {QStringLiteral("instance"), instance}, {QStringLiteral("pending"), false}};
+        if (bound) m_resourceObservation.insert(QStringLiteral("report"), report.toVariantMap());
+        else m_resourceObservation.insert(QStringLiteral("unavailable"), true);
+        Q_EMIT resourceObservationChanged();
+    }, 15000);
 }
 
 void ContainersController::setImageCommand(const QString &command)

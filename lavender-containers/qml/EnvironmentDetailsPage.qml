@@ -13,7 +13,7 @@ Rectangle {
     property bool compact: false
     property bool initialized: false
     readonly property bool compactSections: compact || width < 600
-    readonly property bool conciseOverview: !compact && width < 600
+    readonly property bool conciseOverview: !compact
     property bool technicalExpanded: false
     signal expanded()
     /// The section to open on (`--section` on the command line): overview, network, isolation, activity or apps.
@@ -24,6 +24,11 @@ Rectangle {
     property var detail: manager.model.get(workloadId)
     readonly property bool known: !!detail && detail.workloadId !== undefined
     readonly property string stateWord: known ? detail.stateLabel : ""
+    readonly property bool resourceSupported: known && detail.kind === "ROOTLESS_PODMAN" && (detail.workloadState === "running" || detail.workloadState === "paused")
+    readonly property var observation: manager.resourceObservation.id === workloadId && known && manager.resourceObservation.instance === detail.instanceId ? manager.resourceObservation : ({})
+    readonly property var resourceReport: observation.report || ({})
+    function observed(reading) { return !!reading && reading.state === "OBSERVED" && reading.value !== undefined && reading.value !== null }
+    function loadResources() { if (resourceSupported) manager.loadResourceObservation(workloadId) }
     readonly property string glyph: !known ? "" : detail.workloadState === "running" ? "●"
                                   : detail.workloadState === "paused" || detail.workloadState === "suspended" ? "◐"
                                   : detail.workloadState === "crashed" ? "✕" : "○"
@@ -47,6 +52,7 @@ Rectangle {
         if (index >= 0) tabs.currentIndex = index
     }
     onSectionsChanged: applySection()
+    onResourceSupportedChanged: if (initialized && resourceSupported) loadResources()
     function showSection(key) {
         const index = sections.findIndex(s => s.enabled && (s.key === key || (s.aliases || []).indexOf(key) >= 0))
         if (index < 0) return false
@@ -62,6 +68,7 @@ Rectangle {
         applySection()
         activityPane.lines = manager.activityFor(workloadId)
         manager.loadIsolation(workloadId)
+        loadResources()
     }
     readonly property var sections: {
         if (!known) return []
@@ -94,6 +101,7 @@ Rectangle {
     Component.onCompleted: {
         page.initialized = true
         page.manager.loadIsolation(workloadId)
+        loadResources()
         applySection()
     }
 
@@ -140,6 +148,19 @@ Rectangle {
             Accessible.name: page.stateWord
         }
 
+        Flow {
+                        objectName: "detailActions"
+                        Layout.fillWidth: true
+                        visible: !page.compact && page.known
+                        spacing: LavenderPalette.spacing / 2
+                        Button { objectName: "detailStart"; text: "Start"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
+                        Button { objectName: "detailResume"; text: "Resume"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
+                        Button { objectName: "detailDisplay"; text: "Open display"; icon.name: "video-display"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
+                        Button { objectName: "detailTerminal"; text: "Terminal"; icon.name: "utilities-terminal"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
+                        Button { objectName: "detailConsole"; text: "Open console"; icon.name: "utilities-terminal"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
+                        Button { objectName: "detailStop"; text: "Stop"; icon.name: "system-shutdown"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
+                        Button { objectName: "detailPause"; text: "Pause"; icon.name: "media-playback-pause"; visible: page.known && page.detail.canPause; onClicked: page.manager.perform(page.workloadId, "pause") }
+                    }
         GridLayout {
             visible: page.known
             Layout.fillWidth: true
@@ -213,64 +234,81 @@ Rectangle {
                 Column {
                     width: overviewScroll.availableWidth
                     spacing: LavenderPalette.spacing
-                    Label {
-                        visible: page.compact
-                        text: "Environment identity"
-                        font.bold: true
-                        color: LavenderPalette.textPrimary
-                        font.pixelSize: LavenderPalette.fontSizeTitle
-                    }
-                    Repeater {
-                        model: page.known && page.compact ? [
-                            ["Type", page.detail.kindLabel],
-                            ["State", page.stateWord],
-                            ["Host", "This computer"],
-                            ["Provider", page.detail.provider],
-                            ["Isolation", page.detail.isolationLabel],
-                            ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
-                            ["Identifier", page.detail.instanceId]
-                        ] : []
-                        RowLayout {
-                            required property var modelData
-                            width: parent.width
-                            spacing: LavenderPalette.spacing
-                            Label {
-                                Layout.preferredWidth: 96
-                                color: LavenderPalette.textMuted
-                                text: modelData[0]
-                                Layout.alignment: Qt.AlignTop
+                    GridLayout {
+                        objectName: "overviewCards"
+                        visible: page.known
+                        width: Math.min(parent.width, 920)
+                        columns: width >= 680 ? 2 : 1
+                        rowSpacing: LavenderPalette.spacing
+                        columnSpacing: LavenderPalette.spacing
+                        GroupBox {
+                            title: "Host and isolation"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.alignment: Qt.AlignTop
+                            ColumnLayout {
+                                anchors.fill: parent
+                                Label { Layout.fillWidth: true; text: page.known ? page.detail.provider : ""; color: LavenderPalette.textPrimary; wrapMode: Text.WordWrap }
+                                Label { visible: page.known && page.detail.group.length > 0; Layout.fillWidth: true; text: page.known ? page.detail.group : ""; color: LavenderPalette.textMuted; wrapMode: Text.WordWrap }
+                                Label { Layout.fillWidth: true; text: "This computer"; color: LavenderPalette.textMuted }
+                                Repeater {
+                                    model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.claims || []).filter(c => c.verdict === "PROVEN") : []
+                                    Label {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: "✓ " + sharing.words(modelData.guarantee)
+                                        color: LavenderPalette.ok
+                                        Accessible.name: sharing.words(modelData.guarantee) + ", observed"
+                                    }
+                                }
+                                Repeater {
+                                    model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.residual || []).filter(r => !r.planned).slice(0, 2) : []
+                                    Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: LavenderPalette.textMuted }
+                                }
                             }
-                            Label {
-                                objectName: "inspectorFact"
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAnywhere
-                                textFormat: Text.PlainText
-                                color: LavenderPalette.textPrimary
-                                text: modelData[1]
+                        }
+                        GroupBox {
+                            objectName: "resourceReadings"
+                            title: "Resources · observed"
+                            visible: page.resourceSupported
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.alignment: Qt.AlignTop
+                            ColumnLayout {
+                                anchors.fill: parent
+                                Label { objectName: "observedMemory"; visible: page.observed(page.resourceReport.memoryCurrentBytes); Layout.fillWidth: true; text: page.observed(page.resourceReport.memoryCurrentBytes) ? (page.resourceReport.memoryCurrentBytes.value / 1048576).toFixed(0) + " MiB RAM in use" : ""; color: LavenderPalette.textPrimary; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle }
+                                Label { objectName: "observedCpuTime"; visible: page.observed(page.resourceReport.cpu); Layout.fillWidth: true; text: page.observed(page.resourceReport.cpu) ? (page.resourceReport.cpu.value.usageUsec / 1000000).toFixed(1) + " s total CPU time" : ""; color: LavenderPalette.textPrimary }
+                                Label { visible: page.observed(page.resourceReport.ioPressure) && !!page.resourceReport.ioPressure.value.some; Layout.fillWidth: true; text: page.observed(page.resourceReport.ioPressure) && !!page.resourceReport.ioPressure.value.some ? page.resourceReport.ioPressure.value.some.avg10.toFixed(1) + "% I/O pressure (10 s)" : ""; color: LavenderPalette.textMuted }
+                                Label { visible: !!page.observation.pending || !!page.observation.unavailable; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: page.observation.pending ? "Reading resources…" : "Readings unavailable"; color: LavenderPalette.textMuted }
+                                Button { objectName: "refreshResources"; text: "Refresh"; enabled: !page.observation.pending; onClicked: page.loadResources() }
+                            }
+                        }
+                        GroupBox {
+                            title: "Recent activity"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            Layout.alignment: Qt.AlignTop
+                            ColumnLayout {
+                                anchors.fill: parent
+                                Label { visible: activityPane.lines.length === 0; Layout.fillWidth: true; text: "No recent actions"; color: LavenderPalette.textMuted }
+                                Repeater {
+                                    model: activityPane.lines.slice(0, 3)
+                                    Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: modelData.isError ? LavenderPalette.danger : LavenderPalette.textPrimary }
+                                }
+
                             }
                         }
                     }
-                    Flow {
-                        width: parent.width
-                        visible: !page.compact
-                        spacing: LavenderPalette.spacing / 2
-                        Button { objectName: "detailStart"; text: "Start"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
-                        Button { objectName: "detailResume"; text: "Resume"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
-                        Button { objectName: "detailDisplay"; text: "Display"; icon.name: "video-display"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
-                        Button { objectName: "detailTerminal"; text: "Terminal"; icon.name: "utilities-terminal"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
-                        Button { objectName: "detailConsole"; text: "Console"; icon.name: "utilities-terminal"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
-                        Button { objectName: "detailStop"; text: "Stop"; icon.name: "system-shutdown"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
-                        Button { objectName: "detailPause"; text: "Pause"; icon.name: "media-playback-pause"; visible: page.known && page.detail.canPause; onClicked: page.manager.perform(page.workloadId, "pause") }
-                    }
                     Button {
                         objectName: "technicalDetailsToggle"
-                        visible: page.conciseOverview
+                        visible: page.known
                         text: page.technicalExpanded ? "Hide technical details" : "Technical details"
                         icon.name: page.technicalExpanded ? "go-up" : "go-down"
                         onClicked: page.technicalExpanded = !page.technicalExpanded
                     }
                     Repeater {
-                        model: page.known && !page.compact ? [
+                        model: page.known ? [
                             ["Kind", page.detail.kindLabel],
                             ["Status", page.glyph + " " + page.stateWord],
                             ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
@@ -281,7 +319,7 @@ Rectangle {
                         Label {
                             required property var modelData
                             objectName: "overviewLine"
-                            visible: !page.conciseOverview || page.technicalExpanded
+                            visible: page.technicalExpanded
                             width: parent.width
                             wrapMode: Text.WrapAnywhere
                             textFormat: Text.PlainText
@@ -292,7 +330,7 @@ Rectangle {
                     // A Distrobox-style container shares parts of this computer. Say which, from the daemon's own report.
                     Label {
                         objectName: "sharingTitle"
-                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && (!page.conciseOverview || page.technicalExpanded)
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && page.technicalExpanded
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textPrimary
@@ -304,7 +342,7 @@ Rectangle {
                         Label {
                             required property var modelData
                             objectName: "sharingLine"
-                            visible: !page.conciseOverview || page.technicalExpanded
+                            visible: page.technicalExpanded
                             width: parent.width
                             wrapMode: Text.Wrap
                             textFormat: Text.PlainText
@@ -314,7 +352,7 @@ Rectangle {
                     }
                     Label {
                         objectName: "sharingNote"
-                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && (!page.conciseOverview || page.technicalExpanded)
+                        visible: page.known && page.detail.kind === "INTEGRATED_CONTAINER" && page.technicalExpanded
                         width: parent.width
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
@@ -328,14 +366,6 @@ Rectangle {
                         wrapMode: Text.Wrap
                         color: LavenderPalette.caution
                         text: page.known ? page.detail.feedback : ""
-                    }
-                    Label {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        color: LavenderPalette.textMuted
-                        font.pixelSize: LavenderPalette.fontSizeSmall
-                        visible: !page.conciseOverview || page.technicalExpanded
-                        text: page.compact ? "Hardware and snapshot details are not reported by this version of the service." : "Removing and deleting stay in the list, under More, with their confirmations. Hardware, snapshots and activity appear here once the daemon reports them."
                     }
                 }
             }
@@ -351,10 +381,8 @@ Rectangle {
                     Repeater {
                         model: page.known ? [
                             ["Name", page.detail.name],
-                            ["Label", "No label set"],
                             ["Kind", page.detail.environmentKindLabel],
-                            ["Provider", page.detail.provider],
-                            ["Template", "Not reported by this version of the environment service"]
+                            ["Provider", page.detail.provider]
                         ] : []
                         Label {
                             required property var modelData
@@ -365,15 +393,6 @@ Rectangle {
                             color: LavenderPalette.textPrimary
                             text: modelData[0] + ": " + modelData[1]
                         }
-                    }
-                    LavenderCheckBox { text: page.known && page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Start when you sign in" : "Start when you sign in"; enabled: false; ToolTip.visible: hovered; ToolTip.text: page.unsupported }
-                    LavenderCheckBox { text: "Include in backups"; enabled: false; ToolTip.visible: hovered; ToolTip.text: page.unsupported }
-                    Label {
-                        objectName: "generalNotice"
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        color: LavenderPalette.textMuted
-                        text: "Renaming, labels, tags and start-up choices are not available with this version of the environment service. Unenrol and Delete are in the list's More menu, with their confirmations."
                     }
                 }
             }
@@ -426,7 +445,7 @@ Rectangle {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
-                        text: "Choosing the network source and firewall rules is " + page.unsupported.charAt(0).toLowerCase() + page.unsupported.slice(1) + " What this environment can reach is under Isolation."
+                        text: "Network settings are not available. See Isolation for reported access."
                     }
                     Button { text: "Show Isolation"; onClicked: tabs.currentIndex = Math.max(0, page.sections.findIndex(s => s.key === "isolation")) }
                 }

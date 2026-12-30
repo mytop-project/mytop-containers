@@ -1626,6 +1626,8 @@ esac
             return nullptr;
         };
         QVERIFY(item(QStringLiteral("planCreatePage")));
+        QVERIFY(item(QStringLiteral("directProvider")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
         QVERIFY(waitFor([&] { auto *q = item(QStringLiteral("questionText")); return q && q->property("text").toString() == QStringLiteral("What are you trying to run or install?"); }));
         // Nothing is reviewed or made before the questions are answered.
         QVERIFY(!item(QStringLiteral("planReview")));
@@ -1654,7 +1656,8 @@ esac
         QVERIFY(waitFor([&] { return item(QStringLiteral("planSummary"))->property("text").toString().startsWith(QStringLiteral("A contained environment")); }));
         QVERIFY(item(QStringLiteral("preset_medium"))->property("checked").toBool());
         QVERIFY(!item(QStringLiteral("providerBox")));
-        QCOMPARE(item(QStringLiteral("planImage"))->property("text").toString(), QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44"));
+        QCOMPARE(item(QStringLiteral("planImage"))->property("text").toString(), QString());
+        item(QStringLiteral("planImage"))->setProperty("text", QStringLiteral("registry.example/tools:latest"));
         QQuickItem *createButton = item(QStringLiteral("planCreate"));
         QVERIFY(!createButton->isEnabled());
         item(QStringLiteral("planName"))->setProperty("text", QStringLiteral("tools"));
@@ -1679,6 +1682,91 @@ esac
         QVERIFY(waitFor([&] { return controller.creating() || controller.lastResult().contains(QStringLiteral("tools")); }));
         QTRY_VERIFY_WITH_TIMEOUT(!controller.creating(), 20000);
         delete page;
+    }
+
+    void directCreationUsesReportedProvidersAndRealLocalImages()
+    {
+        FakeDaemon daemon;
+        daemon.distroboxStatus = QStringLiteral("AVAILABLE");
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+        QTemporaryDir local;
+        const QString script = local.path() + QStringLiteral("/images.sh");
+        QFile imageFile(script);
+        QVERIFY(imageFile.open(QIODevice::WriteOnly));
+        imageFile.write("#!/bin/sh\necho '[{\"Names\":[\"localhost/fixture:7\"],\"Size\":734003200},{\"Names\":[\"localhost/build-tools:3\"],\"Size\":3221225472},{\"Names\":[\"localhost/test-runtime:2\"],\"Size\":545259520},{\"Names\":[\"localhost/web-runtime:4\"],\"Size\":188743680},{\"Names\":[\"localhost/desktop-base:1\"],\"Size\":1572864000}]'\n");
+        imageFile.close();
+        imageFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        controller.setImageCommand(script);
+        QQmlEngine engine;
+        QQuickWindow window;
+        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow { startCreate: true }", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(frame);
+        window.resize(1280, 800);
+        frame->setParentItem(window.contentItem()); frame->setSize(QSizeF(1280, 800)); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto one = [&](const QString &name) -> QQuickItem * { return allItems(frame, name).value(0); };
+        QVERIFY(waitFor([&] { return one("directProvider") && one("directProvider")->property("count").toInt() >= 2; }));
+        QVERIFY(!one("questionText")->isVisible());
+        auto *page = one("planCreatePage");
+        QVERIFY(page);
+        const auto chooseProvider = [&](const QString &provider) {
+            for (auto *row : allItems(frame, QStringLiteral("directProviderRow"))) {
+                if (row->property("providerId").toString() == provider) {
+                    QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, row->mapToScene(row->boundingRect().center()).toPoint());
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(chooseProvider("distrobox"));
+        QVERIFY(waitFor([&] { return page->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
+        QCOMPARE(page->property("plan").toMap().value("create").toString(), QStringLiteral("distrobox-create"));
+        QVERIFY(one("planImage")->isVisible());
+        QCOMPARE(one("planImage")->property("text").toString(), QString());
+        QVERIFY(waitFor([&] { return controller.localImages().size() == 5; }));
+        one("planName")->setProperty("text", QStringLiteral("fixture-box"));
+        QVERIFY(!one("planCreate")->isEnabled());
+        QVERIFY(waitFor([&] { return one("planLocalImage") != nullptr; }));
+        one("localImageSearch")->setProperty("text", QStringLiteral("fixture:7"));
+        QVERIFY(waitFor([&] { return one("planLocalImages")->property("count").toInt() == 1; }));
+        QVERIFY(QMetaObject::invokeMethod(one("planLocalImage"), "clicked"));
+        one("localImageSearch")->setProperty("text", QString());
+        QCOMPARE(one("planImage")->property("text").toString(), QStringLiteral("localhost/fixture:7"));
+        QVERIFY(waitFor([&] { return one("planCreate")->isEnabled(); }));
+        QVERIFY(QMetaObject::invokeMethod(one("guidedSetup"), "clicked"));
+        QVERIFY(QMetaObject::invokeMethod(one("directSetupSwitch"), "clicked"));
+        QCOMPARE(one("planImage")->property("text").toString(), QStringLiteral("localhost/fixture:7"));
+        QCOMPARE(one("planName")->property("text").toString(), QStringLiteral("fixture-box"));
+        const QString output = qEnvironmentVariable("RAINBOW_MANAGER_SCREENSHOT_DIR");
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-wide.png"))); }
+        QVERIFY(chooseProvider("podman-user"));
+        QVERIFY(waitFor([&] { return page->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
+        QCOMPARE(page->property("plan").toMap().value("create").toString(), QStringLiteral("integrated-create"));
+        QVERIFY(one("directResources")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(one("directResources"), "clicked"));
+        QVERIFY(one("sizeSliders")->isVisible());
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-resources.png"))); }
+        window.resize(540, 760); frame->setSize(QSizeF(540, 760));
+        QVERIFY(QMetaObject::invokeMethod(one("directResources"), "clicked"));
+        QVERIFY(waitFor([&] { return one("planCreate")->mapToScene(one("planCreate")->boundingRect().bottomRight()).y() < window.height(); }));
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-compact.png"))); }
+        // Empty local result must leave a typed image usable, not recreate a synthetic registry catalog.
+        QVERIFY(imageFile.open(QIODevice::WriteOnly | QIODevice::Truncate)); imageFile.write("#!/bin/sh\necho '[]'\n"); imageFile.close();
+        controller.loadLocalImages(); QVERIFY(waitFor([&] { return controller.localImages().isEmpty(); }));
+        one("planImage")->setProperty("text", QStringLiteral("registry.example/custom:9"));
+        QVERIFY(one("planCreate")->isEnabled());
+        QVERIFY(chooseProvider("libvirt-session"));
+        QVERIFY(waitFor([&] { return one("planInstaller")->isVisible() && one("planBrowseIso")->isVisible(); }));
+        one("planInstaller")->setProperty("text", QStringLiteral("/tmp/fixture-os.iso"));
+        window.resize(1440, 820); frame->setSize(QSizeF(1440, 820));
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-vm.png"))); }
+        QVERIFY(!controller.creating());
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("distrobox-create"), QStringLiteral("vm-define")}) QVERIFY(!daemon.requests.join('\n').contains(verb));
+        delete frame;
     }
 
     // Intermediate shows every question with what was worked out; Advanced adds the provider and the sizes, and a hand-picked
@@ -1788,13 +1876,13 @@ esac
         QVERIFY(engineObject);
         // The base step offers a searchable list: images already here first, then suggestions. It narrows as the person
         // types, and choosing one fills the image.
-        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() >= 6; }));
+        QVERIFY(allItems(flow, QStringLiteral("imageChoice")).isEmpty());
         QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("localImageChoice")).size() == 2; }));
         QVERIFY(item("localHeader")->isVisible());
-        engineObject->setProperty("imageText", QStringLiteral("arch"));
-        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).size() == 1; }));
-        click("imageChoice");
-        QCOMPARE(engineObject->property("imageText").toString(), QStringLiteral("quay.io/toolbx/arch-toolbox:latest"));
+        engineObject->setProperty("imageText", QStringLiteral("mine"));
+        QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("localImageChoice")).size() == 1; }));
+        click("localImageChoice");
+        QCOMPARE(engineObject->property("imageText").toString(), QStringLiteral("localhost/mine:1"));
         engineObject->setProperty("imageText", QStringLiteral("zzz-nothing"));
         QVERIFY(waitFor([&] { return allItems(flow, QStringLiteral("imageChoice")).isEmpty() && item("noImageMatch")->isVisible(); }));
         QVERIFY(item("stepNext")->isEnabled());
@@ -1965,6 +2053,15 @@ esac
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
         controller.stopPolling();
+        QTemporaryDir localImages;
+        const QString imageCommand = localImages.path() + QStringLiteral("/images.sh");
+        QFile imagesFile(imageCommand);
+        QVERIFY(imagesFile.open(QIODevice::WriteOnly));
+        imagesFile.write("#!/bin/sh\necho '[{\"Names\":[\"registry.example/custom:7\"],\"Size\":10485760}]'\n");
+        imagesFile.close();
+        imagesFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        controller.setImageCommand(imageCommand);
+
 
         QQuickWindow window;
         QQmlEngine engine;
@@ -2073,21 +2170,21 @@ esac
 
         // Templates and images: the contract's catalog; Create from this opens Create on that image, with the mode note.
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("templates"))));
-        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("imageRow")).size() >= 8; }));
-        QCOMPARE(one(QStringLiteral("imageRow"))->property("imageRef").toString(), QStringLiteral("registry.fedoraproject.org/fedora-toolbox:44"));
+        QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("imageRow")).size() == 1; }));
+        QCOMPARE(one(QStringLiteral("imageRow"))->property("imageRef").toString(), QStringLiteral("registry.example/custom:7"));
         QQuickItem *fedoraRow = nullptr;
         for (QQuickItem *row : allItems(frame, QStringLiteral("imageRow")))
-            if (row->property("imageRef").toString() == QStringLiteral("registry.fedoraproject.org/fedora:44")) fedoraRow = row;
+            if (row->property("imageRef").toString() == QStringLiteral("registry.example/custom:7")) fedoraRow = row;
         QVERIFY(fedoraRow);
         QVERIFY(QMetaObject::invokeMethod(allItems(fedoraRow, QStringLiteral("createFromImage")).first(), "clicked"));
         QVERIFY(waitFor([&] { return frame->property("currentPage").toString() == QStringLiteral("environments"); }));
         QVERIFY(waitFor([&] { return !allItems(frame, QStringLiteral("planCreatePage")).isEmpty() && !allItems(frame, QStringLiteral("planImage")).isEmpty(); }));
-        QCOMPARE(allItems(frame, QStringLiteral("planCreatePage")).first()->property("initialImage").toString(), QStringLiteral("registry.fedoraproject.org/fedora:44"));
-        QCOMPARE(allItems(frame, QStringLiteral("planImage")).first()->property("text").toString(), QStringLiteral("registry.fedoraproject.org/fedora:44"));
+        QCOMPARE(allItems(frame, QStringLiteral("planCreatePage")).first()->property("initialImage").toString(), QStringLiteral("registry.example/custom:7"));
+        QCOMPARE(allItems(frame, QStringLiteral("planImage")).first()->property("text").toString(), QStringLiteral("registry.example/custom:7"));
         QQuickItem *note = one(QStringLiteral("modeNote"));
         QVERIFY(note);
-        QVERIFY(note->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(note, "settingsRequested"));
+        QVERIFY(!note->isVisible()); // direct creation has no redundant UI-mode footer
+        QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("settings"))));
         QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("settings"));
 
         // Activity lists what was asked from this window, and a row opens that environment.
@@ -2229,6 +2326,27 @@ esac
         QVERIFY(one("toolbarConsole")->isEnabled());
         QVERIFY(!one("toolbarTerminal")->isEnabled());
         QVERIFY(capture("rainbow-wide-current.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("toolbarDetails"), "clicked"));
+        QVERIFY(one("environmentTable")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(one("expandInspector"), "clicked"));
+        QVERIFY(waitFor([&] { return one("detailsTitle") && one("detailsTitle")->property("text").toString() == QStringLiteral("Windows"); }));
+        QVERIFY(one("overviewCards")->isVisible());
+        QVERIFY(capture("rainbow-full-details-final-vm.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("generalTab"), "clicked"));
+        QVERIFY(capture("rainbow-wide-general.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("detailsBack"), "clicked"));
+        QVERIFY(waitFor([&] { return !one("detailsTitle"); }));
+        QVERIFY(clickRow("web"));
+        QVERIFY(waitFor([&] { return one("observedMemory") && one("observedMemory")->isVisible() && one("observedMemory")->property("text").toString() == QStringLiteral("512 MiB RAM in use"); }));
+        QVERIFY(capture("rainbow-inventory-final.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("expandInspector"), "clicked"));
+        QVERIFY(waitFor([&] { return one("observedMemory") && one("observedMemory")->isVisible() && one("observedMemory")->property("text").toString() == QStringLiteral("512 MiB RAM in use"); }));
+        QCOMPARE(one("observedMemory")->property("text").toString(), QStringLiteral("512 MiB RAM in use"));
+        QCOMPARE(one("observedCpuTime")->property("text").toString(), QStringLiteral("12.5 s total CPU time"));
+        QVERIFY(daemon.requests.join('\n').contains(QStringLiteral("compartment-resource-observations web")));
+        QVERIFY(capture("rainbow-full-details-final-container.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("detailsBack"), "clicked"));
+        QVERIFY(waitFor([&] { return !one("detailsTitle"); }));
 
         // Switching the selection updates exact details and leaves available actions tied to the selected provider.
         QVERIFY(clickRow("dev"));
@@ -2260,11 +2378,11 @@ esac
         QVERIFY(!overviewFacts.isEmpty());
         for (auto *fact : overviewFacts) QVERIFY(!fact->isVisible());
         QVERIFY(!one("sharingNote")->isVisible());
-        QVERIFY(capture("rainbow-compact-details-header.png"));
+        QVERIFY(capture("rainbow-full-details-final-compact.png"));
         QVERIFY(QMetaObject::invokeMethod(one("technicalDetailsToggle"), "clicked"));
         QVERIFY(waitFor([&] { return overviewFacts.first()->isVisible(); }));
         QVERIFY(one("sharingNote")->isVisible());
-        QVERIFY(capture("rainbow-compact-details-technical-header.png"));
+        QVERIFY(capture("rainbow-compact-overview-technical.png"));
         QVERIFY(QMetaObject::invokeMethod(one("technicalDetailsToggle"), "clicked"));
         QVERIFY(waitFor([&] { return !overviewFacts.first()->isVisible(); }));
         controller.setUiMode(QStringLiteral("simple"));

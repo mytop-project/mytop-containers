@@ -46,6 +46,7 @@ class ContainersController : public QObject
     Q_PROPERTY(bool creating READ creating NOTIFY creatingChanged)
     Q_PROPERTY(QString agentCommand READ agentCommand WRITE setAgentCommand NOTIFY agentCommandChanged)
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
+    Q_PROPERTY(QVariantMap resourceObservation READ resourceObservation NOTIFY resourceObservationChanged)
     /// Images already on this computer, as {reference, size}: what the person's own Podman holds. Read only.
     Q_PROPERTY(QVariantList localImages READ localImages NOTIFY localImagesChanged)
     /// The Podman command to ask; empty means the one on the path. Settable so a test can stand in for it.
@@ -70,6 +71,7 @@ public:
     Q_INVOKABLE QVariantList planQuestions() const;
     /// The providers the plan contract knows: [{id, name, family, isolation, isolationLabel}].
     Q_INVOKABLE QVariantList planProviders() const;
+    Q_INVOKABLE QVariantMap directCreationAnswers(const QString &providerId) const;
     /// Plans a new environment from `request` ({answers, provider, preset, resources: {cpu, memoryMiB, diskGiB}, name})
     /// against what the service reported and this computer's size. Returns the plan as data, with `visible`: the
     /// questions each UI mode shows. The same request gives the same plan in every mode.
@@ -190,6 +192,8 @@ public:
     /// Whether a workload with this name, or the compartment ID made from it, is already in the list.
     Q_INVOKABLE bool nameTaken(const QString &name) const;
     Q_INVOKABLE void loadIsolation(const QString &id);
+    Q_INVOKABLE void loadResourceObservation(const QString &id);
+    QVariantMap resourceObservation() const { return m_resourceObservation; }
     /// Reads the images in the user's rootless Podman (`podman images`). It only reads; with no Podman the list stays empty.
     Q_INVOKABLE void loadLocalImages();
     QVariantList localImages() const { return m_localImages; }
@@ -208,6 +212,7 @@ Q_SIGNALS:
     void socketPathChanged();
     void pollIntervalChanged();
     void isolationChanged();
+    void resourceObservationChanged();
     void lastResultChanged();
     void forceStopAskedChanged();
     void creatingChanged();
@@ -298,5 +303,7 @@ private:
     int m_shutdownTimeoutMs = 90000;
     QHash<QString, PendingShutdown> m_shutdowns;
     QVariantMap m_isolation;
+    QVariantMap m_resourceObservation;
+    quint64 m_resourceObservationRequest = 0;
     QVariantMap m_validation;
 };

@@ -294,6 +294,17 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             setState(id, next);
             reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), next}};
         }
+    } else if (words.at(1) == QLatin1String("compartment-resource-observations") && words.size() == 3) {
+        if (words.at(2) == QLatin1String("web")) {
+            const QJsonObject pressureSample{{QStringLiteral("avg10"), 1.2}, {QStringLiteral("avg60"), 0.4}, {QStringLiteral("avg300"), 0.2}, {QStringLiteral("totalUsec"), 5000}};
+            reply = {{QStringLiteral("type"), QStringLiteral("bound-readings")}, {QStringLiteral("compartmentId"), words.at(2)},
+                     {QStringLiteral("executionId"), QString(64, QLatin1Char('a'))}, {QStringLiteral("report"), QJsonObject{
+                        {QStringLiteral("scope"), QStringLiteral("ENROLLED_PODMAN_CGROUP_AGGREGATE")}, {QStringLiteral("authority"), QStringLiteral("READ_ONLY")},
+                        {QStringLiteral("memoryCurrentBytes"), QJsonObject{{QStringLiteral("state"), QStringLiteral("OBSERVED")}, {QStringLiteral("value"), 536870912}}},
+                        {QStringLiteral("cpu"), QJsonObject{{QStringLiteral("state"), QStringLiteral("OBSERVED")}, {QStringLiteral("value"), QJsonObject{{QStringLiteral("usageUsec"), 12500000}}}}},
+                        {QStringLiteral("ioPressure"), QJsonObject{{QStringLiteral("state"), QStringLiteral("OBSERVED")}, {QStringLiteral("value"), QJsonObject{{QStringLiteral("some"), pressureSample}}}}}
+                     }}};
+        } else reply = {{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("COUNTER_NOT_EXPOSED")}};
     } else if (words.at(1) == QLatin1String("desktop-isolation") && words.size() == 4) {
         const bool vm = words.at(2) == QLatin1String("win");
         QJsonArray claims;

@@ -245,12 +245,15 @@ ColumnLayout {
         // by the decision flow (tracker #1016 section 3); the step-by-step forms remain for a build's progress and for Advanced's
         // "Every setting".
         Loader {
+            id: createLoader
             active: environmentPage.creating
             sourceComponent: environmentPage.showBuild || environmentPage.fullForm ? fullCreate : planCreate
         }
         Component {
             id: planCreate
             PlanCreatePage {
+                direct: true
+                directAllowed: true
                 manager: environmentPage.manager
                 initialImage: environmentPage.createImage
                 onClosed: { environmentPage.creating = false; environmentPage.createImage = "" }
@@ -285,7 +288,7 @@ ColumnLayout {
     ModeNote {
         Layout.fillWidth: true
         Layout.margins: LavenderPalette.spacing
-        visible: environmentPage.framed && (environmentPage.creating || (environmentPage.detailId.length > 0 && environmentPage.width >= 600))
+        visible: environmentPage.framed && environmentPage.creating && (!createLoader.item || !createLoader.item.direct)
         onSettingsRequested: environmentPage.settingsRequested()
     }
 }

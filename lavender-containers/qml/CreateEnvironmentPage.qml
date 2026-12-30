@@ -54,24 +54,10 @@ Rectangle {
     ]
     property string intent: ""
     readonly property string stepKey: steps[stepIndex].key
-    /// Well-known base images, searchable in the base step. Anything else can still be typed in. Images already on this
-    /// computer are not listed: the daemon has no operation for them yet.
-    readonly property var imageCatalog: [
-        { name: "Fedora Toolbox", note: "Fedora with the usual development tools", ref: "registry.fedoraproject.org/fedora-toolbox:44" },
-        { name: "Fedora", note: "Plain Fedora", ref: "registry.fedoraproject.org/fedora:44" },
-        { name: "Ubuntu Toolbox", note: "Ubuntu 24.04 LTS for toolbox-style use", ref: "quay.io/toolbx/ubuntu-toolbox:24.04" },
-        { name: "Debian Toolbox", note: "Debian 12 for toolbox-style use", ref: "quay.io/toolbx-images/debian-toolbox:12" },
-        { name: "Arch Linux Toolbox", note: "Rolling Arch Linux", ref: "quay.io/toolbx/arch-toolbox:latest" },
-        { name: "openSUSE Tumbleweed", note: "Rolling openSUSE", ref: "registry.opensuse.org/opensuse/tumbleweed:latest" },
-        { name: "Alpine", note: "Very small, musl based", ref: "docker.io/library/alpine:latest" },
-        { name: "Debian", note: "Plain Debian stable", ref: "docker.io/library/debian:stable-slim" }
-    ]
     readonly property string imageQuery: (engine && !isVm ? engine.imageText : "").trim().toLowerCase()
     /// What this computer's Podman already holds, narrowed by what was typed.
     readonly property var localMatches: (manager.localImages || []).filter(e => imageQuery.length === 0 || e.reference.toLowerCase().indexOf(imageQuery) >= 0)
-    readonly property var catalogMatches: imageQuery.length === 0 ? imageCatalog
-        : imageCatalog.filter(e => e.name.toLowerCase().indexOf(imageQuery) >= 0 || e.ref.toLowerCase().indexOf(imageQuery) >= 0 || e.note.toLowerCase().indexOf(imageQuery) >= 0)
-    readonly property int imageMatchCount: localMatches.length + catalogMatches.length
+    readonly property int imageMatchCount: localMatches.length
     readonly property bool narrow: compact || width < 520
     readonly property var engine: provider === "vm" ? vmLoader.item : (provider === "container" && containerLoader.item ? containerLoader.item.form : null)
     readonly property bool isVm: provider === "vm"
@@ -399,23 +385,9 @@ Rectangle {
                                     onClicked: if (flow.engine) { flow.engine.imageText = modelData.reference; flow.engine.pullChecked = false }
                                 }
                             }
-                            Label { objectName: "catalogHeader"; visible: !flow.isVm && flow.catalogMatches.length > 0; width: parent.width; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; font.bold: true; text: "SUGGESTED" }
-                            Repeater {
-                                model: !flow.isVm ? flow.catalogMatches : []
-                                Button {
-                                    required property var modelData
-                                    objectName: "imageChoice"
-                                    width: parent.width
-                                    checkable: true
-                                    autoExclusive: true
-                                    checked: !!flow.engine && flow.engine.imageText === modelData.ref
-                                    text: modelData.name + "\n" + modelData.note + " (" + modelData.ref + "). Downloaded when created."
-                                    onClicked: if (flow.engine) { flow.engine.imageText = modelData.ref; flow.engine.pullChecked = true }
-                                }
-                            }
                             Label {
                                 objectName: "noImageMatch"
-                                visible: !flow.isVm && flow.imageMatchCount === 0
+                                visible: !flow.isVm && flow.imageQuery.length > 0 && flow.imageMatchCount === 0
                                 width: parent.width
                                 wrapMode: Text.Wrap
                                 color: LavenderPalette.textMuted

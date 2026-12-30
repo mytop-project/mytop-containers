@@ -15,6 +15,11 @@ Rectangle {
     property bool compact: width < 520
     /// An image to start from (Templates and images).
     property string initialImage: ""
+    property bool direct: false
+    property bool directAllowed: false
+    property bool directDetails: false
+    readonly property var availableProviders: (manager.providers.providers || []).filter(p => String(p.status).toUpperCase() === "AVAILABLE" && manager.planProviders().some(known => known.id === p.id))
+    readonly property var selectedDescriptor: manager.planProviders().find(p => p.id === chosenProvider) || ({})
 
     signal closed()
     /// Advanced: open the full container or VM form instead.
@@ -40,7 +45,7 @@ Rectangle {
     readonly property bool advanced: uiMode === "advanced"
     /// Simple shows the first open question; the review comes once nothing is open.
     readonly property string currentQuestion: simple ? (visible_.length > 0 ? visible_[0] : "") : ""
-    readonly property bool reviewing: plan.status === "ready" || plan.status === "invalid" || (!simple && plan.provider.length > 0)
+    readonly property bool reviewing: direct ? chosenProvider.length > 0 : plan.status === "ready" || plan.status === "invalid" || (!simple && plan.provider.length > 0)
     readonly property bool isVm: plan.family === "vm"
 
     color: LavenderPalette.surface
@@ -49,8 +54,16 @@ Rectangle {
     Component.onCompleted: {
         manager.loadProviders()
         manager.loadCapabilities()
+        manager.loadLocalImages()
     }
 
+    function chooseDirect(providerId) {
+        chosenProvider = providerId
+        answers = manager.directCreationAnswers(providerId)
+        sizes = null
+        preset = ""
+        createError = ""
+    }
     function question(id) {
         for (const q of questions) if (q.id === id) return q
         return null
@@ -111,8 +124,15 @@ Rectangle {
                 text: "New environment"
             }
             Button {
+                objectName: "directSetupSwitch"
+                visible: flow.directAllowed && !flow.direct
+                text: "Direct setup"
+                flat: true
+                onClicked: { if (!flow.chosenProvider && flow.plan.status === "ready") flow.chosenProvider = flow.plan.provider; flow.direct = true }
+            }
+            Button {
                 objectName: "planStartOver"
-                visible: Object.keys(flow.answers).length > 0
+                visible: !flow.direct && Object.keys(flow.answers).length > 0
                 text: "Start over"
                 flat: true
                 onClicked: { flow.answers = ({}); flow.chosenProvider = ""; flow.sizes = null; flow.preset = "" }
@@ -125,16 +145,70 @@ Rectangle {
             Layout.fillHeight: true
             contentWidth: availableWidth
 
-            ColumnLayout {
-                width: scroller.availableWidth
-                spacing: LavenderPalette.spacing
+            GridLayout {
+                width: flow.direct ? Math.min(scroller.availableWidth, 1040) : scroller.availableWidth
+                x: Math.max(0, (scroller.availableWidth - width) / 2)
+                columns: flow.direct && width >= 780 ? 2 : 1
+                rowSpacing: LavenderPalette.spacingLarge
+                columnSpacing: LavenderPalette.spacingLarge
+
+                ColumnLayout {
+                    objectName: "directSetup"
+                    visible: flow.direct
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: flow.direct ? 260 : -1
+                    Layout.alignment: Qt.AlignTop
+                    Layout.margins: LavenderPalette.spacingLarge
+                    Label { text: "Environment type"; font.bold: true; color: LavenderPalette.textPrimary }
+                    ListView {
+                        objectName: "directProvider"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: contentHeight
+                        interactive: false
+                        spacing: 2
+                        model: flow.availableProviders
+                        delegate: ItemDelegate {
+                            id: providerChoice
+                            required property var modelData
+                            objectName: "directProviderRow"
+                            property string providerId: modelData.id
+                            width: ListView.view.width
+                            text: modelData.name
+                            highlighted: modelData.id === flow.chosenProvider
+                            Accessible.name: modelData.name + ", " + modelData.isolation
+                            contentItem: ColumnLayout {
+                                spacing: 1
+                                Label { Layout.fillWidth: true; text: providerChoice.modelData.name; font.bold: true; color: providerChoice.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textPrimary; elide: Text.ElideRight }
+                                Label { Layout.fillWidth: true; text: providerChoice.modelData.isolation; color: providerChoice.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textMuted; elide: Text.ElideRight }
+                            }
+                            onClicked: if (!highlighted) flow.chooseDirect(providerId)
+                        }
+                    }
+                    Label {
+                        visible: flow.availableProviders.length === 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: LavenderPalette.textMuted
+                        text: flow.manager.providers.loaded ? "No available provider reported. Check Settings → Providers." : "Checking available providers…"
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Button { text: "Refresh providers"; visible: flow.availableProviders.length === 0; onClicked: flow.manager.loadProviders() }
+                        Button {
+                            objectName: "guidedSetup"
+                            text: "Guided setup"
+                            flat: true
+                            onClicked: flow.direct = false
+                        }
+                    }
+                }
 
                 // Simple: what was answered, each one changeable.
                 Flow {
                     Layout.fillWidth: true
                     Layout.leftMargin: LavenderPalette.spacingLarge
                     Layout.rightMargin: LavenderPalette.spacingLarge
-                    visible: flow.simple && Object.keys(flow.answers).length > 0
+                    visible: !flow.direct && flow.simple && Object.keys(flow.answers).length > 0
                     spacing: 4
                     Repeater {
                         model: flow.questions.filter(q => flow.answers[q.key] !== undefined)
@@ -158,7 +232,7 @@ Rectangle {
                     objectName: "simpleQuestion"
                     Layout.fillWidth: true
                     Layout.margins: LavenderPalette.spacingLarge
-                    visible: flow.simple && flow.currentQuestion.length > 0 && flow.currentQuestion !== "provider"
+                    visible: !flow.direct && flow.simple && flow.currentQuestion.length > 0 && flow.currentQuestion !== "provider"
                     readonly property var q: flow.question(flow.currentQuestion)
                     Label {
                         objectName: "questionText"
@@ -188,7 +262,7 @@ Rectangle {
 
                 // Intermediate and Advanced: every question, with what was worked out and why.
                 Repeater {
-                    model: flow.simple ? [] : flow.visible_.filter(id => id !== "provider")
+                    model: flow.direct || flow.simple ? [] : flow.visible_.filter(id => id !== "provider")
                     ColumnLayout {
                         id: row
                         required property var modelData
@@ -250,7 +324,7 @@ Rectangle {
                 // A conflict: what clashes, and the answers that would resolve it. Nothing weaker is picked behind the person's back.
                 Rectangle {
                     objectName: "conflictBox"
-                    visible: flow.plan.status === "conflict"
+                    visible: !flow.direct && flow.plan.status === "conflict"
                     Layout.fillWidth: true
                     Layout.margins: LavenderPalette.spacingLarge
                     implicitHeight: conflictColumn.implicitHeight + 2 * LavenderPalette.spacing
@@ -297,6 +371,8 @@ Rectangle {
                     objectName: "planReview"
                     visible: flow.reviewing && flow.plan.status !== "conflict"
                     Layout.fillWidth: true
+                    Layout.preferredWidth: flow.direct ? 600 : -1
+                    Layout.alignment: Qt.AlignTop
                     Layout.margins: LavenderPalette.spacingLarge
                     spacing: LavenderPalette.spacing
 
@@ -306,14 +382,14 @@ Rectangle {
                         wrapMode: Text.WordWrap
                         font.bold: true
                         color: LavenderPalette.textPrimary
-                        text: flow.plan.provider.length === 0 ? "" : (flow.simple
+                        text: flow.plan.provider.length === 0 ? "" : flow.direct ? (flow.selectedDescriptor.isolationLabel || "") : (flow.simple
                               ? "A " + (flow.plan.isolation === "separate-computer" ? "separate computer" : flow.plan.isolation === "contained" ? "contained environment" : "integrated environment")
                                 + (flow.isVm ? ": a virtual machine with its own system." : ": it runs on this computer's system, kept apart as its isolation says.")
                               : flow.plan.providerName + ", " + (flow.plan.isolation === "separate-computer" ? "Separate computer" : flow.plan.isolation === "contained" ? "Contained" : "Integrated"))
                     }
                     Label {
                         objectName: "planReason"
-                        visible: !flow.simple
+                        visible: !flow.direct && !flow.simple
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         color: LavenderPalette.textMuted
@@ -324,7 +400,7 @@ Rectangle {
                     PlainComboBox {
                         id: providerBox
                         objectName: "providerBox"
-                        visible: flow.advanced
+                        visible: !flow.direct && flow.advanced
                         Layout.fillWidth: true
                         readonly property var options: [{ id: "", text: "Pick for me" }].concat((flow.plan.candidates || []).map(c => {
                             const name = flow.manager.planProviders().filter(p => p.id === c.provider).map(p => p.name)[0] || c.provider
@@ -335,12 +411,129 @@ Rectangle {
                         onActivated: index => flow.chosenProvider = options[index].id
                     }
 
+                    Label {
+                        visible: flow.direct && flow.chosenProvider.length > 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: flow.plan.isolation === "integrated" ? "Shares your home, devices and host network." : "Private files · Internet access"
+                        color: LavenderPalette.textMuted
+                    }
+                    PlainComboBox {
+                        objectName: "directGuestOs"
+                        visible: flow.direct && flow.isVm
+                        Layout.fillWidth: true
+                        readonly property var osChoices: (flow.question("q.os") || {choices: []}).choices.filter(c => (flow.selectedDescriptor.os || []).indexOf(c.id) >= 0)
+                        model: osChoices.map(c => c.label)
+                        currentIndex: Math.max(0, osChoices.findIndex(c => c.id === (flow.requirement("os") || {}).value))
+                        onActivated: index => { flow.setAnswer("os", osChoices[index].id); flow.sizes = null; flow.preset = "" }
+                    }
+                    // The base: an image for a container, an installer for a virtual machine.
+                    Label { visible: !flow.isVm && flow.plan.create !== ""; color: LavenderPalette.textPrimary; text: "Start from" }
+                    RowLayout {
+                        visible: !flow.isVm && flow.plan.create !== ""
+                        Layout.fillWidth: true
+                        TextField {
+                            id: imageField
+                            objectName: "planImage"
+                            Layout.fillWidth: true
+                            // The exact selected local image, or an image reference entered by the person.
+                            text: flow.initialImage
+                            placeholderText: "An image, such as registry.fedoraproject.org/fedora-toolbox:44"
+                        }
+                        ToolButton { icon.name: "view-refresh"; text: "Refresh local images"; display: AbstractButton.IconOnly; onClicked: flow.manager.loadLocalImages(); ToolTip.visible: hovered; ToolTip.text: text }
+                    }
+                    ColumnLayout {
+                        visible: !flow.isVm && flow.plan.create !== "" && flow.manager.localImages.length > 0
+                        Layout.fillWidth: true
+                        Label { text: "Available locally"; font.bold: true; color: LavenderPalette.textPrimary }
+                        TextField { id: imageSearch; objectName: "localImageSearch"; Layout.fillWidth: true; placeholderText: "Search local images" }
+                        ListView {
+                            id: localImageList
+                            objectName: "planLocalImages"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(contentHeight, 230)
+                            clip: true
+                            spacing: 2
+                            model: flow.manager.localImages.filter(i => i.reference.toLowerCase().indexOf(imageSearch.text.trim().toLowerCase()) >= 0)
+                            delegate: ItemDelegate {
+                                id: localChoice
+                                required property var modelData
+                                width: ListView.view.width
+                                objectName: "planLocalImage"
+                                text: modelData.reference
+                                highlighted: imageField.text === modelData.reference
+                                contentItem: RowLayout {
+                                    Label { Layout.fillWidth: true; text: modelData.reference; elide: Text.ElideMiddle; color: localChoice.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textPrimary }
+                                    Label { visible: modelData.size > 0; text: Math.round(modelData.size / 1048576) + " MiB"; color: localChoice.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.textMuted }
+                                }
+                                onClicked: imageField.text = modelData.reference
+                            }
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        }
+                        Label { visible: localImageList.count === 0; text: "No matching local images"; color: LavenderPalette.textMuted }
+                    }
+                    Label { visible: flow.isVm; color: LavenderPalette.textPrimary; text: "Installer image (optional)" }
+                    RowLayout {
+                        visible: flow.isVm
+                        Layout.fillWidth: true
+                        TextField {
+                            id: installerField
+                            objectName: "planInstaller"
+                            Layout.fillWidth: true
+                            placeholderText: "Choose an ISO or type its path"
+                        }
+                        Button {
+                            objectName: "planBrowseIso"
+                            text: "Browse"
+                            onClicked: {
+                                isoPicker.source = "qrc:/Lavender/Containers/IsoPicker.qml"
+                                isoPicker.active = true
+                                if (isoPicker.item) isoPicker.item.chosen.connect(path => { installerField.text = path; isoPicker.active = false })
+                            }
+                        }
+                    }
+                    Loader { id: isoPicker; active: false }
+                    Label {
+                        visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"
+                        color: LavenderPalette.textPrimary
+                        text: "Folders to share, one per line"
+                    }
+                    TextArea {
+                        id: foldersArea
+                        objectName: "planFolders"
+                        visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"
+                        Layout.fillWidth: true
+                        implicitHeight: 56
+                    }
+                    Label { color: LavenderPalette.textPrimary; text: "Name" }
+                    TextField {
+                        id: nameField
+                        objectName: "planName"
+                        Layout.fillWidth: true
+                        placeholderText: "For example: tools"
+                    }
+
+                    RowLayout {
+                        visible: flow.direct && flow.plan.enforced && Object.values(flow.plan.enforced).some(v => v)
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: LavenderPalette.textMuted
+                            text: flow.plan.resources ? (flow.plan.enforced.cpu ? flow.plan.resources.cpu + " threads" : "") + (flow.plan.enforced.memory ? " · " + (flow.plan.resources.memoryMiB / 1024).toFixed(1) + " GiB RAM" : "") + (flow.plan.enforced.disk ? " · " + flow.plan.resources.diskGiB + " GiB disk" : "") : ""
+                        }
+                        Button {
+                            objectName: "directResources"
+                            text: flow.directDetails ? "Hide resources" : "Resources"
+                            onClicked: flow.directDetails = !flow.directDetails
+                        }
+                    }
                     // Size: Light, Medium, Heavy in Simple; sliders with numbers in the other modes.
                     RowLayout {
-                        visible: flow.simple && !!flow.plan.presets && !!flow.plan.presets.light
+                        visible: (flow.direct ? flow.directDetails : flow.simple) && !!flow.plan.presets && !!flow.plan.presets.light
                         Layout.fillWidth: true
                         Repeater {
-                            model: ["light", "medium", "heavy"]
+                            model: Object.keys(flow.plan.presets || {})
                             Button {
                                 required property var modelData
                                 objectName: "preset_" + modelData
@@ -356,7 +549,7 @@ Rectangle {
                     }
                     ColumnLayout {
                         objectName: "sizeSliders"
-                        visible: !flow.simple && flow.plan.provider.length > 0
+                        visible: (flow.direct ? flow.directDetails : !flow.simple) && flow.plan.provider.length > 0
                         Layout.fillWidth: true
                         LavenderCheckBox {
                             objectName: "linkSizes"
@@ -415,67 +608,6 @@ Rectangle {
                         }
                     }
 
-                    // The base: an image for a container, an installer for a virtual machine.
-                    Label { visible: !flow.isVm && flow.plan.create !== ""; color: LavenderPalette.textPrimary; text: "Start from" }
-                    RowLayout {
-                        visible: !flow.isVm && flow.plan.create !== ""
-                        Layout.fillWidth: true
-                        TextField {
-                            id: imageField
-                            objectName: "planImage"
-                            Layout.fillWidth: true
-                            // The image asked for (Templates and images), or the catalog's default; any image can be typed.
-                            text: flow.initialImage.length > 0 ? flow.initialImage
-                                  : (flow.manager.imageCatalog.filter(i => i.isDefault).map(i => i.ref)[0] || "")
-                            placeholderText: "An image, such as registry.fedoraproject.org/fedora-toolbox:44"
-                        }
-                        Button {
-                            id: suggestions
-                            objectName: "planImageSuggestions"
-                            text: "Suggested"
-                            onClicked: suggestionMenu.open()
-                            Menu {
-                                id: suggestionMenu
-                                y: suggestions.height
-                                Repeater {
-                                    model: flow.manager.imageCatalog
-                                    MenuItem {
-                                        required property var modelData
-                                        text: modelData.name
-                                        onTriggered: imageField.text = modelData.ref
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Label { visible: flow.isVm; color: LavenderPalette.textPrimary; text: "Installer image (optional)" }
-                    TextField {
-                        id: installerField
-                        objectName: "planInstaller"
-                        visible: flow.isVm
-                        Layout.fillWidth: true
-                        placeholderText: "Path to an installer, such as /home/you/Downloads/system.iso"
-                    }
-                    Label {
-                        visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"
-                        color: LavenderPalette.textPrimary
-                        text: "Folders to share, one per line"
-                    }
-                    TextArea {
-                        id: foldersArea
-                        objectName: "planFolders"
-                        visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"
-                        Layout.fillWidth: true
-                        implicitHeight: 56
-                    }
-                    Label { color: LavenderPalette.textPrimary; text: "Name" }
-                    TextField {
-                        id: nameField
-                        objectName: "planName"
-                        Layout.fillWidth: true
-                        placeholderText: "For example: tools"
-                    }
-
                     Repeater {
                         model: flow.plan.warnings || []
                         Label {
@@ -506,11 +638,18 @@ Rectangle {
                         color: LavenderPalette.danger
                         text: flow.createError
                     }
-                    RowLayout {
+
+                }
+            }
+        }
+        RowLayout {
+                        objectName: "creationFooter"
+                        visible: flow.reviewing && flow.plan.status !== "conflict"
                         Layout.fillWidth: true
+                        Layout.margins: LavenderPalette.spacingLarge
                         Button {
                             objectName: "fullForm"
-                            visible: flow.advanced
+                            visible: !flow.direct && flow.advanced
                             text: "Every setting…"
                             onClicked: flow.fullFormRequested()
                         }
@@ -518,15 +657,13 @@ Rectangle {
                         Button {
                             objectName: "planCreate"
                             text: "Create"
+                            Layout.preferredWidth: flow.compact ? 120 : implicitWidth
                             highlighted: true
                             enabled: flow.plan.status === "ready" && nameField.text.trim().length > 0 && flow.manager.connected && !flow.manager.creating
-                                     && !flow.manager.nameTaken(nameField.text.trim())
+                                     && !flow.manager.nameTaken(nameField.text.trim()) && (flow.isVm || imageField.text.trim().length > 0)
                             onClicked: flow.create()
                         }
                     }
-                }
-            }
-        }
     }
 
     Component {

@@ -266,7 +266,7 @@ Rectangle {
             selectedIds: envTable.selectedIds
             onCreateRequested: view.createRequested()
             onEnrollRequested: view.picking = true
-            onDetailsRequested: workloadId => view.detailsRequested(workloadId)
+            onDetailsRequested: workloadId => { if (!view.showInspectorSection("general")) view.detailsRequested(workloadId) }
             onIsolationRequested: workloadId => view.isolationRequested(workloadId)
         }
         // Find and arrange environments once there are enough to need it (the manager window, not the applet).
