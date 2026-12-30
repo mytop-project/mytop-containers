@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `engine-contract` and `container-agent`: recover the typed package-provider transaction boundary and durable reservations for unresolved synthetic operations. No live package-provider service or mutation socket is enabled.
+
 - `engine-contract`: extract the typed request, port, and restart-policy models from Droidtop.
 - `engine-contract`: share managed folder and guest path translation across the CLI and APIs.
 - `engine-contract`: share kernel feature snapshots and Linux procfs and cgroup parsing.
