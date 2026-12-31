@@ -53,12 +53,24 @@ private fun render(node: Node, depth: Int, out: StringBuilder) {
 
 private const val QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
-/** Renders libvirt domain XML for a guest on [VmSpec.connection]. Pure: it reads nothing from the host. */
-internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): String {
+/**
+ * Renders libvirt domain XML for a guest on [VmSpec.connection]. Pure: it reads nothing from the host. [sharing] is what the
+ * agent resolved for shares on `qemu:///system` (its own identity, the verified virtiofsd); it is never part of a spec.
+ */
+internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain, sharing: SystemSharing? = null): String {
     // Home access names no path; the agent must have turned it into the home share first. Never emit a domain that
     // quietly lacks the folder the person asked for.
     require(spec.home == VmHomeAccess.NONE || spec.shares.any { it.tag == VmSpec.HOME_SHARE_TAG }) {
         "The home folder share must be resolved before the domain is rendered"
+    }
+    // A root-run virtiofsd is never given a share without the ID squash, the exact daemon and, for a read-only share, proof
+    // that read-only is enforced. Fail here rather than emit a writable or unmapped share.
+    val systemShares = spec.connection == LibvirtConnection.SYSTEM && spec.shares.isNotEmpty()
+    if (systemShares) {
+        requireNotNull(sharing) { "Shares on qemu:///system need the service identity and a verified virtiofsd" }
+        require(spec.shares.none { it.readOnly } || sharing.readOnlyAllowed) {
+            "A read-only share on qemu:///system needs a virtiofsd with --readonly and libvirt 11 or newer"
+        }
     }
     val arch = spec.arch
     val x86 = arch == GuestArch.X86_64
@@ -130,12 +142,18 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
         devices += node("disk", "type" to "file", "device" to if (disk.cdrom) "cdrom" else "disk", children = children)
     }
     for (share in spec.shares) {
-        val children = mutableListOf(
-            node("driver", "type" to "virtiofs"),
-            node("source", "dir" to share.hostDir),
-            node("target", "dir" to share.tag),
-        )
+        val children = mutableListOf(node("driver", "type" to "virtiofs"))
+        // libvirt runs this exact binary, and hands the filesystem's own qemu arguments to it.
+        if (systemShares) children += node("binary", "path" to requireNotNull(sharing).virtiofsdPath)
+        children += node("source", "dir" to share.hostDir)
+        children += node("target", "dir" to share.tag)
         if (share.readOnly) children += node("readonly")
+        if (systemShares) {
+            children += node(
+                "qemu:commandline",
+                children = virtiofsdTranslateArgs(requireNotNull(sharing).identity).map { node("qemu:arg", "value" to it) },
+            )
+        }
         devices += node("filesystem", "type" to "mount", "accessmode" to "passthrough", children = children)
     }
     when (spec.network) {
@@ -199,8 +217,9 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
             children = listOf(node("model", "type" to model, "heads" to "1", "primary" to "yes", children = modelChildren)),
         )
     }
-    spec.pipewireRuntimeDir?.let {
-        devices += node("audio", "id" to "1", "type" to "pipewire", "runtimeDir" to it)
+    if (spec.spiceAudio || spec.pipewireRuntimeDir != null) {
+        devices += if (spec.spiceAudio) node("audio", "id" to "1", "type" to "spice")
+        else node("audio", "id" to "1", "type" to "pipewire", "runtimeDir" to requireNotNull(spec.pipewireRuntimeDir))
         devices += node("sound", "model" to if (x86) "ich9" else "usb", children = listOf(node("audio", "id" to "1")))
     }
     devices += node("rng", "model" to "virtio", children = listOf(node("backend", "model" to "random", text = "/dev/urandom")))
@@ -261,24 +280,12 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
         "domain",
         buildList {
             add("type" to if (kvm) "kvm" else "qemu")
-            if (ignition != null) add("xmlns:qemu" to QEMU_NS)
+            if (ignition != null || systemShares) add("xmlns:qemu" to QEMU_NS)
         },
         children = top,
     )
     return buildString { render(root, 0, this) }
 }
-
-/**
- * Why host folders (the home folder included) are refused on `qemu:///system`. The device is rendered with
- * accessmode='passthrough', which on the root daemon lets guest root create files owned by host root, setuid included.
- * libvirt's `<idmap>` could narrow that to the desktop user's UID/GID, but its guarantees for the root daemon's
- * virtiofsd are not established here, and `<readonly/>` for virtiofs needs libvirt 11 and virtiofsd 1.13, which nothing
- * here verifies. Until both are proven, the share is refused rather than defined with a claim it cannot keep.
- */
-internal const val SYSTEM_SHARE_REFUSAL =
-    "Shared folders and home access are not offered on qemu:///system: libvirt's root-run virtiofsd would let the guest's root create " +
-        "files owned by host root, and mapping the guest to your own user, or making the share read-only (which needs libvirt 11 and virtiofsd 1.13), " +
-        "cannot be verified here. Use a session VM for shared folders. Nothing was created or changed."
 
 /** The host capabilities [spec] cannot run without. */
 internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = buildSet {
@@ -288,7 +295,11 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
     if (spec.firmware != VmFirmware.BIOS) add(HostCapability.OVMF_UEFI)
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) add(HostCapability.OVMF_SECURE_BOOT)
     if (spec.tpm) add(HostCapability.SWTPM)
-    if (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) add(HostCapability.VIRTIOFS)
+    if (usesHostFolders(spec)) add(HostCapability.VIRTIOFS)
+    if (spec.connection == LibvirtConnection.SYSTEM && usesHostFolders(spec)) {
+        add(HostCapability.VIRTIOFS_TRANSLATE_IDS)
+        if (needsReadOnlyShare(spec)) add(HostCapability.VIRTIOFS_READONLY)
+    }
     // Only a session QEMU needs the setuid bridge helper; the system daemon attaches bridges itself, as root.
     if (spec.network == VmNetwork.BRIDGE && spec.connection == LibvirtConnection.SESSION) add(HostCapability.QEMU_BRIDGE_HELPER)
     when (spec.display) {
@@ -315,7 +326,6 @@ internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport, g
             (capability == HostCapability.LIBVIRT_SESSION && evidence?.status == CapabilityStatus.UNKNOWN)
         if (acceptable) null else "$capability: ${evidence?.detail ?: "not probed"}"
     } + listOfNotNull(
-        SYSTEM_SHARE_REFUSAL.takeIf { spec.connection == LibvirtConnection.SYSTEM && (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) },
         spec.bridge?.takeIf { spec.connection == LibvirtConnection.SESSION && !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
     )
 

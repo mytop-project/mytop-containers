@@ -79,8 +79,22 @@ missing, the choice is a conflict that names the missing piece; nothing is weake
 Mounting the share is the guest's part, and the manager does not claim it happened: a Linux guest that runs cloud-init and was given
 the seed the service can write (`VmProvisioning.CloudInit` with `mountHome`) mounts it at `/mnt/host-home` at boot and prints a
 failure on the guest console. Any other Linux guest needs `sudo mount -t virtiofs home /mnt/host-home`, which is shown after
-creation. Windows needs the virtio-win virtiofs driver and WinFsp inside the guest. Not supported: individual guest app windows
-(Windowcast guest integration is not part of this repository), automatic mounting in an installer-based guest, `qemu:///system`.
+creation. Windows needs the virtio-win virtiofs driver and WinFsp inside the guest.
+
+On `qemu:///system` the service binds each share to an exact, root-owned virtiofsd that lists
+`--translate-uid` and `--translate-gid`. The daemon maps every guest user and group to the desktop
+account; guest users are therefore not isolated from one another within the share. A read-only
+share additionally needs libvirt 11 or newer and a virtiofsd that lists `--readonly`. The service
+never changes host permissions or labels. The libvirt account must still be able to reach the
+VM disks, and the daemon must be able to reach the shared folder.
+
+A system VM can route sound over its SPICE display without exposing the desktop's PipeWire socket
+to libvirt's account. Sound plays while a SPICE viewer is connected; it is not a persistent host audio
+service. Session VMs can continue using the desktop's PipeWire socket directly.
+
+The guest still needs to mount the share. Individual guest app windows through Windowcast and
+automatic mounting in an installer-based guest require guest-side integration; do not treat
+the attached share as a successful guest mount.
 
 ### First run
 

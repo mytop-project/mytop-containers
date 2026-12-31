@@ -13,7 +13,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 
 /** The host surface the probe reads, so tests can supply a fake host. */
 internal interface HostView {
@@ -23,6 +25,13 @@ internal interface HostView {
     fun accessible(path: String, write: Boolean): Boolean
     fun list(dir: String): List<String>
     fun env(name: String): String?
+    /**
+     * True only for [path] as an exact, symlink-free regular executable owned by root that no one else can write. Fake hosts
+     * keep this default, so nothing is trusted unless a host says so.
+     */
+    fun trustedExecutable(path: String): Boolean = false
+    /** The `--help` text of the executable at [path], bounded in time and size, or null if it did not answer cleanly. */
+    fun helpText(path: String): String? = null
 }
 
 internal object RealHost : HostView {
@@ -42,19 +51,39 @@ internal object RealHost : HostView {
         emptyList()
     }
     override fun env(name: String): String? = System.getenv(name)
+    override fun trustedExecutable(path: String): Boolean = try {
+        val file = Path.of(path)
+        val owner = Files.getAttribute(file, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Int
+        val mode = Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS)
+        file.isAbsolute && file.toRealPath() == file && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.isExecutable(file) &&
+            owner == 0 && PosixFilePermission.GROUP_WRITE !in mode && PosixFilePermission.OTHERS_WRITE !in mode
+    } catch (_: IOException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
+    } catch (_: RuntimeException) {
+        false
+    }
+    override fun helpText(path: String): String? = try {
+        runProvider(listOf(path, "--help"), null, 5, 256 * 1024).takeIf { it.exitCode == 0 }?.stdout
+    } catch (_: IOException) {
+        null
+    }
 }
 
 private val QEMU_MODULE_DIRS = listOf("/usr/lib64/qemu-kvm", "/usr/lib/qemu", "/usr/lib64/qemu", "/usr/lib/x86_64-linux-gnu/qemu")
 private val QEMU_BINARIES = listOf("/usr/bin/qemu-system-x86_64", "/usr/bin/qemu-kvm", "/usr/libexec/qemu-kvm")
-private val VIRTIOFSD = listOf("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd", "/usr/lib/virtiofsd", "/usr/bin/virtiofsd")
+internal val VIRTIOFSD = listOf("/usr/libexec/virtiofsd", "/usr/lib/qemu/virtiofsd", "/usr/lib/virtiofsd", "/usr/bin/virtiofsd")
 private val FIRMWARE_DIRS = listOf("/etc/qemu/firmware", "/usr/share/qemu/firmware")
 
 /** Probes the host and reports each capability with the evidence behind it. */
 internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityReport {
     val firmware = firmwareFacts(host)
     val bridges = allowedBridges(host)
+    val daemon = probeVirtiofsd(host)
     return HostCapabilityReport(
         bridges = bridges.names,
+        virtiofsd = daemon.facts,
         evidence = listOf(
             probeKvm(host),
             probeNested(host),
@@ -65,6 +94,11 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
             probeUefi(firmware),
             probeSecureBoot(firmware),
             probeVirtiofs(host),
+            daemonEvidence(HostCapability.VIRTIOFS_TRANSLATE_IDS, daemon, "--translate-uid and --translate-gid") { it.translateIds },
+            daemonEvidence(
+                HostCapability.VIRTIOFS_READONLY, daemon, "--readonly",
+                "; qemu:///system also needs libvirt 11 or newer, which is checked when the VM is created",
+            ) { it.readOnly },
             probeModule(host, HostCapability.SPICE, "ui-spice-core.so", "SPICE display module"),
             probeVnc(host),
             probeModule(host, HostCapability.USB_REDIRECT, "hw-usb-redirect.so", "USB redirection module"),

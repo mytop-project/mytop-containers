@@ -144,6 +144,8 @@ private val LIBVIRT_CAPABILITY_WORDS = listOf(
     HostCapability.OVMF_SECURE_BOOT to "Secure boot",
     HostCapability.SWTPM to "TPM",
     HostCapability.VIRTIOFS to "Shared folders (virtiofs)",
+    HostCapability.VIRTIOFS_TRANSLATE_IDS to "System shared-folder ID translation",
+    HostCapability.VIRTIOFS_READONLY to "Read-only shared folders",
     HostCapability.SPICE to "SPICE display",
     HostCapability.VNC to "VNC display",
     HostCapability.USB_REDIRECT to "USB redirection",

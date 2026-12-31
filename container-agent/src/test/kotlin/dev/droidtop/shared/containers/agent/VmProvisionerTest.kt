@@ -156,32 +156,41 @@ class VmProvisionerTest {
     }
 
     @Test
-    fun aSystemVmRefusesHomeAndSharesBecausePassthroughWouldExposeHostRootAuthority() {
+    fun aSystemVmMapsEveryGuestIdentityToTheDesktopAccountAndNeverHostRoot() {
         val system = spec.copy(connection = LibvirtConnection.SYSTEM)
-        fun define(requested: VmSpec, manager: FakeManager): VmDefineReply =
-            VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv", "/home/u")), manager, runCommand = { true }, homeDir = { "/home/u" })
-                .define(requested, host, systemLibvirt)
-
-        val requests = listOf(
-            system.copy(home = VmHomeAccess.READ_ONLY),
-            system.copy(home = VmHomeAccess.READ_WRITE),
-            system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))),
-            system.copy(shares = listOf(VirtiofsShare("/srv", "srv"))),
-        )
-        for (request in requests) {
+        val capable = host.copy(virtiofsd = dev.droidtop.shared.containers.engine.VirtiofsdFacts("/usr/libexec/virtiofsd", true, true))
+        val libvirt = LibvirtCapabilityReply.Report(systemLibvirt.report.copy(libvirtVersion = 11_000_000))
+        val user = ServiceIdentity(1000, 1001)
+        fun define(request: VmSpec, manager: FakeManager, identity: ServiceIdentity? = user): VmDefineReply =
+            VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv", "/home/u")), manager, runCommand = { true },
+                homeDir = { "/home/u" }, serviceIdentity = { identity }).define(request, capable, libvirt)
+        for (request in listOf(system.copy(home = VmHomeAccess.READ_ONLY), system.copy(home = VmHomeAccess.READ_WRITE),
+            system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))), system.copy(shares = listOf(VirtiofsShare("/srv", "srv"))))) {
             val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
             val reply = define(request, manager)
-            assertTrue(reply.toString(), reply is VmDefineReply.Refused)
-            assertTrue((reply as VmDefineReply.Refused).reasons.contains(SYSTEM_SHARE_REFUSAL))
-            // Nothing is defined, so no virtiofs device with accessmode passthrough ever reaches the root daemon.
-            assertTrue(manager.defined.isEmpty())
+            assertTrue(reply.toString(), reply is VmDefineReply.Defined)
+            val xml = manager.defined.single()
+            assertTrue(xml.contains("<qemu:commandline>"))
+            assertTrue(xml.contains("squash-guest:0:1000:4294967295"))
+            assertTrue(xml.contains("squash-guest:0:1001:4294967295"))
+            assertTrue(xml.contains("host:1000:1000:1") && xml.contains("host:1001:1001:1"))
+            assertTrue(xml.contains("/usr/libexec/virtiofsd"))
+            val notes = (reply as VmDefineReply.Defined).notes.joinToString(" ")
+            assertTrue(notes.contains("guest users are not separated") || notes.contains("guest cannot tell its own users apart"))
         }
-        // The refusal says why, and never promises read-only or an ID mapping it cannot verify.
-        assertTrue(SYSTEM_SHARE_REFUSAL.contains("host root") && SYSTEM_SHARE_REFUSAL.contains("libvirt 11"))
-        // A system VM without folders is unaffected, and the same shares on a session VM are still defined.
-        assertTrue(define(system, FakeManager(connection = LibvirtConnection.SYSTEM)) is VmDefineReply.Defined)
+        val denied = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val reply = define(system.copy(home = VmHomeAccess.READ_WRITE), denied, null)
+        assertTrue(reply is VmDefineReply.Refused)
+        assertTrue((reply as VmDefineReply.Refused).reasons.contains(SYSTEM_SHARE_IDENTITY_REFUSAL))
+        assertTrue(denied.defined.isEmpty())
+        assertTrue(define(system, FakeManager(connection = LibvirtConnection.SYSTEM), null) is VmDefineReply.Defined)
+        val old = VmProvisioner(FakeFiles(dirs = setOf("/v", "/home/u")), FakeManager(connection = LibvirtConnection.SYSTEM),
+            runCommand = { true }, homeDir = { "/home/u" }, serviceIdentity = { user })
+            .define(system.copy(home = VmHomeAccess.READ_ONLY), capable, LibvirtCapabilityReply.Report(libvirt.report.copy(libvirtVersion = 10_000_000)))
+        assertTrue(old is VmDefineReply.Refused)
+        assertTrue((old as VmDefineReply.Refused).reasons.any { it.contains("libvirt 11") })
         val session = VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv")), FakeManager(), runCommand = { true }, homeDir = { "/home/u" })
-            .define(spec.copy(shares = listOf(VirtiofsShare("/srv", "srv"))), host, libvirt)
+            .define(spec.copy(shares = listOf(VirtiofsShare("/srv", "srv"))), host, libvirt = this.libvirt)
         assertTrue(session.toString(), session is VmDefineReply.Defined)
     }
 

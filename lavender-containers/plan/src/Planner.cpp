@@ -237,6 +237,21 @@ Planner::Evaluation Planner::evaluate(const ProviderDescriptor &p, const QMap<QS
         if (value.isArray()) for (const QJsonValue &v : value.toArray()) checkEvidence(v.toString());
         else checkEvidence(value.toString());
     }
+    if (p.id == QLatin1String("libvirt-system") && reqs.contains(QStringLiteral("devices"))) {
+        bool sound = false;
+        for (const QJsonValue &v : reqs.value(QStringLiteral("devices")).value.toArray()) if (v.toString() == QLatin1String("sound")) sound = true;
+        if (sound) {
+            const QString display = reqs.value(QStringLiteral("display")).value.toString();
+            if (display == QLatin1String("none")) {
+                e.reasons.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED"), {p.name}, QStringLiteral("devices")));
+                e.failingKeys.append(QStringLiteral("devices"));
+            } else
+                e.warnings.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SPICE_SOUND"), {p.name}, QStringLiteral("devices")));
+        }
+    }
+    if (p.id == QLatin1String("libvirt-system") && reqs.contains(QStringLiteral("files")) &&
+        reqs.value(QStringLiteral("files")).value.toString() != QLatin1String("none"))
+        e.warnings.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SHARE_SQUASHED"), {p.name}, QStringLiteral("files")));
     for (auto it = p.warnWithout.begin(); it != p.warnWithout.end(); ++it)
         if (!caps.evidence.contains(it.key())) e.warnings.append(m_contract.message(it.value(), {p.name}, QStringLiteral("provider")));
     e.failingKeys.removeDuplicates();
@@ -630,7 +645,11 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         // the service would reject is never built and nothing is dropped to make it pass.
         if (system) {
             const ProviderDescriptor *descriptor = m_contract.provider(plan.provider);
-            for (const QString &asked : QStringList{QStringLiteral("files:") + files, QStringLiteral("devices:sound")}) {
+            if (devices.contains(QStringLiteral("sound")) && req("display").toString() != QLatin1String("full-desktop")) {
+                *error = m_contract.message(QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED"), {descriptor ? descriptor->name : plan.provider}).text;
+                return {};
+            }
+            for (const QString &asked : QStringList{QStringLiteral("files:") + files}) {
                 const bool isFiles = asked.startsWith(QLatin1String("files:"));
                 if (!isFiles && !devices.contains(QStringLiteral("sound"))) continue;
                 const QString code = descriptor ? descriptor->refuses.value(asked) : QString();
@@ -647,7 +666,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             *error = m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {descriptor ? descriptor->name : plan.provider, needText(QStringLiteral("devices"), device)}).text;
             return {};
         }
-        if (devices.contains(QStringLiteral("sound"))) {
+        if (devices.contains(QStringLiteral("sound")) && !system) {
             if (input.runtimeDir.isEmpty()) {
                 *error = tr("Sound was asked for, but this desktop's sound runtime folder (XDG_RUNTIME_DIR) is not known, so the VM cannot be connected to it. Turn sound off or start the desktop session normally.");
                 return {};
@@ -690,7 +709,10 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                                           {QStringLiteral("readOnly"), files == QLatin1String("chosen-read") || f.readOnly}});
             if (!shares.isEmpty()) spec.insert(QStringLiteral("shares"), shares);
         }
-        if (devices.contains(QStringLiteral("sound"))) spec.insert(QStringLiteral("pipewireRuntimeDir"), input.runtimeDir);
+        if (devices.contains(QStringLiteral("sound"))) {
+            if (system) spec.insert(QStringLiteral("spiceAudio"), true);
+            else spec.insert(QStringLiteral("pipewireRuntimeDir"), input.runtimeDir);
+        }
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
     *error = tr("No create operation is known for %1.").arg(plan.create);

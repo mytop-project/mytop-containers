@@ -121,30 +121,36 @@ class SystemLibvirtRoutingTest {
     }
 
     @Test
-    fun theFormRefusesHomeAndSharesOnTheSystemConnectionAndStillNamesWhatIsMissing() {
-        val ready = HostCapabilityReport(HostCapability.entries.map { CapabilityEvidence(it, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "ok") })
+    fun theFormChecksSystemShareCapabilitiesAndIdentityWithoutWeakeningTheRequest() {
+        val evidence = HostCapability.entries.map { CapabilityEvidence(it, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "ok") }
+        val ready = HostCapabilityReport(evidence, virtiofsd = dev.droidtop.shared.containers.engine.VirtiofsdFacts("/usr/libexec/virtiofsd", true, true))
         val answer = LibvirtCapabilityReply.Report(
             LibvirtCapabilityReport(
-                LibvirtConnection.SYSTEM, "x86_64", null,
+                LibvirtConnection.SYSTEM, "x86_64", 11_000_000,
                 listOf(GuestArchCapability("x86_64", "/usr/bin/qemu-system-x86_64", listOf("q35"), "q35", true, true, firmwareAutoselect = true)),
             ),
         )
         val disks = """"disks":[{"path":"/v/s.qcow2","createSizeGiB":5}]"""
         val base = """"name":"s","connection":"SYSTEM","cpus":2,"memoryMiB":2048,"acceleration":"TCG","firmware":"BIOS""""
+        val user = ServiceIdentity(1000, 1000)
         for (extra in listOf(""""home":"READ_ONLY"""", """"home":"READ_WRITE"""", """"shares":[{"hostDir":"/srv","tag":"srv"}]""")) {
-            val reply = validateSpec("vm", "{$base,$extra,$disks}", libvirt = { answer }) { ready }
-            assertFalse(extra, reply.ok)
-            assertEquals(listOf(SYSTEM_SHARE_REFUSAL), reply.problems)
+            val reply = validateSpec("vm", "{$base,$extra,$disks}", libvirt = { answer }, serviceIdentity = { user }) { ready }
+            assertTrue("$extra ${reply.problems}", reply.ok)
+            val unknown = validateSpec("vm", "{$base,$extra,$disks}", libvirt = { answer }, serviceIdentity = { null }) { ready }
+            assertFalse(extra, unknown.ok)
+            assertEquals(listOf(SYSTEM_SHARE_IDENTITY_REFUSAL), unknown.problems)
         }
-        // A missing virtiofs capability is still reported, for the system connection as for the session.
-        val noVirtiofs = HostCapabilityReport(ready.evidence.map {
+        val old = LibvirtCapabilityReply.Report(answer.report.copy(libvirtVersion = 10_000_000))
+        val ro = validateSpec("vm", """{$base,"home":"READ_ONLY",$disks}""", libvirt = { old }, serviceIdentity = { user }) { ready }
+        assertFalse(ro.ok)
+        assertTrue(ro.problems.any { it.contains("libvirt 11") })
+        val noVirtiofs = ready.copy(evidence = evidence.map {
             if (it.capability == HostCapability.VIRTIOFS) it.copy(status = CapabilityStatus.UNAVAILABLE, detail = "no virtiofsd") else it
         })
-        val missing = validateSpec("vm", "{$base,\"home\":\"READ_ONLY\",$disks}", libvirt = { answer }) { noVirtiofs }
+        val missing = validateSpec("vm", """{$base,"home":"READ_WRITE",$disks}""", libvirt = { answer }, serviceIdentity = { user }) { noVirtiofs }
         assertFalse(missing.ok)
         assertTrue(missing.problems.contains("VIRTIOFS: no virtiofsd"))
-        // Sound for a system VM is refused in words by the spec itself, never dropped.
-        val sound = validateSpec("vm", "{$base,\"pipewireRuntimeDir\":\"/run/user/1000\",$disks}", libvirt = { answer }) { ready }
+        val sound = validateSpec("vm", """{$base,"pipewireRuntimeDir":"/run/user/1000",$disks}""", libvirt = { answer }) { ready }
         assertFalse(sound.ok)
         assertTrue(sound.problems.single().contains("PipeWire"))
     }

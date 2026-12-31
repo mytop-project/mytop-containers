@@ -85,14 +85,19 @@
     "text": "%1 is not an answer to %2."
   },
   {
-    "code": "PLAN_SYSTEM_SHARES_REFUSED",
-    "key": "plan.system-shares-refused",
-    "text": "Shared folders and home access are not offered on %1: libvirt's root-run file sharing would let the guest's root create files owned by host root, and mapping the guest to your own user, or making the share read-only, cannot be verified here. Only libvirt (session) offers shared folders."
+    "code": "PLAN_SYSTEM_SHARE_SQUASHED",
+    "key": "plan.system-share-squashed",
+    "text": "On %1 every guest user is mapped to your desktop account for these shares. Files retain your host ownership, but guest users are not separated from each other within the share."
   },
   {
     "code": "PLAN_SYSTEM_SOUND_REFUSED",
     "key": "plan.system-sound-refused",
-    "text": "%1 runs as libvirt's own account and cannot reach your PipeWire sound socket, so it cannot play sound on this desktop. Only libvirt (session) offers sound."
+    "text": "%1 can play sound through a connected SPICE viewer. Choose a full desktop for that route, or use libvirt (session) for direct PipeWire sound."
+  },
+  {
+    "code": "PLAN_SYSTEM_SPICE_SOUND",
+    "key": "plan.system-spice-sound",
+    "text": "Sound on %1 travels through the SPICE viewer and plays here while that viewer is connected."
   },
   {
     "code": "PLAN_TIE",

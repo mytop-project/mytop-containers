@@ -432,6 +432,10 @@ private Q_SLOTS:
         QJsonObject providers = vector.value(QStringLiteral("providers")).toObject();
         providers.insert(QStringLiteral("libvirt-system"), QStringLiteral("AVAILABLE"));
         vector.insert(QStringLiteral("providers"), providers);
+        QJsonArray evidence = vector.value(QStringLiteral("evidence")).toArray();
+        evidence.append(QStringLiteral("VIRTIOFS_TRANSLATE_IDS"));
+        evidence.append(QStringLiteral("VIRTIOFS_READONLY"));
+        vector.insert(QStringLiteral("evidence"), evidence);
         QJsonObject request = vector.value(QStringLiteral("request")).toObject();
         QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
         answers.insert(QStringLiteral("files"), files);
@@ -451,76 +455,59 @@ private Q_SLOTS:
         return out;
     }
 
-    // Before Create: libvirt (system) is refused shared folders, home access and sound with their own reasons, the answers are
-    // never changed, and the session provider is the one that fits when it is available.
-    void aSystemProviderRefusesSharesAndSoundInThePlanAndKeepsTheAnswers()
+    // System libvirt composes shares with the VM. The plan retains the answers and discloses the ID squash.
+    void aSystemProviderOffersSharesAndKeepsTheAnswers()
     {
         const Planner planner;
-        const QStringList shared{QStringLiteral("home"), QStringLiteral("home-read"), QStringLiteral("chosen-read"), QStringLiteral("chosen-write")};
-        for (const QString &files : shared) {
-            // Chosen by hand: invalid, with the exact restriction as the error, and every answer exactly as given.
+        for (const QString &files : {QStringLiteral("home"), QStringLiteral("home-read"), QStringLiteral("chosen-read"), QStringLiteral("chosen-write")}) {
             const QJsonObject vector = systemVector(files, {}, true);
             const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
-            QCOMPARE(plan.status, QStringLiteral("invalid"));
+            QVERIFY2(plan.ready(), qPrintable(files + QLatin1Char(' ') + plan.status));
             QCOMPARE(plan.provider, QStringLiteral("libvirt-system"));
-            QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), QStringList{QStringLiteral("PLAN_SYSTEM_SHARES_REFUSED")});
             QCOMPARE(plan.requirements.value(QStringLiteral("files")).value.toString(), files);
             QCOMPARE(plan.requirements.value(QStringLiteral("files")).origin, QStringLiteral("answered"));
-            const QString text = plan.errors.value(0).text;
-            QVERIFY2(text.contains(QStringLiteral("libvirt (system)")) && text.contains(QStringLiteral("owned by host root"))
-                         && text.contains(QStringLiteral("read-only")) && text.contains(QStringLiteral("libvirt (session)")), qPrintable(text));
-            // It was never a generic "cannot".
-            QVERIFY(!reasonCodesOf(plan, QStringLiteral("libvirt-system")).contains(QStringLiteral("PLAN_PROVIDER_CANNOT")));
-            // The session provider meets the same answers, so it is what is offered instead.
-            bool sessionFits = false;
-            for (const Candidate &c : plan.candidates) if (c.provider == QLatin1String("libvirt-session")) sessionFits = c.fits;
-            QVERIFY2(sessionFits, qPrintable(files));
+            QVERIFY2(codes(plan.toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_SYSTEM_SHARE_SQUASHED")), qPrintable(files));
 
-            // Not chosen by hand: the plan is ready on the session provider, with no tie that would put the system one forward.
-            const QJsonObject open = systemVector(files, {}, false);
-            const Plan automatic = planner.plan(requestFor(open), capabilitiesFor(open));
-            QVERIFY2(automatic.ready(), qPrintable(files));
-            QCOMPARE(automatic.provider, QStringLiteral("libvirt-session"));
-            QVERIFY(automatic.tie.isEmpty());
+            // Missing translation or read-only support is a real blocker, never a silent change of access.
+            for (const QString &missing : {QStringLiteral("VIRTIOFS_TRANSLATE_IDS"), QStringLiteral("VIRTIOFS_READONLY")}) {
+                if (missing == QLatin1String("VIRTIOFS_READONLY") && files != QLatin1String("home-read") && files != QLatin1String("chosen-read")) continue;
+                QJsonObject blocked = vector;
+                QJsonArray evidence;
+                for (const QJsonValue &v : vector.value(QStringLiteral("evidence")).toArray()) if (v.toString() != missing) evidence.append(v);
+                blocked.insert(QStringLiteral("evidence"), evidence);
+                const Plan rejected = planner.plan(requestFor(blocked), capabilitiesFor(blocked));
+                QVERIFY2(!rejected.ready(), qPrintable(files + QLatin1Char(' ') + missing));
+                QVERIFY(reasonCodesOf(rejected, QStringLiteral("libvirt-system")).contains(QStringLiteral("PLAN_MISSING_EVIDENCE")));
+            }
         }
-
-        // Sound has its own reason.
-        const QJsonObject sound = systemVector(QStringLiteral("none"), {QStringLiteral("sound")}, true);
+        const QJsonObject sound = systemVector(QStringLiteral("home"), {QStringLiteral("sound")}, true);
         const Plan withSound = planner.plan(requestFor(sound), capabilitiesFor(sound));
-        QCOMPARE(withSound.status, QStringLiteral("invalid"));
-        QCOMPARE(codes(withSound.toJson().value(QStringLiteral("errors")).toArray()), QStringList{QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")});
-        QVERIFY2(withSound.errors.value(0).text.contains(QStringLiteral("PipeWire")), qPrintable(withSound.errors.value(0).text));
-        QCOMPARE(withSound.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray{QStringLiteral("sound")});
-
-        // Shares and sound together: both reasons, each once.
-        const QJsonObject both = systemVector(QStringLiteral("home"), {QStringLiteral("sound")}, true);
-        const Plan bothPlan = planner.plan(requestFor(both), capabilitiesFor(both));
-        QCOMPARE(codes(bothPlan.toJson().value(QStringLiteral("errors")).toArray()),
-                 QStringList({QStringLiteral("PLAN_SYSTEM_SHARES_REFUSED"), QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")}));
-
-        // Nothing is refused that the service accepts: no files and no sound is ready on libvirt (system), and says SYSTEM.
-        const QJsonObject plain = systemVector(QStringLiteral("none"), {}, true);
-        const Plan ready = planner.plan(requestFor(plain), capabilitiesFor(plain));
-        QVERIFY2(ready.ready(), qPrintable(ready.status));
-        QCOMPARE(ready.provider, QStringLiteral("libvirt-system"));
-        CreateInput input;
-        input.name = QStringLiteral("whole-os");
-        input.diskPath = QStringLiteral("/var/lib/libvirt/images/whole-os.qcow2");
-        input.installer = QStringLiteral("/var/lib/libvirt/images/installer.iso");
-        QString error;
-        const QJsonObject spec = planner.createRequest(ready, input, &error).value(QStringLiteral("spec")).toObject();
-        QVERIFY2(error.isEmpty(), qPrintable(error));
-        QCOMPARE(spec.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
-        QVERIFY(!spec.contains(QStringLiteral("home")) && !spec.contains(QStringLiteral("shares")) && !spec.contains(QStringLiteral("pipewireRuntimeDir")));
-
-        // If the session provider is not there, the system one still refuses, and the conflict is not hidden by dropping a grant.
+        QVERIFY(withSound.ready());
+        QVERIFY(codes(withSound.toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_SYSTEM_SPICE_SOUND")));
+        CreateInput soundInput;
+        soundInput.name = QStringLiteral("sound-vm");
+        soundInput.diskPath = QStringLiteral("/var/lib/libvirt/images/sound-vm.qcow2");
+        QString soundError;
+        const QJsonObject soundSpec = planner.createRequest(withSound, soundInput, &soundError).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(soundError.isEmpty(), qPrintable(soundError));
+        QVERIFY(soundSpec.value(QStringLiteral("spiceAudio")).toBool());
+        QVERIFY(!soundSpec.contains(QStringLiteral("pipewireRuntimeDir")));
+        QJsonObject headless = sound;
+        QJsonObject request = headless.value(QStringLiteral("request")).toObject();
+        QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
+        answers.insert(QStringLiteral("display"), QStringLiteral("none"));
+        request.insert(QStringLiteral("answers"), answers);
+        headless.insert(QStringLiteral("request"), request);
+        const Plan noDisplay = planner.plan(requestFor(headless), capabilitiesFor(headless));
+        QVERIFY(!noDisplay.ready());
+        QVERIFY(codes(noDisplay.toJson().value(QStringLiteral("errors")).toArray()).contains(QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")));
         QJsonObject noSession = systemVector(QStringLiteral("home"), {}, false);
         QJsonObject providers = noSession.value(QStringLiteral("providers")).toObject();
         providers.insert(QStringLiteral("libvirt-session"), QStringLiteral("NOT_INSTALLED"));
         noSession.insert(QStringLiteral("providers"), providers);
-        const Plan stuck = planner.plan(requestFor(noSession), capabilitiesFor(noSession));
-        QVERIFY2(!stuck.ready(), qPrintable(stuck.status));
-        QCOMPARE(stuck.requirements.value(QStringLiteral("files")).value.toString(), QStringLiteral("home"));
+        const Plan automatic = planner.plan(requestFor(noSession), capabilitiesFor(noSession));
+        QVERIFY(automatic.ready());
+        QCOMPARE(automatic.provider, QStringLiteral("libvirt-system"));
     }
 
     // The VM spec carries sound only: microphone, camera, GPU and USB are refused by both libvirt providers with the generic
@@ -545,8 +532,7 @@ private Q_SLOTS:
                 QCOMPARE(plan.status, QStringLiteral("invalid"));
                 QStringList expected;
                 for (const QString &device : ask)
-                    if (device != QLatin1String("sound") || provider == QLatin1String("libvirt-system"))
-                        expected.append(device == QLatin1String("sound") ? QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED") : QStringLiteral("PLAN_PROVIDER_CANNOT"));
+                    if (device != QLatin1String("sound")) expected.append(QStringLiteral("PLAN_PROVIDER_CANNOT"));
                 QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), expected);
                 QCOMPARE(plan.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray::fromStringList(ask));
                 QVERIFY2(!plan.errors.isEmpty(), qPrintable(what));
@@ -606,14 +592,27 @@ private Q_SLOTS:
         for (const QString &files : {QStringLiteral("home"), QStringLiteral("home-read"), QStringLiteral("chosen-read"), QStringLiteral("chosen-write")}) {
             plan.requirements[QStringLiteral("files")].value = files;
             error.clear();
-            QVERIFY2(planner.createRequest(plan, input, &error).isEmpty(), qPrintable(files));
-            QVERIFY2(error.contains(QStringLiteral("owned by host root")), qPrintable(error));
+            const QJsonObject result = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(result.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
+            if (files.startsWith(QLatin1String("home")))
+                QCOMPARE(result.value(QStringLiteral("home")).toString(), files == QLatin1String("home") ? QStringLiteral("READ_WRITE") : QStringLiteral("READ_ONLY"));
+            else {
+                QCOMPARE(result.value(QStringLiteral("shares")).toArray().size(), 1);
+                QCOMPARE(result.value(QStringLiteral("shares")).toArray().at(0).toObject().value(QStringLiteral("readOnly")).toBool(), files == QLatin1String("chosen-read"));
+            }
         }
         plan.requirements[QStringLiteral("files")].value = QStringLiteral("none");
+        plan.requirements[QStringLiteral("display")].value = QStringLiteral("none");
         plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound")};
         error.clear();
         QVERIFY(planner.createRequest(plan, input, &error).isEmpty());
-        QVERIFY2(error.contains(QStringLiteral("PipeWire")), qPrintable(error));
+        QVERIFY2(error.contains(QStringLiteral("SPICE")), qPrintable(error));
+        plan.requirements[QStringLiteral("display")].value = QStringLiteral("full-desktop");
+        error.clear();
+        const QJsonObject systemSound = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(systemSound.value(QStringLiteral("spiceAudio")).toBool());
 
         // A session VM still carries no connection key, and a whole home is still an access level.
         plan.provider = QStringLiteral("libvirt-session");

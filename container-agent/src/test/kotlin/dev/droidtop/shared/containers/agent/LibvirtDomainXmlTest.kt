@@ -135,6 +135,17 @@ class LibvirtDomainXmlTest {
     }
 
     @Test
+    fun spiceSoundUsesTheDisplayConnectionWithoutTheDesktopPipewireSocket() {
+        val spec = linux().copy(connection = dev.droidtop.shared.containers.engine.LibvirtConnection.SYSTEM, spiceAudio = true)
+        val doc = parse(renderDomainXml(spec))
+        assertEquals(1, doc.count("/domain/devices/audio[@type='spice']"))
+        assertEquals(1, doc.count("/domain/devices/sound/audio[@id='1']"))
+        assertEquals(0, doc.count("/domain/devices/audio[@type='pipewire']"))
+        assertThrows(IllegalArgumentException::class.java) { spec.copy(display = VmDisplay.NONE) }
+        assertThrows(IllegalArgumentException::class.java) { spec.copy(pipewireRuntimeDir = "/run/user/1000") }
+    }
+
+    @Test
     fun virtiofsSharesNeedSharedMemoryAndAreReportedAsHostPassthrough() {
         val doc = parse(renderDomainXml(linux(shares = listOf(VirtiofsShare("/home/u/src", "src"), VirtiofsShare("/home/u/ro", "ro", readOnly = true)))))
         assertEquals("memfd", doc.text("/domain/memoryBacking/source/@type"))

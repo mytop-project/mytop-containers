@@ -228,6 +228,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("SPICE"), true, QStringLiteral("spice module found"));
         add(QStringLiteral("VNC"), true, QStringLiteral("built in"));
         add(QStringLiteral("VIRTIOFS"), virtiofsAvailable, virtiofsAvailable ? QStringLiteral("virtiofsd found") : QStringLiteral("virtiofsd not installed"));
+        add(QStringLiteral("VIRTIOFS_TRANSLATE_IDS"), virtiofsAvailable, QStringLiteral("virtiofsd ID translation"));
+        add(QStringLiteral("VIRTIOFS_READONLY"), virtiofsAvailable, QStringLiteral("virtiofsd read-only"));
         add(QStringLiteral("QEMU_BRIDGE_HELPER"), bridgeHelperAvailable, bridgeHelperAvailable ? QStringLiteral("virbr0 is allowed") : QStringLiteral("qemu-bridge-helper is not installed"));
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
     } else if (words.at(1) == QLatin1String("libvirt-capabilities-system") && systemStatus != QLatin1String("AVAILABLE")) {

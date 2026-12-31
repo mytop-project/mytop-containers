@@ -45,6 +45,8 @@ data class VmSpec(
     val hugepages: Boolean = false,
     /** Run virtio disk I/O in a dedicated thread. */
     val iothreads: Boolean = false,
+    /** Route sound through the private SPICE display connection rather than the host's PipeWire socket. */
+    val spiceAudio: Boolean = false,
 ) {
     init {
         require((network == VmNetwork.BRIDGE) == (bridge != null)) { "Name a bridge when, and only when, the network is BRIDGE" }
@@ -67,6 +69,9 @@ data class VmSpec(
             "A system VM runs as libvirt's QEMU user and cannot use your PipeWire sound; choose a session VM for sound"
         }
         pipewireRuntimeDir?.let { requireAbsolutePath(it, "PipeWire runtime directory") }
+        require(!spiceAudio || (display == VmDisplay.SPICE && pipewireRuntimeDir == null)) {
+            "SPICE sound needs a SPICE display and cannot be combined with a PipeWire runtime directory"
+        }
         require(cpuPinning.isEmpty() || cpuPinning.size == cpus) { "Pin every virtual CPU or none: ${cpuPinning.size} given for $cpus" }
         require(cpuPinning.toSet().size == cpuPinning.size) { "Pin each virtual CPU to a different host CPU" }
         require((cpuPinning + emulatorCpus).all { it in 0..4095 }) { "Use host CPU numbers from 0 to 4095" }

@@ -1837,10 +1837,9 @@ esac
         delete page;
     }
 
-    // libvirt (system) refuses shared folders, home access and sound. A person who picked it by hand is told exactly that on the
-    // review, before Create, keeps every answer, and is offered libvirt (session) because it is available; nothing changes until
-    // they pick it.
-    void aSystemProviderThatCannotShareOrPlaySoundSaysSoBeforeCreateAndOffersTheSession()
+    // A system VM combines whole-home sharing and SPICE sound. The review discloses the mapping and audio route;
+    // a headless request is not silently changed and offers the session alternative.
+    void aSystemProviderExplainsSharedHomeAndSpiceSoundBeforeCreate()
     {
         FakeDaemon daemon;
         daemon.virtiofsAvailable = true;
@@ -1875,28 +1874,24 @@ esac
                                 {"network", "internet"}, {"devices", QVariantList{QStringLiteral("sound")}}, {"trust", "untrusted"}};
         wizard->setProperty("answers", asked);
         wizard->setProperty("chosenProvider", QStringLiteral("libvirt-system"));
-        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("invalid"); }));
-
-        // Said before Create, in the review, with the exact reasons; Create cannot be pressed.
-        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("planError")).isEmpty(); }));
-        QStringList shown;
-        for (QQuickItem *i : allItems(page, QStringLiteral("planError"))) shown.append(i->property("text").toString());
-        const QString text = shown.join(QLatin1Char('\n'));
-        QVERIFY2(text.contains("owned by host root") && text.contains("read-only") && text.contains("PipeWire"), qPrintable(text));
-        QVERIFY(!item(QStringLiteral("planCreate"))->isEnabled());
-
-        // Every answer is kept as given, and nothing was sent.
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
+        const QVariantMap plan = wizard->property("plan").toMap();
+        QCOMPARE(plan.value("provider").toString(), QStringLiteral("libvirt-system"));
         QCOMPARE(wizard->property("answers").toMap(), asked);
-        QCOMPARE(wizard->property("chosenProvider").toString(), QStringLiteral("libvirt-system"));
+        const QString warnings = QString::fromUtf8(QJsonDocument::fromVariant(plan.value("warnings")).toJson());
+        QVERIFY2(warnings.contains("SPICE") && warnings.contains("desktop account"), qPrintable(warnings));
         QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("vm-define")));
-
-        // The session provider is offered because it is available and meets the same answers; picking it changes only the provider.
+        // Headless sound cannot use the SPICE display route; the answers remain unchanged.
+        QVariantMap headless = asked;
+        headless.insert("display", "none");
+        wizard->setProperty("answers", headless);
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("invalid"); }));
+        QVERIFY(!item(QStringLiteral("planCreate"))->isEnabled());
+        QCOMPARE(wizard->property("answers").toMap(), headless);
         QVERIFY(item(QStringLiteral("providerAlternatives")));
         QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("useProvider_libvirt-session")), "clicked"));
         QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
-        QCOMPARE(wizard->property("plan").toMap().value("provider").toString(), QStringLiteral("libvirt-session"));
-        QCOMPARE(wizard->property("answers").toMap(), asked);
-        QVERIFY(absent("providerAlternatives"));
+        QCOMPARE(wizard->property("answers").toMap(), headless);
         delete page;
     }
 

@@ -1,6 +1,9 @@
 [
+  { "id": "SPICE", "label": "SPICE display and sound support" },
   { "id": "KVM_DEVICE", "label": "hardware virtualization" },
   { "id": "VIRTIOFS", "label": "virtiofsd, for sharing folders with a virtual machine" },
+  { "id": "VIRTIOFS_TRANSLATE_IDS", "label": "virtiofsd user and group translation" },
+  { "id": "VIRTIOFS_READONLY", "label": "read-only virtiofsd support" },
   { "id": "QEMU_BRIDGE_HELPER", "label": "a QEMU bridge helper that allows a host bridge, to reach services on this computer" },
   { "id": "SWTPM", "label": "a software TPM (swtpm)" },
   { "id": "OVMF_UEFI", "label": "UEFI firmware (OVMF)" },

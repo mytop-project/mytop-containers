@@ -24,6 +24,10 @@ enum class HostCapability {
     OVMF_SECURE_BOOT,
     /** `virtiofsd` is installed for shared folders. */
     VIRTIOFS,
+    /** The exact trusted `virtiofsd` accepts `--translate-uid` and `--translate-gid`, which a root-run daemon needs to map guest IDs. */
+    VIRTIOFS_TRANSLATE_IDS,
+    /** The exact trusted `virtiofsd` accepts `--readonly`. A read-only share on `qemu:///system` also needs libvirt 11. */
+    VIRTIOFS_READONLY,
     /** QEMU's SPICE display module is installed. */
     SPICE,
     /** QEMU's VNC display server, built into the emulator. */
@@ -56,12 +60,21 @@ data class CapabilityEvidence(
     val detail: String,
 )
 
+/**
+ * One `virtiofsd` executable that was found at an exact path, checked as a plain root-owned file only root can write, and
+ * asked for its own `--help`. A VM on `qemu:///system` is bound to exactly this [path].
+ */
+@Serializable
+data class VirtiofsdFacts(val path: String, val translateIds: Boolean, val readOnly: Boolean)
+
 /** A point-in-time probe. It reports facilities only; it does not grant a workload any guarantee. */
 @Serializable
 data class HostCapabilityReport(
     val evidence: List<CapabilityEvidence>,
     /** Bridges QEMU's bridge helper will attach a guest to, from its policy file. */
     val bridges: List<String> = emptyList(),
+    /** The trusted `virtiofsd` the probe verified, or null when none was. Never filled from a spec. */
+    val virtiofsd: VirtiofsdFacts? = null,
 ) {
     fun status(capability: HostCapability): CapabilityStatus =
         evidence.firstOrNull { it.capability == capability }?.status ?: CapabilityStatus.UNKNOWN
