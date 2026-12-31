@@ -51,7 +51,7 @@ class VmDeletionTest {
     @Test
     fun aBadIdOrAProviderThatCannotRunIsNotADeletion() {
         assertTrue(deleter("{}").delete("vm", "nope", false, "/b") is VmDeleteReply.Refused)
-        val failing = VmDeleter({ throw IOException("x") }) { null }.delete("vm", uuid, false, "/b")
+        val failing = VmDeleter({ throw IOException("x") }, unenroll = { null }).delete("vm", uuid, false, "/b")
         assertTrue(failing is VmDeleteReply.Failed && !failing.removed)
         assertTrue(deleter("garbage", exit = 1).delete("vm", uuid, false, "/b") is VmDeleteReply.Failed)
     }
