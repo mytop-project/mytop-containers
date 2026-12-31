@@ -162,7 +162,7 @@ jobs:
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
           set -eo pipefail
-          dnf install -y podman java-21-openjdk-devel
+          dnf install -y podman 'java-devel >= 21'
           (cd native-tools && ./install --prefix "$HOME/.local")
           export PATH="$HOME/.local/bin:$PATH"
           ./gradlew :container-agent:installDist
