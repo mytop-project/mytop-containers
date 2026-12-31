@@ -639,6 +639,14 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                 return {};
             }
         }
+        // The VM spec carries sound only. A plan edited by hand to ask for any other device builds no request, so a selection
+        // is never silently dropped.
+        for (const QString &device : devices) {
+            if (device == QLatin1String("sound")) continue;
+            const ProviderDescriptor *descriptor = m_contract.provider(plan.provider);
+            *error = m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {descriptor ? descriptor->name : plan.provider, needText(QStringLiteral("devices"), device)}).text;
+            return {};
+        }
         if (devices.contains(QStringLiteral("sound"))) {
             if (input.runtimeDir.isEmpty()) {
                 *error = tr("Sound was asked for, but this desktop's sound runtime folder (XDG_RUNTIME_DIR) is not known, so the VM cannot be connected to it. Turn sound off or start the desktop session normally.");

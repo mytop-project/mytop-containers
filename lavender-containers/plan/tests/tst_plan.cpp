@@ -523,6 +523,70 @@ private Q_SLOTS:
         QCOMPARE(stuck.requirements.value(QStringLiteral("files")).value.toString(), QStringLiteral("home"));
     }
 
+    // The VM spec carries sound only: microphone, camera, GPU and USB are refused by both libvirt providers with the generic
+    // "cannot" reason, alone or combined, and the answers are kept.
+    void vmProvidersRefuseDevicesTheVmSpecDoesNotCarry()
+    {
+        const Planner planner;
+        const QStringList unsupported{QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
+        QList<QStringList> asks;
+        for (const QString &device : unsupported) asks.append({device});
+        asks.append({QStringLiteral("microphone"), QStringLiteral("camera")});
+        asks.append({QStringLiteral("sound"), QStringLiteral("gpu"), QStringLiteral("usb")});
+        asks.append(unsupported);
+        for (const QString &provider : {QStringLiteral("libvirt-session"), QStringLiteral("libvirt-system")}) {
+            for (const QStringList &ask : asks) {
+                QJsonObject vector = systemVector(QStringLiteral("none"), ask, true);
+                QJsonObject request = vector.value(QStringLiteral("request")).toObject();
+                request.insert(QStringLiteral("provider"), provider);
+                vector.insert(QStringLiteral("request"), request);
+                const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+                const QString what = provider + QLatin1Char(' ') + ask.join(QLatin1Char(','));
+                QCOMPARE(plan.status, QStringLiteral("invalid"));
+                QStringList expected;
+                for (const QString &device : ask)
+                    if (device != QLatin1String("sound") || provider == QLatin1String("libvirt-system"))
+                        expected.append(device == QLatin1String("sound") ? QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED") : QStringLiteral("PLAN_PROVIDER_CANNOT"));
+                QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), expected);
+                QCOMPARE(plan.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray::fromStringList(ask));
+                QVERIFY2(!plan.errors.isEmpty(), qPrintable(what));
+            }
+        }
+
+        // Sound alone still plans on the session provider.
+        QJsonObject vector = systemVector(QStringLiteral("none"), {QStringLiteral("sound")}, false);
+        const Plan sound = planner.plan(requestFor(vector), capabilitiesFor(vector));
+        QVERIFY2(sound.ready(), qPrintable(sound.status));
+        QCOMPARE(sound.provider, QStringLiteral("libvirt-session"));
+    }
+
+    // A plan edited by hand to carry a device the VM spec cannot express builds no request, never one that drops it.
+    void createRequestNeverDropsAVmDevice()
+    {
+        const Planner planner;
+        const QJsonObject vector = systemVector(QStringLiteral("none"), {}, false);
+        Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+        QVERIFY2(plan.ready(), qPrintable(plan.status));
+        QCOMPARE(plan.provider, QStringLiteral("libvirt-session"));
+        CreateInput input;
+        input.name = QStringLiteral("whole-os");
+        input.diskPath = QStringLiteral("/home/u/whole-os.qcow2");
+        input.runtimeDir = QStringLiteral("/run/user/1000");
+        for (const QString &device : {QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")}) {
+            plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound"), device};
+            QString error;
+            QVERIFY2(planner.createRequest(plan, input, &error).isEmpty(), qPrintable(device));
+            QVERIFY2(error.contains(QStringLiteral("libvirt (session)")), qPrintable(error));
+        }
+        plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
+        QString error;
+        QVERIFY(planner.createRequest(plan, input, &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound")};
+        error.clear();
+        QVERIFY2(!planner.createRequest(plan, input, &error).isEmpty(), qPrintable(error));
+    }
+
     // The last guard: a plan edited by hand to ask the system connection for what it refuses builds no request, with the same
     // reason. A session plan keeps what it always did, and a system plan without those answers names its connection.
     void createRequestNeverBuildsWhatTheSystemConnectionRefuses()
