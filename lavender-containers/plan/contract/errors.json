@@ -85,6 +85,16 @@
     "text": "%1 is not an answer to %2."
   },
   {
+    "code": "PLAN_SYSTEM_SHARES_REFUSED",
+    "key": "plan.system-shares-refused",
+    "text": "Shared folders and home access are not offered on %1: libvirt's root-run file sharing would let the guest's root create files owned by host root, and mapping the guest to your own user, or making the share read-only, cannot be verified here. Only libvirt (session) offers shared folders."
+  },
+  {
+    "code": "PLAN_SYSTEM_SOUND_REFUSED",
+    "key": "plan.system-sound-refused",
+    "text": "%1 runs as libvirt's own account and cannot reach your PipeWire sound socket, so it cannot play sound on this desktop. Only libvirt (session) offers sound."
+  },
+  {
     "code": "PLAN_TIE",
     "key": "plan.tie",
     "text": "%1 and %2 give the same isolation; %3 was picked first by name."

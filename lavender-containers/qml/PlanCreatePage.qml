@@ -21,6 +21,12 @@ Rectangle {
     readonly property var availableProviders: (manager.providers.providers || []).filter(p => String(p.status).toUpperCase() === "AVAILABLE" && manager.planProviders().some(known => known.id === p.id))
     readonly property var selectedDescriptor: manager.planProviders().find(p => p.id === chosenProvider) || ({})
 
+    /// Other providers of the chosen one's kind that are available and meet every answer as it stands.
+    readonly property var alternativeProviders: {
+        const fitting = (plan.candidates || []).filter(c => c.fits && c.provider !== chosenProvider).map(c => c.provider)
+        return availableProviders.filter(p => fitting.includes(p.id) && selectedDescriptor.family && (manager.planProviders().find(d => d.id === p.id) || {}).family === selectedDescriptor.family)
+                                 .map(p => ({ id: p.id, name: (manager.planProviders().find(d => d.id === p.id) || {}).name || p.name }))
+    }
     readonly property var osProviders: manager.planProviders().filter(p => p.workloads.includes("operating-system"))
     readonly property bool wholeOs: (requirement("workload") || {}).value === "operating-system"
     readonly property bool displayConflict: wholeOs && (requirement("display") || {}).value === "app-window"
@@ -746,6 +752,24 @@ Rectangle {
                             wrapMode: Text.WordWrap
                             color: LavenderPalette.danger
                             text: modelData.text
+                        }
+                    }
+                    // A provider chosen by hand that cannot do what was answered (libvirt (system) and shared folders or sound, for
+                    // one): the answers stay as they are, and a provider of the same kind that can do all of it is offered, if one is
+                    // available here. Nothing is switched until it is picked.
+                    Flow {
+                        objectName: "providerAlternatives"
+                        visible: !flow.direct && flow.plan.status === "invalid" && flow.chosenProvider.length > 0 && flow.alternativeProviders.length > 0
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Repeater {
+                            model: flow.alternativeProviders
+                            Button {
+                                required property var modelData
+                                objectName: "useProvider_" + modelData.id
+                                text: "Use " + modelData.name + " instead"
+                                onClicked: { flow.chosenProvider = modelData.id; flow.createError = "" }
+                            }
                         }
                     }
                     Label {

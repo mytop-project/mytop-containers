@@ -107,9 +107,21 @@ class HostCapabilityProbeTest {
         val r = report(reachable)
         assertTrue(r.usable(HostCapability.LIBVIRT_SYSTEM))
         assertFalse(r.usable(HostCapability.LIBVIRT_SESSION))
-        assertTrue(r.of(HostCapability.LIBVIRT_SYSTEM).detail.contains("qemu:///session"))
+        // The file check only proves the socket can be opened; libvirt's own authorization is decided by really opening
+        // qemu:///system, and the detail says so. It names the system URI and never the session one.
+        val detail = r.of(HostCapability.LIBVIRT_SYSTEM).detail
+        assertEquals(CapabilityStatus.AVAILABLE, r.status(HostCapability.LIBVIRT_SYSTEM))
+        assertTrue(detail, detail.startsWith("/run/libvirt/libvirt-sock is reachable by file permission"))
+        assertTrue(detail, detail.contains("qemu:///system") && detail.contains("not by this check"))
+        assertFalse(detail, detail.contains("qemu:///session"))
+        // A session socket does not make the system connection usable, and the reverse.
+        val sessionOnly = FakeHost(mutableMapOf("/run/user/1000/libvirt/libvirt-sock" to ""))
+        assertTrue(report(sessionOnly).usable(HostCapability.LIBVIRT_SESSION))
+        assertEquals(CapabilityStatus.UNAVAILABLE, report(sessionOnly).status(HostCapability.LIBVIRT_SYSTEM))
+        assertTrue(report(sessionOnly).of(HostCapability.LIBVIRT_SYSTEM).detail.startsWith("No qemu:///system socket"))
         val denied = FakeHost(mutableMapOf("/run/libvirt/libvirt-sock" to ""), denied = setOf("/run/libvirt/libvirt-sock"))
         assertEquals(CapabilityStatus.UNAVAILABLE, report(denied).status(HostCapability.LIBVIRT_SYSTEM))
+        assertTrue(report(denied).of(HostCapability.LIBVIRT_SYSTEM).detail.contains("cannot open it"))
     }
 
     @Test

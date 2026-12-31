@@ -44,7 +44,8 @@ ColumnLayout {
     /// Opens the actions at the pointer (right click on a row).
     function openMenu() { if (has) contextMenu.popup() }
     /// The Delete key: ask to delete the selected environment.
-    function askDelete() { if (has && !several) confirming = env.kind === "LIBVIRT_QEMU_SESSION" ? "deleteVm" : "delete" }
+    readonly property bool isVm: has && (env.kind === "LIBVIRT_QEMU_SESSION" || env.kind === "LIBVIRT_QEMU_SYSTEM")
+    function askDelete() { if (has && !several) confirming = isVm ? "deleteVm" : "delete" }
     function why(allowed, reason) { return !has ? "Select an environment first." : (allowed ? "" : reason) }
     function single(allowed, reason) { return several ? "Select one environment." : why(allowed, reason) }
     readonly property string unsupported: "Not available with this version of the environment service."
@@ -215,8 +216,8 @@ ColumnLayout {
                 MenuItem { objectName: "menuRemove"; text: "Remove from list…"; onTriggered: bar.confirming = "remove" }
                 MenuItem {
                     objectName: "menuDelete"
-                    text: bar.has && bar.env.kind === "LIBVIRT_QEMU_SESSION" ? "Delete VM…" : "Delete container…"
-                    onTriggered: bar.confirming = bar.env.kind === "LIBVIRT_QEMU_SESSION" ? "deleteVm" : "delete"
+                    text: bar.isVm ? "Delete VM…" : "Delete container…"
+                    onTriggered: bar.confirming = bar.isVm ? "deleteVm" : "delete"
                 }
             }
         }
@@ -246,7 +247,7 @@ ColumnLayout {
                       ? "Delete " + bar.env.name + "? The VM is removed from libvirt and from this list. A running VM must be stopped first. Its disks are kept unless you choose to delete them below."
                       : bar.confirming === "force"
                       ? "Force stop cuts the power to " + bar.env.name + " without asking the guest to shut down. Unsaved work in the guest is lost and its disk may need a repair on the next start."
-                      : "Remove " + bar.env.name + " from this list? It is not deleted: " + (bar.env.kind === "LIBVIRT_QEMU_SESSION" ? "the VM and its disks stay where they are" : "the container stays in Podman; use Delete container to remove it") + ". A VM's disks are never deleted from here."
+                      : "Remove " + bar.env.name + " from this list? It is not deleted: " + (bar.isVm ? "the VM and its disks stay where they are" : "the container stays in Podman; use Delete container to remove it") + ". A VM's disks are never deleted from here."
             }
             Label {
                 objectName: "recommendLabel"

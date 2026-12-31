@@ -1,4 +1,5 @@
 #include "WorkloadModel.h"
+#include "LibvirtKinds.h"
 
 #include <QJsonValue>
 #include <QSet>
@@ -13,7 +14,7 @@ QString kindLabel(const QString &kind)
     if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
         return QStringLiteral("Distrobox-style");
     }
-    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+    if (LibvirtKinds::isVm(kind)) {
         return QStringLiteral("Virtual machine");
     }
     return QStringLiteral("Workload");
@@ -27,8 +28,11 @@ QString providerLabel(const QString &kind)
     if (kind == QLatin1String("INTEGRATED_CONTAINER")) {
         return QStringLiteral("Distrobox");
     }
-    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+    if (LibvirtKinds::isSession(kind)) {
         return QStringLiteral("libvirt (session)");
+    }
+    if (LibvirtKinds::isSystem(kind)) {
+        return QStringLiteral("libvirt (system)");
     }
     return kind.isEmpty() ? QStringLiteral("Unknown") : kind;
 }
@@ -42,7 +46,7 @@ QString isolationOf(const QJsonObject &item)
         return reported;
     }
     const QString kind = item.value(QStringLiteral("kind")).toString();
-    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+    if (LibvirtKinds::isVm(kind)) {
         return QStringLiteral("separate");
     }
     if (kind == QLatin1String("ROOTLESS_PODMAN")) {

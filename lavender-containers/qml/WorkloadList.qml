@@ -63,6 +63,7 @@ ListView {
         onConfirmingChanged: if (confirming !== "") list.positionViewAtIndex(index, ListView.Contain)
         required property string feedback
         required property string kind
+        readonly property bool isVm: kind === "LIBVIRT_QEMU_SESSION" || kind === "LIBVIRT_QEMU_SYSTEM"
         required property string instanceId
 
         width: list.width
@@ -109,7 +110,8 @@ ListView {
                 objectName: "idLabel"
                 width: parent.width
                 wrapMode: Text.WrapAnywhere
-                text: row.kind === "LIBVIRT_QEMU_SESSION" ? "VM ID " + row.instanceId : "Container " + row.instanceId.substring(0, 12)
+                text: row.kind === "LIBVIRT_QEMU_SESSION" ? "VM ID " + row.instanceId
+                    : row.kind === "LIBVIRT_QEMU_SYSTEM" ? "VM ID " + row.instanceId + " (qemu:///system)" : "Container " + row.instanceId.substring(0, 12)
                 color: LavenderPalette.textMuted
                 font.pixelSize: LavenderPalette.fontSizeSmall
             }
@@ -145,8 +147,8 @@ ListView {
                 Button { objectName: "isolationButton"; text: "Isolation"; onClicked: list.isolationRequested(row.workloadId) }
                 Button { objectName: "forceStopButton"; text: "Force stop"; visible: row.canForceStop; onClicked: row.confirming = "force" }
                 Button { objectName: "removeButton"; text: "Remove from list"; onClicked: row.confirming = "remove" }
-                Button { objectName: "deleteButton"; text: "Delete container\u2026"; visible: row.kind !== "LIBVIRT_QEMU_SESSION"; onClicked: row.confirming = "delete" }
-                Button { objectName: "deleteVmButton"; text: "Delete VM\u2026"; visible: row.kind === "LIBVIRT_QEMU_SESSION"; onClicked: row.confirming = "deleteVm" }
+                Button { objectName: "deleteButton"; text: "Delete container\u2026"; visible: !row.isVm; onClicked: row.confirming = "delete" }
+                Button { objectName: "deleteVmButton"; text: "Delete VM\u2026"; visible: row.isVm; onClicked: row.confirming = "deleteVm" }
             }
             // A question: what changes, what we recommend, Cancel on the left and the risky button on the right.
             Column {
@@ -164,7 +166,7 @@ ListView {
                           ? "Delete " + row.name + "? The VM is removed from libvirt and from this list. A running VM must be stopped first. Its disks are kept unless you choose to delete them below."
                           : row.confirming === "force"
                           ? "Force stop cuts the power to " + row.name + " without asking the guest to shut down. Unsaved work in the guest is lost and its disk may need a repair on the next start."
-                          : "Remove " + row.name + " from this list? It is not deleted: " + (row.kind === "LIBVIRT_QEMU_SESSION" ? "the VM and its disks stay where they are" : "the container stays in Podman; use Delete container to remove it") + ". A VM's disks are never deleted from here."
+                          : "Remove " + row.name + " from this list? It is not deleted: " + (row.isVm ? "the VM and its disks stay where they are" : "the container stays in Podman; use Delete container to remove it") + ". A VM's disks are never deleted from here."
                 }
                 Label {
                     objectName: "recommendLabel"

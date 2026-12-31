@@ -77,6 +77,8 @@ private const val UNIX_TYPE_MASK = 0xf000
 private const val UNIX_SOCKET_TYPE = 0xc000
 private const val USAGE = "Usage: rainbow-virtd [--listen SOCKET [--podman-container ID] | (info|managed-container|compartments) [SOCKET] | (start|inspect|stop) [SOCKET] ID | check-inventory | --help]"
 private const val SERVICE_SOCKET = "rainbow-virtd/agent.sock"
+/** The capability query for `qemu:///system`. `libvirt-capabilities` stays the user session's, so neither can answer for the other. */
+internal const val LIBVIRT_CAPABILITIES_SYSTEM = "libvirt-capabilities-system"
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 private val json = Json { encodeDefaults = true }
 
@@ -108,8 +110,8 @@ fun main(args: Array<String>) {
         println("Use image-trust IMAGE to show what your container signature policy requires before an image is fetched.")
         println("Use docker-context install [NAME] to add a Docker context for your rootless Podman socket; use podman-socket status|enable for its user unit.")
         println("Use docker-compat to report Docker-compatible sockets and who serves each; use compose-projects to group Compose containers by project.")
-        println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
-        println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
+        println("Use vm-define SPEC.json to create the disks and define a stopped VM on the spec's libvirt connection (session by default, qemu:///system with the spec's \"connection\":\"SYSTEM\", using your own libvirt authorization); enroll it afterwards with the matching backend.")
+        println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices the user session can run, and whether each is native (KVM) or emulated; $LIBVIRT_CAPABILITIES_SYSTEM [SOCKET] asks qemu:///system instead.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
         println("Use compartment-vm-config [SOCKET] ID INSTANCE for the persistent VM configuration summary.")
         println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
@@ -245,8 +247,10 @@ fun main(args: Array<String>) {
                 val runtime = inventoryEditingUser()
                 val id = args[1].also(::validateCompartmentId)
                 // The enrolled kind says which libvirt connection the VM is on; a UUID alone never picks one.
+                // Never guessed: an ID that is not an enrolled VM is refused rather than assumed to be a session VM.
                 val enrolledBackend = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
-                    .firstOrNull { it.id == id }?.runtime?.backend?.takeIf { it.isLibvirt } ?: CompartmentBackend.LIBVIRT_QEMU_SESSION
+                    .firstOrNull { it.id == id }?.runtime?.backend?.takeIf { it.isLibvirt }
+                    ?: throw IllegalArgumentException("No enrolled VM with ID $id")
                 val expected = CompartmentRuntime(enrolledBackend, args[2])
                 val dataHome = System.getenv("XDG_DATA_HOME")?.takeIf { it.startsWith("/") } ?: (System.getProperty("user.home") + "/.local/share")
                 val reply = VmDeleter(
@@ -657,23 +661,30 @@ fun main(args: Array<String>) {
                 val specPath = Path.of(args[1])
                 require(Files.isRegularFile(specPath) && Files.size(specPath) <= 64 * 1024) { "Use a VM spec file of at most 64 KiB" }
                 val spec = json.decodeFromString(VmSpec.serializer(), Files.readString(specPath))
+                // The spec names its connection and nothing else decides it: session and system are separate managers
+                // and separate probes, so a system request can only be defined on, or refused by, qemu:///system.
                 val reply = VmProvisioner(
                     RealDiskFiles,
-                    LibvirtSessionDomainManager(),
+                    LibvirtDomainManager(spec.connection),
                     runCommand = { command -> runProvider(command, null, seconds = 600, maxBytes = 4096).exitCode == 0 },
-                ).define(spec, probeHostCapabilities(), probeLibvirtSession())
+                ).define(spec, probeHostCapabilities(), probeLibvirt(spec.connection))
                 println(json.encodeToString(VmDefineReply.serializer(), reply))
                 if (reply !is VmDefineReply.Defined) exitProcess(2)
             }
-            "libvirt-capabilities" -> {
-                require(args.size <= 2) { "Usage: rainbow-virtd libvirt-capabilities [SOCKET]" }
+            "libvirt-capabilities", LIBVIRT_CAPABILITIES_SYSTEM -> {
+                require(args.size <= 2) { "Usage: rainbow-virtd ${args[0]} [SOCKET]" }
+                val expected = if (args[0] == LIBVIRT_CAPABILITIES_SYSTEM) LibvirtConnection.SYSTEM else LibvirtConnection.SESSION
                 val runtime = currentUserRuntime()
                 val socket = args.getOrNull(1)?.let { Path.of(it) } ?: runtime.path.resolve(SERVICE_SOCKET)
-                val record = exchange(runtime, socket, "libvirt-capabilities", 25_000_000_000L)
+                val record = exchange(runtime, socket, args[0], 25_000_000_000L)
                 val reply = try {
                     json.decodeFromString(LibvirtCapabilityReply.serializer(), record)
                 } catch (error: kotlinx.serialization.SerializationException) {
                     throw UnconfirmedAgentReply("The container service returned an invalid libvirt capability reply", error)
+                }
+                // A report for the other connection is never relayed as this one's.
+                if (reply is LibvirtCapabilityReply.Report && reply.report.connection != expected) {
+                    throw UnconfirmedAgentReply("The service answered for ${reply.report.connection.uri}, not ${expected.uri}")
                 }
                 println(json.encodeToString(LibvirtCapabilityReply.serializer(), reply))
                 if (reply is LibvirtCapabilityReply.Unavailable) exitProcess(2)
@@ -925,7 +936,7 @@ private fun encodeCompartmentInventory(compartments: List<Compartment>): String 
     return record
 }
 
-private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
+internal fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
     CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(runtime.instanceId)
     CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(runtime.instanceId)
     CompartmentBackend.LIBVIRT_QEMU_SYSTEM -> LibvirtQemuSession(runtime.instanceId, LibvirtConnection.SYSTEM)
@@ -1247,13 +1258,16 @@ private fun servePeer(
                     collectResourceObservations(observeCurrentCgroup()),
                 )
                 "managed-container" -> json.encodeToString(ManagedContainer.serializer(), ManagedContainer(backend?.allowedId))
-                "libvirt-capabilities" -> {
+                // Two commands, two connections: "libvirt-capabilities" is the user session, exactly as before, and the
+                // system daemon has its own name, so one can never answer for the other.
+                "libvirt-capabilities", LIBVIRT_CAPABILITIES_SYSTEM -> {
+                    val connection = if (command == LIBVIRT_CAPABILITIES_SYSTEM) LibvirtConnection.SYSTEM else LibvirtConnection.SESSION
                     // Share the preview slots so capability queries cannot starve lifecycle requests.
                     val allowed = previewSlots.tryAcquire()
                     try {
                         json.encodeToString(
                             LibvirtCapabilityReply.serializer(),
-                            if (allowed) probeLibvirtSession() else LibvirtCapabilityReply.Unavailable("The service is busy with VM queries. Try again shortly."),
+                            if (allowed) probeLibvirt(connection) else LibvirtCapabilityReply.Unavailable("The service is busy with VM queries. Try again shortly."),
                         )
                     } finally {
                         if (allowed) previewSlots.release()
@@ -1469,7 +1483,7 @@ private fun desktopCommand(
             val dir = System.getenv("XDG_RUNTIME_DIR")?.let { Path.of(it, "rainbow-virtd", "specs") }
                 ?: return desktopError("No user runtime directory")
             val text = readStagedSpec(dir, args[1]) ?: return desktopError("No staged spec named ${args[1]}")
-            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text, libvirt = { if (args[0] == "vm") probeLibvirtSession() else null }) { probeHostCapabilities() })
+            desktopJson.encodeToString(DesktopValidateReply.serializer(), validateSpec(args[0], text, libvirt = { connection -> if (args[0] == "vm") probeLibvirt(connection) else null }) { probeHostCapabilities() })
         }
         DesktopOperation.SYSTEM_VM, DesktopOperation.ROOTFUL_CONTAINER -> desktopError("Not supported by this daemon")
     }
@@ -1483,7 +1497,7 @@ private fun <T> forSelectedVm(
 ): T {
     val fields = arguments.split(' ', limit = 3)
     val (compartment, backend) = bindings[fields[0]] ?: return unavailable("Unknown compartment ID")
-    val vm = backend as? LibvirtQemuSession ?: return unavailable("A session VM is required")
+    val vm = backend as? LibvirtQemuSession ?: return unavailable("A VM is required")
     if (compartment.runtime.instanceId != fields.getOrNull(1)) {
         return unavailable("The selected VM differs from the enrolled UUID. Refresh the compartment list.")
     }

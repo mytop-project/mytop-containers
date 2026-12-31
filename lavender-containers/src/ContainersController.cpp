@@ -1,4 +1,5 @@
 #include "ContainersController.h"
+#include "LibvirtKinds.h"
 #include "RainbowEnvironmentPlan.h"
 
 #include <QClipboard>
@@ -189,7 +190,8 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
 
 QVariantList ContainersController::panelsFor(const QString &kind, const QString &mode) const
 {
-    const QString provider = kind == QLatin1String("LIBVIRT_QEMU_SESSION") ? QStringLiteral("libvirt-session")
+    const QString provider = LibvirtKinds::isSession(kind) ? QStringLiteral("libvirt-session")
+                           : LibvirtKinds::isSystem(kind) ? QStringLiteral("libvirt-system")
                            : kind == QLatin1String("INTEGRATED_CONTAINER") ? QStringLiteral("distrobox")
                            : QStringLiteral("podman-user");
     const RainbowPlan::Contract &contract = RainbowPlan::Contract::builtin();
@@ -780,7 +782,7 @@ void ContainersController::perform(const QString &id, const QString &action)
         return;
     }
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
-    const bool isVm = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION");
+    const bool isVm = LibvirtKinds::isVm(item.value(QStringLiteral("kind")).toString());
     m_shutdowns.remove(id);
     static const QHash<QString, QString> progressive = {
         {QStringLiteral("start"), QStringLiteral("Starting")},
@@ -942,7 +944,7 @@ void ContainersController::loadVmConfiguration(const QString &id)
     Q_EMIT vmConfigurationChanged();
     const QJsonObject item = m_model.workload(id);
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
-    if (item.value(QStringLiteral("kind")).toString() != QLatin1String("LIBVIRT_QEMU_SESSION")
+    if (!LibvirtKinds::isVm(item.value(QStringLiteral("kind")).toString())
         || !QRegularExpression(QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")).match(instance).hasMatch()) return;
 
     // Read the persistent libvirt definition for this enrolled instance, not live utilization.
@@ -1378,15 +1380,22 @@ void ContainersController::createVm(const QString &name, const QString &specJson
     if (m_creating) {
         return;
     }
+    // The spec's own connection decides the backend for define, discovery and enrollment alike. An unknown connection
+    // is refused here; it is never read as the session.
+    const QString backend = LibvirtKinds::kindForConnection(QJsonDocument::fromJson(specJson.toUtf8()).object().value(QStringLiteral("connection")).toString());
+    if (backend.isEmpty()) {
+        setResult(QStringLiteral("%1 was not defined: the request names a libvirt connection this page does not know. Nothing was created.").arg(name), true);
+        return;
+    }
     m_creating = true;
     Q_EMIT creatingChanged();
     m_lastSpec = specJson;
-    m_creation = QVariantMap{{QStringLiteral("kind"), QStringLiteral("vm")}, {QStringLiteral("name"), name}, {QStringLiteral("id"), compartmentIdFor(name)},
+    m_creation = QVariantMap{{QStringLiteral("kind"), QStringLiteral("vm")}, {QStringLiteral("backend"), backend}, {QStringLiteral("name"), name}, {QStringLiteral("id"), compartmentIdFor(name)},
                              {QStringLiteral("uuid"), QString()}, {QStringLiteral("define"), QStringLiteral("pending")}, {QStringLiteral("enroll"), QStringLiteral("pending")},
                              {QStringLiteral("inventory"), QStringLiteral("pending")}, {QStringLiteral("retryable"), false}, {QStringLiteral("disks"), QStringList()}};
     Q_EMIT creationChanged();
     setResult(QStringLiteral("Checking %1…").arg(name), false);
-    startValidation(QStringLiteral("vm"), name, specJson, [this, name](bool ok) {
+    startValidation(QStringLiteral("vm"), name, specJson, [this, name, backend](bool ok) {
         if (!ok) {
             const QStringList problems = m_validation.value(QStringLiteral("problems")).toStringList();
             updateCreation({{QStringLiteral("define"), QStringLiteral("refused")}});
@@ -1425,14 +1434,19 @@ void ContainersController::createVm(const QString &name, const QString &specJson
                 return;
             }
         }
-        runAgent({QStringLiteral("discover"), QStringLiteral("LIBVIRT_QEMU_SESSION")}, [this, name, refuse](const QJsonObject &reply, const QString &, bool ok) {
-            if (ok) {
+        runAgent({QStringLiteral("discover"), backend}, [this, name, refuse, backend](const QJsonObject &reply, const QString &errorText, bool ok) {
+            if (ok && reply.value(QStringLiteral("backend")).toString() == backend) {
                 for (const QJsonValue &value : reply.value(QStringLiteral("workloads")).toArray()) {
                     if (value.toObject().value(QStringLiteral("name")).toString() == name) {
-                        refuse(QStringLiteral("a VM with that name already exists in your libvirt session. This page never redefines an existing VM; choose another name."));
+                        refuse(QStringLiteral("a VM with that name already exists on %1. This page never redefines an existing VM; choose another name.").arg(LibvirtKinds::uri(backend)));
                         return;
                     }
                 }
+            } else if (LibvirtKinds::isSystem(backend)) {
+                // The system connection is opened with your own libvirt authorization. If libvirt will not let you list
+                // it, it will not let you define there either: say so now instead of finding out halfway through.
+                refuse(QStringLiteral("libvirt did not let this user open qemu:///system. %1").arg(errorText.isEmpty() ? QStringLiteral("Check polkit or your libvirt group membership; nothing was created.") : errorText));
+                return;
             }
             startVmDefinition(name);
         });
@@ -1507,7 +1521,16 @@ void ContainersController::enrollAndReload()
     }
     setResult(QStringLiteral("Enrolling %1…").arg(name), false);
     // The daemon checks the VM really runs its own kernel before it will start or resume it.
-    runAgent({QStringLiteral("enroll"), id, name, QStringLiteral("LIBVIRT_QEMU_SESSION"), uuid, QStringLiteral("--require"), QStringLiteral("SEPARATE_KERNEL")}, [this, name, uuid, reload](const QJsonObject &, const QString &errorText, bool ok) {
+    // Enrolled on the connection it was defined on. A pending record saved before system support has no backend: it was
+    // a session VM, and stays one.
+    const QString backend = m_creation.value(QStringLiteral("backend"), QStringLiteral("LIBVIRT_QEMU_SESSION")).toString();
+    if (!LibvirtKinds::isVm(backend)) {
+        setResult(QStringLiteral("%1 is defined (VM ID %2) but cannot be enrolled: its saved record names an unknown libvirt connection. Nothing was changed.").arg(name, uuid), true);
+        m_creating = false;
+        Q_EMIT creatingChanged();
+        return;
+    }
+    runAgent({QStringLiteral("enroll"), id, name, backend, uuid, QStringLiteral("--require"), QStringLiteral("SEPARATE_KERNEL")}, [this, name, uuid, reload](const QJsonObject &, const QString &errorText, bool ok) {
         if (!ok) {
             m_creating = false;
             Q_EMIT creatingChanged();
@@ -1684,7 +1707,7 @@ void ContainersController::unenroll(const QString &id)
     }
     const QString name = item.value(QStringLiteral("name")).toString(id);
     const QString instance = item.value(QStringLiteral("instanceId")).toString();
-    const bool vm = item.value(QStringLiteral("kind")).toString() == QLatin1String("LIBVIRT_QEMU_SESSION");
+    const bool vm = LibvirtKinds::isVm(item.value(QStringLiteral("kind")).toString());
     const QString kept = vm ? QStringLiteral("The VM and its disks were not deleted.") : QStringLiteral("The container was not deleted.");
     setResult(QStringLiteral("Removing %1 from the list…").arg(name), false);
     runAgent({QStringLiteral("unenroll"), id, item.value(QStringLiteral("kind")).toString(), instance}, [this, id, instance, name, kept](const QJsonObject &, const QString &errorText, bool ok) {
@@ -1787,7 +1810,7 @@ void ContainersController::deleteContainer(const QString &id, const QString &typ
     }
     const QString name = item.value(QStringLiteral("name")).toString(id);
     const QString kind = item.value(QStringLiteral("kind")).toString();
-    if (kind == QLatin1String("LIBVIRT_QEMU_SESSION")) {
+    if (LibvirtKinds::isVm(kind)) {
         setResult(QStringLiteral("%1 is a virtual machine. It can be taken out of the list, and its disks are kept; deleting them is not available here.").arg(name), true);
         return;
     }
@@ -1833,7 +1856,7 @@ void ContainersController::deleteVm(const QString &id, bool deleteDisks, const Q
         return;
     }
     const QString name = item.value(QStringLiteral("name")).toString(id);
-    if (item.value(QStringLiteral("kind")).toString() != QLatin1String("LIBVIRT_QEMU_SESSION")) {
+    if (!LibvirtKinds::isVm(item.value(QStringLiteral("kind")).toString())) {
         setResult(QStringLiteral("Couldn't delete %1: it is not a virtual machine.").arg(name), true);
         return;
     }
@@ -1881,12 +1904,15 @@ void ContainersController::deleteVm(const QString &id, bool deleteDisks, const Q
     });
 }
 
-bool ContainersController::listed(const QString &instance) const
+bool ContainersController::listed(const QString &instance, const QString &kind) const
 {
-    // Integrated containers and ordinary Podman entries can refer to the same runtime.
+    // Integrated containers and ordinary Podman entries can refer to the same runtime. A libvirt domain is its UUID on its
+    // own connection: the same UUID on the session and on the system daemon are two different VMs, never one listing.
+    const auto family = [](const QString &k) { return LibvirtKinds::isVm(k) ? k : QStringLiteral("PODMAN"); };
     for (int row = 0; row < m_model.count(); ++row) {
-        if (m_model.data(m_model.index(row), WorkloadModel::InstanceIdRole).toString() == instance)
-            return true;
+        const QModelIndex index = m_model.index(row);
+        if (m_model.data(index, WorkloadModel::InstanceIdRole).toString() != instance) continue;
+        if (kind.isEmpty() || family(m_model.data(index, WorkloadModel::KindRole).toString()) == family(kind)) return true;
     }
     return false;
 }
@@ -1905,14 +1931,16 @@ void ContainersController::discoverExisting(const QString &backend)
         return;
     m_backend = backend;
     const bool podman = backend == "ROOTLESS_PODMAN";
-    if (!podman && backend != "LIBVIRT_QEMU_SESSION") {
-        showEnrollment("error", QStringLiteral("Unsupported provider. Choose rootless Podman or a libvirt user session."));
+    if (!podman && !LibvirtKinds::isVm(backend)) {
+        showEnrollment("error", QStringLiteral("Unsupported provider. Choose rootless Podman, a libvirt user session or the libvirt system connection."));
         return;
     }
     showEnrollment("loading", QStringLiteral("Looking for existing environments…"));
     runAgent({"discover", backend}, [this, backend, podman](const QJsonObject &reply, const QString &error, bool ok) {
         if (!ok) {
-            showEnrollment("error", QStringLiteral("Discovery failed. ") + (error.isEmpty() ? QStringLiteral("Check provider availability and access.") : error));
+            // Denied access is reported as denied access; the system connection is never swapped for the session one.
+            showEnrollment("error", QStringLiteral("Discovery failed. ") + (error.isEmpty() ? QStringLiteral("Check provider availability and access.") : error)
+                                        + (LibvirtKinds::isSystem(backend) ? QStringLiteral(" Nothing was listed from the user session instead.") : QString()));
             return;
         }
         if (reply.value("backend").toString() != backend || !reply.value("workloads").isArray()) {
@@ -1931,7 +1959,7 @@ void ContainersController::discoverExisting(const QString &backend)
                 showEnrollment("error", QStringLiteral("The provider returned an invalid environment."));
                 return;
             }
-            if (!item.value("enrolledCompartmentId").toString().isEmpty() || listed(instance) || seen.contains(instance))
+            if (!item.value("enrolledCompartmentId").toString().isEmpty() || listed(instance, podman ? QStringLiteral("ROOTLESS_PODMAN") : backend) || seen.contains(instance))
                 continue;
             seen.insert(instance);
             const auto base = compartmentIdFor(name);
@@ -1960,7 +1988,7 @@ void ContainersController::enrollExisting(const QString &instance)
         if (item.value("instance").toString() != instance)
             continue;
         const auto id = item.value("id").toString();
-        if (listed(instance) || !m_model.workload(id).isEmpty()) {
+        if (listed(instance, item.value("backend").toString()) || !m_model.workload(id).isEmpty()) {
             showEnrollment("error", QStringLiteral("The inventory changed. Search again before enrolling."));
             return;
         }

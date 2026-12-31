@@ -207,6 +207,8 @@ std::optional<Contract> Contract::load(const QString &directory, QString *error)
         for (auto it = needs.begin(); it != needs.end(); ++it) p.needsEvidence.insert(it.key(), strings(it.value()));
         const QJsonObject warn = o.value(QStringLiteral("warnWithout")).toObject();
         for (auto it = warn.begin(); it != warn.end(); ++it) p.warnWithout.insert(it.key(), it.value().toString());
+        const QJsonObject refuses = o.value(QStringLiteral("refuses")).toObject();
+        for (auto it = refuses.begin(); it != refuses.end(); ++it) p.refuses.insert(it.key(), it.value().toString());
         c.m_providers.append(p);
     }
     for (const QJsonValue &v : part("os")) {

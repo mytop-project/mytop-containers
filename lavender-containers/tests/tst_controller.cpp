@@ -40,6 +40,7 @@ private:
         qputenv("LAVENDER_TEST_DELETE_REFUSE", (rig.dir.path() + QStringLiteral("/delete-refuse")).toUtf8());
         qputenv("LAVENDER_TEST_DISCOVER", (rig.dir.path() + QStringLiteral("/discover.json")).toUtf8());
         qputenv("LAVENDER_TEST_UNENROLL_FAIL", (rig.dir.path() + QStringLiteral("/unenroll-fail")).toUtf8());
+        qputenv("LAVENDER_TEST_DISCOVER_DENY", (rig.dir.path() + QStringLiteral("/discover-deny")).toUtf8());
         qputenv("XDG_STATE_HOME", rig.state.path().toUtf8());
         rig.script = rig.dir.path() + QStringLiteral("/agent.sh");
         QFile file(rig.script);
@@ -49,7 +50,8 @@ private:
 echo "$@" >> "$LAVENDER_TEST_LOG"
 case "$1" in
 discover)
-  if [ -f "$LAVENDER_TEST_DISCOVER" ]; then cat "$LAVENDER_TEST_DISCOVER"; else echo '{"backend":"LIBVIRT_QEMU_SESSION","workloads":[],"truncated":false}'; fi ;;
+  if [ -f "$LAVENDER_TEST_DISCOVER_DENY" ] && [ "$2" = "LIBVIRT_QEMU_SYSTEM" ]; then echo 'Authorization failed: access denied by polkit' >&2; exit 2; fi
+  if [ -f "$LAVENDER_TEST_DISCOVER" ]; then cat "$LAVENDER_TEST_DISCOVER"; else echo "{\"backend\":\"${2:-LIBVIRT_QEMU_SESSION}\",\"workloads\":[],\"truncated\":false}"; fi ;;
 unenroll)
   if [ -f "$LAVENDER_TEST_UNENROLL_FAIL" ]; then echo 'No such enrolled workload' >&2; exit 2; fi
   echo '{}' ;;
@@ -666,6 +668,104 @@ private Q_SLOTS:
         QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("refused"));
         QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
         QVERIFY(controller.lastResultIsError());
+    }
+
+    void aSystemVmIsCheckedDefinedAndEnrolledOnTheSystemConnectionOnly()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
+        QCOMPARE(controller.creation().value(QStringLiteral("backend")).toString(), QStringLiteral("LIBVIRT_QEMU_SYSTEM"));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 1);
+        for (const QString &line : loggedLines(rig)) {
+            QVERIFY2(!line.contains(QStringLiteral("SESSION")), qPrintable(line));
+            if (line.startsWith(QStringLiteral("discover "))) {
+                QVERIFY2(line == QStringLiteral("discover LIBVIRT_QEMU_SYSTEM"), qPrintable(line));
+            }
+            if (line.startsWith(QStringLiteral("enroll "))) {
+                QVERIFY2(line.endsWith(QStringLiteral(" LIBVIRT_QEMU_SYSTEM ") + Uuid() + QStringLiteral(" --require SEPARATE_KERNEL")), qPrintable(line));
+            }
+        }
+    }
+
+    void aDeniedSystemConnectionRefusesBeforeDefiningAndNeverFallsBackToTheSession()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        QFile(rig.dir.path() + QStringLiteral("/discover-deny")).open(QIODevice::WriteOnly);
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResultIsError());
+        QVERIFY2(controller.lastResult().contains(QStringLiteral("qemu:///system")), qPrintable(controller.lastResult()));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 0);
+        for (const QString &line : loggedLines(rig)) {
+            QVERIFY2(!line.contains(QStringLiteral("SESSION")), qPrintable(line));
+        }
+    }
+
+    void anUnknownConnectionIsRefusedAndCreatesNothing()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"ELSEWHERE"})"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QVERIFY(controller.lastResultIsError());
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
+        QCOMPARE(callsTo(rig, QStringLiteral("enroll")), 0);
+    }
+
+    void aFailedSystemEnrollmentIsRetriedOnTheSystemConnectionAfterReopening()
+    {
+        VmRig rig;
+        prepareVmRig(rig);
+        qputenv("XDG_RUNTIME_DIR", rig.dir.path().toUtf8());
+        QFile(rig.failFlag).open(QIODevice::WriteOnly);
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.setAgentCommand(rig.script);
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("failed"));
+        {
+            ContainersController reopened;
+            QCOMPARE(reopened.creation().value(QStringLiteral("backend")).toString(), QStringLiteral("LIBVIRT_QEMU_SYSTEM"));
+        }
+        QFile::remove(rig.failFlag);
+        daemon.enroll(QStringLiteral("vm1"), Uuid());
+        controller.retryEnrollment();
+        QVERIFY(waitFor([&] { return !controller.creating(); }));
+        QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
+        QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 1);
+        int enrolls = 0;
+        for (const QString &line : loggedLines(rig)) {
+            if (line.startsWith(QStringLiteral("enroll "))) {
+                ++enrolls;
+                QVERIFY2(line.contains(QStringLiteral(" LIBVIRT_QEMU_SYSTEM ")) && !line.contains(QStringLiteral("SESSION")), qPrintable(line));
+            }
+        }
+        QCOMPARE(enrolls, 2);
     }
 
     void theSameVmIdShowsInTheListAfterReopening()

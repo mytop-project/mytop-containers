@@ -62,6 +62,7 @@ QJsonObject alwaysGrants;
 QMap<QString, bool> limits;
 QMap<QString, QStringList> needsEvidence;
 QMap<QString, QString> warnWithout;
+QMap<QString, QString> refuses;
 QStringList supported(const QString &key) const;
 }
 struct ImageEntry {

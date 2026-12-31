@@ -270,7 +270,9 @@ private:
     void handleEvents(const QJsonArray &events);
     static QString stagingDirectory();
 
-    bool listed(const QString &instance) const;
+    /// Whether this runtime is already in the list. A kind makes it exact: a libvirt UUID on the session and the same UUID
+    /// on the system daemon are different VMs. An empty kind matches any entry with that instance ID.
+    bool listed(const QString &instance, const QString &kind = QString()) const;
     void showEnrollment(const QString &stage, const QString &message, const QVariantList &choices = {});
     QVariantMap m_enrollment;
     QString m_backend;

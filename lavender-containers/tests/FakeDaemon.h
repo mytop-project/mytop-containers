@@ -47,6 +47,9 @@ public:
     bool arm64HasSpice = true;
     bool x86HasTpm = true;
     bool x86HasUefi = true;
+    // The system connection: "AVAILABLE" answers libvirt-capabilities-system with a SYSTEM report; anything else is refused with systemDenied.
+    QString systemStatus = QStringLiteral("UNREACHABLE");
+    QString systemDenied = QStringLiteral("Authorization failed: access denied by policy");
     bool domainCapabilitiesKnown = true;
     /// What reload-inventory lists as enrolled: {id, runtime:{instanceId}} objects.
     QJsonArray enrolled;

@@ -183,6 +183,15 @@ Planner::Evaluation Planner::evaluate(const ProviderDescriptor &p, const QMap<QS
         for (const QJsonValue &v : p.alwaysGrants.value(QStringLiteral("devices")).toArray()) l.append(v.toString());
         return l;
     }();
+    // A provider can refuse an answer for a reason of its own (the contract's "refuses"): the reason is the message, the
+    // answer is never changed or dropped, and the provider simply does not fit until the person changes it.
+    const auto refusal = [&](const QString &key, const QString &value, const QString &field) {
+        const QString code = p.refuses.value(key + QLatin1Char(':') + value);
+        if (code.isEmpty()) return false;
+        e.reasons.append(m_contract.message(code, {p.name}, field));
+        e.failingKeys.append(key);
+        return true;
+    };
     for (const QString &key : requirementKeys) {
         if (!reqs.contains(key)) continue;
         const Question *q = m_contract.questionForKey(key);
@@ -192,6 +201,7 @@ Planner::Evaluation Planner::evaluate(const ProviderDescriptor &p, const QMap<QS
             QStringList asked;
             for (const QJsonValue &v : value.toArray()) asked.append(v.toString());
             for (const QString &item : asked) {
+                if (refusal(key, item, q->id)) continue;
                 if (supported.contains(item) || alwaysDevices.contains(item)) continue;
                 e.reasons.append(m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {p.name, needText(key, item)}, q->id));
                 e.failingKeys.append(key);
@@ -203,7 +213,9 @@ Planner::Evaluation Planner::evaluate(const ProviderDescriptor &p, const QMap<QS
         } else {
             const QString v = value.toString();
             const QString always = p.alwaysGrants.value(key).toString();
-            if (supported.contains(v)) {
+            if (refusal(key, v, q ? q->id : key)) {
+                // Refused with its own reason, which is said instead of a generic "cannot".
+            } else if (supported.contains(v)) {
                 // Fine as asked.
             } else if (q && q->ordered && !always.isEmpty() && q->rank(always) >= q->rank(v)) {
                 // It works, but only by granting more than was asked; never silently.
@@ -610,6 +622,29 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
     if (plan.create == QLatin1String("vm")) {
+        // The provider decides the libvirt connection, and the request says so: a system request that did not name its
+        // connection would be defined in the user's session instead, which is a different trust level.
+        const bool system = plan.provider == QLatin1String("libvirt-system");
+        // A plan that is ready never reaches here with what the system connection refuses: the plan itself says so, before
+        // Create, and keeps the answers. This is the last guard for a plan edited by hand, with the same reason, so a request
+        // the service would reject is never built and nothing is dropped to make it pass.
+        if (system) {
+            const ProviderDescriptor *descriptor = m_contract.provider(plan.provider);
+            for (const QString &asked : QStringList{QStringLiteral("files:") + files, QStringLiteral("devices:sound")}) {
+                const bool isFiles = asked.startsWith(QLatin1String("files:"));
+                if (!isFiles && !devices.contains(QStringLiteral("sound"))) continue;
+                const QString code = descriptor ? descriptor->refuses.value(asked) : QString();
+                if (code.isEmpty()) continue;
+                *error = m_contract.message(code, {descriptor->name}).text;
+                return {};
+            }
+        }
+        if (devices.contains(QStringLiteral("sound"))) {
+            if (input.runtimeDir.isEmpty()) {
+                *error = tr("Sound was asked for, but this desktop's sound runtime folder (XDG_RUNTIME_DIR) is not known, so the VM cannot be connected to it. Turn sound off or start the desktop session normally.");
+                return {};
+            }
+        }
         const bool windows = os == QLatin1String("windows");
         bool emulated = false;
         for (const ValidationResult &w : plan.warnings) if (w.code == QLatin1String("PLAN_SLOW_EMULATION")) emulated = true;
@@ -633,6 +668,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("BRIDGE") : QStringLiteral("USER")},
             {QStringLiteral("disks"), disks},
         };
+        if (system) spec.insert(QStringLiteral("connection"), QStringLiteral("SYSTEM"));
         if (network == QLatin1String("host")) spec.insert(QStringLiteral("bridge"), input.bridge);
         // The whole home folder is only an access level here: the service resolves the real directory of the user it runs as, so
         // no path of this computer is ever written into the request.
@@ -646,7 +682,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                                           {QStringLiteral("readOnly"), files == QLatin1String("chosen-read") || f.readOnly}});
             if (!shares.isEmpty()) spec.insert(QStringLiteral("shares"), shares);
         }
-        if (devices.contains(QStringLiteral("sound")) && !input.runtimeDir.isEmpty()) spec.insert(QStringLiteral("pipewireRuntimeDir"), input.runtimeDir);
+        if (devices.contains(QStringLiteral("sound"))) spec.insert(QStringLiteral("pipewireRuntimeDir"), input.runtimeDir);
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
     *error = tr("No create operation is known for %1.").arg(plan.create);

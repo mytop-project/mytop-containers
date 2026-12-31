@@ -4,6 +4,7 @@ import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.GuestArchCapability
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.GuestArch
 import dev.droidtop.shared.containers.engine.VmAcceleration
 import dev.droidtop.shared.containers.engine.VmBus
@@ -52,7 +53,7 @@ private fun render(node: Node, depth: Int, out: StringBuilder) {
 
 private const val QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
-/** Renders libvirt domain XML for a `qemu:///session` guest. Pure: it reads nothing from the host. */
+/** Renders libvirt domain XML for a guest on [VmSpec.connection]. Pure: it reads nothing from the host. */
 internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): String {
     // Home access names no path; the agent must have turned it into the home share first. Never emit a domain that
     // quietly lacks the folder the person asked for.
@@ -267,16 +268,29 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
     return buildString { render(root, 0, this) }
 }
 
+/**
+ * Why host folders (the home folder included) are refused on `qemu:///system`. The device is rendered with
+ * accessmode='passthrough', which on the root daemon lets guest root create files owned by host root, setuid included.
+ * libvirt's `<idmap>` could narrow that to the desktop user's UID/GID, but its guarantees for the root daemon's
+ * virtiofsd are not established here, and `<readonly/>` for virtiofs needs libvirt 11 and virtiofsd 1.13, which nothing
+ * here verifies. Until both are proven, the share is refused rather than defined with a claim it cannot keep.
+ */
+internal const val SYSTEM_SHARE_REFUSAL =
+    "Shared folders and home access are not offered on qemu:///system: libvirt's root-run virtiofsd would let the guest's root create " +
+        "files owned by host root, and mapping the guest to your own user, or making the share read-only (which needs libvirt 11 and virtiofsd 1.13), " +
+        "cannot be verified here. Use a session VM for shared folders. Nothing was created or changed."
+
 /** The host capabilities [spec] cannot run without. */
 internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = buildSet {
     add(HostCapability.QEMU_SYSTEM)
-    add(HostCapability.LIBVIRT_SESSION)
+    add(if (spec.connection == LibvirtConnection.SYSTEM) HostCapability.LIBVIRT_SYSTEM else HostCapability.LIBVIRT_SESSION)
     if (spec.acceleration == VmAcceleration.KVM) add(HostCapability.KVM_DEVICE)
     if (spec.firmware != VmFirmware.BIOS) add(HostCapability.OVMF_UEFI)
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) add(HostCapability.OVMF_SECURE_BOOT)
     if (spec.tpm) add(HostCapability.SWTPM)
     if (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) add(HostCapability.VIRTIOFS)
-    if (spec.network == VmNetwork.BRIDGE) add(HostCapability.QEMU_BRIDGE_HELPER)
+    // Only a session QEMU needs the setuid bridge helper; the system daemon attaches bridges itself, as root.
+    if (spec.network == VmNetwork.BRIDGE && spec.connection == LibvirtConnection.SESSION) add(HostCapability.QEMU_BRIDGE_HELPER)
     when (spec.display) {
         VmDisplay.SPICE -> add(HostCapability.SPICE)
         VmDisplay.VNC -> add(HostCapability.VNC)
@@ -295,12 +309,14 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
 internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport, guest: GuestArchCapability? = null): List<String> =
     requiredHostCapabilities(spec).sorted().filterNot { it == HostCapability.OVMF_UEFI && guest?.domainCapabilitiesKnown == true }.mapNotNull { capability ->
         val evidence = report.evidence.firstOrNull { it.capability == capability }
-        // LIBVIRT_SESSION is socket-activated, so an unconfirmed session socket is not a blocker on its own.
+        // LIBVIRT_SESSION is socket-activated, so an unconfirmed session socket is not a blocker on its own. The system
+        // socket has no such grace: it is there and reachable, or the request is refused with the probe's reason.
         val acceptable = evidence?.status == CapabilityStatus.AVAILABLE ||
             (capability == HostCapability.LIBVIRT_SESSION && evidence?.status == CapabilityStatus.UNKNOWN)
         if (acceptable) null else "$capability: ${evidence?.detail ?: "not probed"}"
     } + listOfNotNull(
-        spec.bridge?.takeIf { !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
+        SYSTEM_SHARE_REFUSAL.takeIf { spec.connection == LibvirtConnection.SYSTEM && (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) },
+        spec.bridge?.takeIf { spec.connection == LibvirtConnection.SESSION && !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
     )
 
 /** `qemu-img create` arguments for each disk that does not exist yet. */

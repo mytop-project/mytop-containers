@@ -14,14 +14,17 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 private val UUID_PATTERN = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+private const val LIBVIRT_SAID = "libvirt: "
 
 internal sealed interface DomainResult {
     data class Done(val uuid: String) : DomainResult
     data class Failed(val reason: String) : DomainResult
 }
 
-/** Defines and runs domains in one libvirt connection. The only implementation here is the user's session. */
+/** Defines and runs domains in one libvirt connection, the one named by [connection]. */
 internal interface DomainManager {
+    /** The connection every call on this manager goes to. A provisioner refuses a spec meant for another one. */
+    val connection: LibvirtConnection get() = LibvirtConnection.SESSION
     fun define(xml: String): DomainResult
     fun start(uuid: String): DomainResult
     /** Asks the guest to shut down (ACPI or equivalent). */
@@ -70,8 +73,14 @@ internal fun runProvider(
     }
 }
 
-/** Domains in the desktop user's `qemu:///session`. QEMU runs as the user; nothing here reaches `qemu:///system`. */
-internal class LibvirtSessionDomainManager(
+/**
+ * Domains in one libvirt connection. [LibvirtConnection.SESSION] (the default) is the desktop user's own daemon, where
+ * QEMU runs as the user. [LibvirtConnection.SYSTEM] is the root daemon, opened with this user's own libvirt
+ * authorization (polkit or the socket's group): the script is rebound to `qemu:///system` and still checks that the
+ * connection it got is exactly that one. Nothing is run with sudo, and an authorization failure is reported as one.
+ */
+internal class LibvirtDomainManager(
+    override val connection: LibvirtConnection = LibvirtConnection.SESSION,
     private val run: (List<String>, String?) -> ProviderOutput = { command, stdin -> runProvider(command, stdin) },
 ) : DomainManager {
     override fun define(xml: String): DomainResult = call("define", "-", xml)
@@ -82,15 +91,21 @@ internal class LibvirtSessionDomainManager(
     private fun call(operation: String, uuid: String, xml: String?): DomainResult {
         if (operation != "define" && !UUID_PATTERN.matches(uuid)) return DomainResult.Failed("Use a canonical lowercase domain UUID")
         val output = try {
-            run(listOf("/usr/bin/python3", "-I", "-c", DOMAIN_OPERATION, operation, uuid), xml)
+            run(listOf("/usr/bin/python3", "-I", "-c", libvirtScript(DOMAIN_OPERATION, connection), operation, uuid), xml)
         } catch (error: IOException) {
             return DomainResult.Failed(error.message ?: "The libvirt operation failed")
         }
         val printed = output.stdout.trim()
         return when {
-            output.exitCode != 0 -> DomainResult.Failed(
-                "libvirt could not $operation the domain. Check python3-libvirt, the user session daemon and that the name is unused.",
-            )
+            output.exitCode != 0 -> {
+                // libvirt's own words (a virtiofsd or file permission denial, for one) are passed on, bounded and without control characters.
+                val said = output.stdout.lineSequence().firstOrNull { it.startsWith(LIBVIRT_SAID) }
+                    ?.removePrefix(LIBVIRT_SAID)?.filterNot { it.isISOControl() }?.take(300)?.trim()?.takeIf { it.isNotEmpty() }
+                DomainResult.Failed(
+                    "libvirt could not $operation the domain on ${connection.uri}." + (said?.let { " libvirt said: $it." } ?: "") +
+                        " ${libvirtConnectionHint(connection)} Also check that the name is unused.",
+                )
+            }
             // Whatever the provider prints must be the UUID, and for existing domains the same one.
             !UUID_PATTERN.matches(printed) || (operation != "define" && printed != uuid) ->
                 DomainResult.Failed("libvirt did not confirm the domain UUID")
@@ -124,11 +139,20 @@ internal class LibvirtSessionDomainManager(
                     else:
                         raise ValueError("Unsupported operation")
                     print(domain_uuid)
+            except libvirt.libvirtError as error:
+                # Say what libvirt said, so a refused share or file shows its reason; stdout is read only on failure.
+                print("libvirt: " + error.get_error_message().replace("\n", " ")[:300])
+                sys.exit(1)
             finally:
                 connection.close()
         """.trimIndent()
     }
 }
+
+/** A session manager, as the earlier call sites and tests construct it. */
+internal fun LibvirtSessionDomainManager(
+    run: (List<String>, String?) -> ProviderOutput = { command, stdin -> runProvider(command, stdin) },
+): LibvirtDomainManager = LibvirtDomainManager(LibvirtConnection.SESSION, run)
 
 internal interface DiskFiles {
     fun exists(path: String): Boolean
@@ -144,6 +168,19 @@ internal object RealDiskFiles : DiskFiles {
     }
 }
 
+/** Said after a system VM is defined: image folders are the one place libvirt's account must already be able to reach. */
+internal fun systemImageNotes(spec: VmSpec, homeDir: String?): List<String> {
+    if (spec.connection != LibvirtConnection.SYSTEM) return emptyList()
+    val home = homeDir?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return emptyList()
+    val inHome = (spec.disks.map { it.path } + listOfNotNull((spec.provisioning as? VmProvisioning.CloudInit)?.seedIsoPath, (spec.provisioning as? VmProvisioning.Ignition)?.configPath))
+        .filter { it.startsWith("$home/") }
+    if (inHome.isEmpty()) return emptyList()
+    return listOf(
+        "The VM runs as libvirt's QEMU account. If it cannot start because it cannot read ${inHome.first()}, move the image to a folder libvirt can read, " +
+            "such as /var/lib/libvirt/images, or grant that access yourself. This manager changes no permissions.",
+    )
+}
+
 /** Turns a [VmSpec] into a defined, stopped domain, refusing before it creates anything it should not. */
 internal class VmProvisioner(
     private val files: DiskFiles,
@@ -156,9 +193,16 @@ internal class VmProvisioner(
     private val writeSeed: (VmSpec, String) -> String? = { spec, path -> buildHomeSeed(spec, path, runCommand) },
 ) {
     fun define(requested: VmSpec, host: HostCapabilityReport, libvirt: LibvirtCapabilityReply): VmDefineReply {
-        // This provisioner defines in the user session only. A spec for another connection is refused, never defined here.
-        if (requested.connection != LibvirtConnection.SESSION) {
-            return VmDefineReply.Refused(listOf("Creating a VM on ${requested.connection.uri} is not supported yet; nothing was created."))
+        // A provisioner is bound to one connection. A spec for the other one is refused, never defined on this one:
+        // a system request must not land in the user session, nor the reverse.
+        if (requested.connection != manager.connection) {
+            return VmDefineReply.Refused(
+                listOf("This request is for ${requested.connection.uri} but the manager here talks to ${manager.connection.uri}; nothing was created."),
+            )
+        }
+        // The capabilities must come from the same connection the domain will be defined on.
+        (libvirt as? LibvirtCapabilityReply.Report)?.report?.connection?.takeIf { it != requested.connection }?.let {
+            return VmDefineReply.Refused(listOf("The capability report is for ${it.uri}, not ${requested.connection.uri}; nothing was created."))
         }
         val spec = try {
             resolveHomeShare(requested, homeDir())
@@ -201,7 +245,7 @@ internal class VmProvisioner(
             created += seed.seedIsoPath
         }
         return when (val result = manager.define(xml)) {
-            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec))
+            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + systemImageNotes(spec, homeDir()))
             is DomainResult.Failed -> {
                 created.forEach(files::delete)
                 VmDefineReply.Failed(result.reason)

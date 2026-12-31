@@ -84,6 +84,7 @@ struct ProviderDescriptor {
     QMap<QString, bool> limits; // cpu, memory, disk
     QMap<QString, QStringList> needsEvidence; // "key:value" -> evidence ids
     QMap<QString, QString> warnWithout; // evidence id -> warning code
+    QMap<QString, QString> refuses; // "key:value" -> error code: asked for, it is refused outright with that reason
     QStringList supported(const QString &key) const;
 };
 

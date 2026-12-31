@@ -24,13 +24,20 @@ Rectangle {
     readonly property var enrollment: controller ? controller.enrollment : ({})
     readonly property bool firstRun: allowEnrollment && !!controller && controller.connected
                                      && controller.model.count === 0 && !picking
+    /// The picker button for a backend, and the first-run one. The two libvirt connections each have their own.
+    function pickerButton(backend) {
+        return backend === "LIBVIRT_QEMU_SESSION" ? discoverSessionButton : backend === "LIBVIRT_QEMU_SYSTEM" ? discoverSystemButton : discoverPodmanButton
+    }
+    function firstRunButton(backend) {
+        return backend === "LIBVIRT_QEMU_SESSION" ? findFirstSessionButton : backend === "LIBVIRT_QEMU_SYSTEM" ? findFirstSystemButton : findFirstPodmanButton
+    }
     function findEnvironments(backend) {
         picking = true
         controller.discoverExisting(backend)
         // The first-run button disappears; continue keyboard navigation in the picker.
         Qt.callLater(function() {
             if (view.picking)
-                (backend === "LIBVIRT_QEMU_SESSION" ? discoverSessionButton : discoverPodmanButton).forceActiveFocus()
+                view.pickerButton(backend).forceActiveFocus()
         })
     }
     onEnrollmentChanged: if (enrollment.stage === "done") picking = false
@@ -147,6 +154,12 @@ Rectangle {
                 text: "Find virtual machines"
                 onClicked: view.findEnvironments("LIBVIRT_QEMU_SESSION")
             }
+            Button {
+                id: findFirstSystemButton
+                objectName: "findFirstSystem"
+                text: "Find system virtual machines"
+                onClicked: view.findEnvironments("LIBVIRT_QEMU_SYSTEM")
+            }
         }
         Button {
             objectName: "retryConnection"
@@ -166,7 +179,7 @@ Rectangle {
                 if (!view.picking && view.firstRun)
                     Qt.callLater(function() {
                         if (view.firstRun)
-                            (backend === "LIBVIRT_QEMU_SESSION" ? findFirstSessionButton : findFirstPodmanButton).forceActiveFocus()
+                            view.firstRunButton(backend).forceActiveFocus()
                     })
             }
         }
@@ -197,6 +210,12 @@ Rectangle {
                         text: "Libvirt user session"
                         onClicked: view.controller.discoverExisting("LIBVIRT_QEMU_SESSION")
                     }
+                    Button {
+                        id: discoverSystemButton
+                        objectName: "discoverSystem"
+                        text: "Libvirt system connection"
+                        onClicked: view.controller.discoverExisting("LIBVIRT_QEMU_SYSTEM")
+                    }
                 }
                 Label {
                     objectName: "discoveryMessage"
@@ -205,8 +224,9 @@ Rectangle {
                     textFormat: Text.PlainText
                     color: LavenderPalette.textPrimary
                     text: !view.enrollment.backend || view.enrollment.stage === "done"
-                          ? "Choose a provider for this user. System virtual machines are unsupported."
-                          : (view.enrollment.backend === "ROOTLESS_PODMAN" ? "Rootless Podman · shared host kernel" : "Libvirt · qemu:///session")
+                          ? "Choose a provider for this user. The libvirt system connection is opened with your own libvirt authorization; if libvirt refuses, it says so here."
+                          : (view.enrollment.backend === "ROOTLESS_PODMAN" ? "Rootless Podman · shared host kernel"
+                             : view.enrollment.backend === "LIBVIRT_QEMU_SYSTEM" ? "Libvirt · qemu:///system" : "Libvirt · qemu:///session")
                             + "\n" + view.enrollment.message
                 }
                 Button {

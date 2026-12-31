@@ -66,7 +66,8 @@
           "limits": { "type": "object", "required": ["cpu", "memory", "disk"], "additionalProperties": false,
                       "properties": { "cpu": { "type": "boolean" }, "memory": { "type": "boolean" }, "disk": { "type": "boolean" } } },
           "needsEvidence": { "type": "object", "propertyNames": { "pattern": "^[a-z]+:[a-z0-9-]+$" }, "additionalProperties": { "type": "array", "items": { "type": "string" } } },
-          "warnWithout": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^PLAN_[A-Z_]+$" } }
+          "warnWithout": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^PLAN_[A-Z_]+$" } },
+          "refuses": { "type": "object", "propertyNames": { "pattern": "^[a-z]+:[a-z0-9-]+$" }, "additionalProperties": { "type": "string", "pattern": "^PLAN_[A-Z_]+$" } }
         }
       }
     },

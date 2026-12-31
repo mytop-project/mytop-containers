@@ -311,11 +311,32 @@ class DistroboxProviderTest {
         assertEquals(1, distrobox.environments)
         assertEquals(1, list.single { it.id == "podman-user" }.environments)
         assertEquals(ProviderStatus.UNSUPPORTED_HERE, list.single { it.id == "libvirt-system" }.status)
-        // Even when libvirt lets the user open the system connection, the manager cannot create or manage VMs there yet.
+        // A refusal by libvirt's own authorization is reported as such, in libvirt's words.
         val probed = providersReport(BoxHost(withDistrobox), libvirtReady, inventory, providerRun(), systemProbe = {
             dev.droidtop.shared.containers.engine.LibvirtCapabilityReply.Unavailable("Authorization failed")
         })
         assertEquals(ProviderStatus.UNREACHABLE, probed.single { it.id == "libvirt-system" }.status)
+        assertEquals("Authorization failed", probed.single { it.id == "libvirt-system" }.reason)
+        // When libvirt lets the user open the system connection, it is available, and counts only system VMs.
+        val open = providersReport(BoxHost(withDistrobox), libvirtReady, inventory, providerRun(), systemProbe = {
+            dev.droidtop.shared.containers.engine.LibvirtCapabilityReply.Report(
+                dev.droidtop.shared.containers.engine.LibvirtCapabilityReport(
+                    dev.droidtop.shared.containers.engine.LibvirtConnection.SYSTEM, "x86_64", null, emptyList(),
+                ),
+            )
+        })
+        val system = open.single { it.id == "libvirt-system" }
+        assertEquals(ProviderStatus.AVAILABLE, system.status)
+        assertEquals(null, system.reason)
+        // A session report must never be taken as the system connection's answer.
+        val wrong = providersReport(BoxHost(withDistrobox), libvirtReady, inventory, providerRun(), systemProbe = {
+            dev.droidtop.shared.containers.engine.LibvirtCapabilityReply.Report(
+                dev.droidtop.shared.containers.engine.LibvirtCapabilityReport(
+                    dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION, "x86_64", null, emptyList(),
+                ),
+            )
+        })
+        assertEquals(ProviderStatus.UNREACHABLE, wrong.single { it.id == "libvirt-system" }.status)
         assertTrue("KVM acceleration" in list.single { it.id == "libvirt-session" }.capabilities)
     }
 

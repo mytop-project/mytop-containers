@@ -65,7 +65,8 @@ Rectangle {
     readonly property bool resourceSupported: known && detail.kind === "ROOTLESS_PODMAN" && (detail.workloadState === "running" || detail.workloadState === "paused")
     readonly property var observation: manager.resourceObservation.id === workloadId && known && manager.resourceObservation.instance === detail.instanceId ? manager.resourceObservation : ({})
     readonly property var resourceReport: observation.report || ({})
-    readonly property bool vmSupported: known && detail.kind === "LIBVIRT_QEMU_SESSION"
+    // Both libvirt kinds are VMs; they stay two kinds, with their own provider words below.
+    readonly property bool vmSupported: known && (detail.kind === "LIBVIRT_QEMU_SESSION" || detail.kind === "LIBVIRT_QEMU_SYSTEM")
     readonly property var configuration: manager.vmConfiguration.id === workloadId && known && manager.vmConfiguration.instance === detail.instanceId ? manager.vmConfiguration : ({})
     readonly property var vmReport: configuration.report || ({})
     function reported(value) { return value !== undefined && value !== null }
@@ -483,7 +484,7 @@ Rectangle {
                             ["Status", page.glyph + " " + page.stateWord],
                             ["Group", page.detail.group.length > 0 ? page.detail.group : "None"],
                             ["Host", "This computer"],
-                            ["Provider", page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Libvirt user session (qemu:///session)" : page.detail.kind === "INTEGRATED_CONTAINER" ? "Rootless Podman, Distrobox-style: integrated with this desktop" : "Rootless Podman"],
+                            ["Provider", page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "Libvirt user session (qemu:///session)" : page.detail.kind === "LIBVIRT_QEMU_SYSTEM" ? "Libvirt system connection (qemu:///system), opened with your own libvirt authorization" : page.detail.kind === "INTEGRATED_CONTAINER" ? "Rootless Podman, Distrobox-style: integrated with this desktop" : "Rootless Podman"],
                             ["Identifier", page.detail.instanceId]
                         ] : []
                         Label {
@@ -570,7 +571,7 @@ Rectangle {
             // Applications this container put in the desktop menu (Distrobox's export).
             ColumnLayout {
                 id: applicationsPane
-                property bool isContainer: page.known && page.detail.kind !== "LIBVIRT_QEMU_SESSION"
+                property bool isContainer: page.known && !page.vmSupported
                 property var apps: isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
                 onVisibleChanged: if (visible) apps = isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
                 Label {
@@ -747,7 +748,7 @@ Rectangle {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: LavenderPalette.textMuted
-                        text: (page.known && page.detail.kind === "LIBVIRT_QEMU_SESSION" ? "The domain XML is" : "The container's create arguments are") + " not available with this version of the environment service."
+                        text: (page.vmSupported ? "The domain XML is" : "The container's create arguments are") + " not available with this version of the environment service."
                     }
                 }
             }

@@ -13,10 +13,13 @@ import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.VmAcceleration
 import dev.droidtop.shared.containers.engine.VmDefineReply
 import dev.droidtop.shared.containers.engine.VmDisk
+import dev.droidtop.shared.containers.engine.VirtiofsShare
 import dev.droidtop.shared.containers.engine.VmFirmware
+import dev.droidtop.shared.containers.engine.VmHomeAccess
 import dev.droidtop.shared.containers.engine.VmSpec
 import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,7 +33,10 @@ private class FakeFiles(val present: MutableSet<String> = mutableSetOf(), val di
     }
 }
 
-private class FakeManager(var result: DomainResult = DomainResult.Done("11111111-2222-3333-4444-555555555555")) : DomainManager {
+private class FakeManager(
+    var result: DomainResult = DomainResult.Done("11111111-2222-3333-4444-555555555555"),
+    override val connection: LibvirtConnection = LibvirtConnection.SESSION,
+) : DomainManager {
     val defined = mutableListOf<String>()
     val calls = mutableListOf<String>()
     override fun define(xml: String): DomainResult {
@@ -59,6 +65,13 @@ class VmProvisionerTest {
         ),
     )
 
+    private val systemLibvirt = LibvirtCapabilityReply.Report(
+        LibvirtCapabilityReport(
+            LibvirtConnection.SYSTEM, "x86_64", null,
+            listOf(GuestArchCapability("x86_64", "/usr/bin/qemu-system-x86_64", listOf("q35", "pc"), "q35", true, true, firmwareAutoselect = true)),
+        ),
+    )
+
     private fun provisioner(files: FakeFiles, manager: FakeManager, ran: MutableList<List<String>>, ok: Boolean = true) =
         VmProvisioner(files, manager, runCommand = { ran += it; ok })
 
@@ -76,15 +89,162 @@ class VmProvisionerTest {
     }
 
     @Test
-    fun aSystemConnectionSpecIsRefusedNeverDefinedInTheUserSession() {
+    fun aSystemSpecIsRefusedByASessionManagerNeverDefinedInTheUserSession() {
         val files = FakeFiles()
         val manager = FakeManager()
         val ran = mutableListOf<List<String>>()
-        val reply = provisioner(files, manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, libvirt)
+        val reply = provisioner(files, manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, systemLibvirt)
         assertTrue(reply is VmDefineReply.Refused)
         assertTrue((reply as VmDefineReply.Refused).reasons.single().contains("qemu:///system"))
         assertTrue(manager.defined.isEmpty())
         assertTrue(ran.isEmpty())
+    }
+
+    @Test
+    fun aSessionSpecIsRefusedBySystemManager() {
+        val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val ran = mutableListOf<List<String>>()
+        val reply = provisioner(FakeFiles(), manager, ran).define(spec, host, libvirt)
+        assertTrue(reply is VmDefineReply.Refused)
+        assertTrue(manager.defined.isEmpty() && ran.isEmpty())
+    }
+
+    @Test
+    fun aSystemSpecIsDefinedOnTheSystemManagerAndOnlyThere() {
+        val files = FakeFiles()
+        val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val ran = mutableListOf<List<String>>()
+        val reply = provisioner(files, manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, systemLibvirt)
+        assertEquals(VmDefineReply.Defined("11111111-2222-3333-4444-555555555555", listOf("/v/box.qcow2")), reply)
+        assertEquals(1, manager.defined.size)
+    }
+
+    @Test
+    fun aSystemSpecIsNotJudgedByTheSessionCapabilityReport() {
+        val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val ran = mutableListOf<List<String>>()
+        val reply = provisioner(FakeFiles(), manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, libvirt)
+        assertTrue((reply as VmDefineReply.Refused).reasons.single().contains("not qemu:///system"))
+        assertTrue(manager.defined.isEmpty() && ran.isEmpty())
+    }
+
+    @Test
+    fun aDeniedSystemConnectionRefusesWithLibvirtsReasonAndCreatesNothing() {
+        val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val ran = mutableListOf<List<String>>()
+        val denied = LibvirtCapabilityReply.Unavailable("authentication failed: access denied by polkit")
+        val reply = provisioner(FakeFiles(), manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, denied)
+        assertEquals(listOf("libvirt: authentication failed: access denied by polkit"), (reply as VmDefineReply.Refused).reasons)
+        assertTrue(manager.defined.isEmpty() && ran.isEmpty())
+    }
+
+    @Test
+    fun systemHostRequirementIsTheSystemSocketNotTheSessionOne() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
+        assertTrue(HostCapability.LIBVIRT_SYSTEM in requiredHostCapabilities(system))
+        assertTrue(HostCapability.LIBVIRT_SESSION !in requiredHostCapabilities(system))
+        assertTrue(HostCapability.LIBVIRT_SESSION in requiredHostCapabilities(spec))
+        val noSocket = HostCapabilityReport(host.evidence.map {
+            if (it.capability == HostCapability.LIBVIRT_SYSTEM) it.copy(status = CapabilityStatus.UNAVAILABLE, detail = "socket not reachable by this user") else it
+        })
+        assertEquals(listOf("LIBVIRT_SYSTEM: socket not reachable by this user"), unmetHostRequirements(system, noSocket))
+        // The session socket being absent says nothing about a system request.
+        val noSession = HostCapabilityReport(host.evidence.map {
+            if (it.capability == HostCapability.LIBVIRT_SESSION) it.copy(status = CapabilityStatus.UNAVAILABLE, detail = "none") else it
+        })
+        assertTrue(unmetHostRequirements(system, noSession).isEmpty())
+    }
+
+    @Test
+    fun aSystemVmRefusesHomeAndSharesBecausePassthroughWouldExposeHostRootAuthority() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
+        fun define(requested: VmSpec, manager: FakeManager): VmDefineReply =
+            VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv", "/home/u")), manager, runCommand = { true }, homeDir = { "/home/u" })
+                .define(requested, host, systemLibvirt)
+
+        val requests = listOf(
+            system.copy(home = VmHomeAccess.READ_ONLY),
+            system.copy(home = VmHomeAccess.READ_WRITE),
+            system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))),
+            system.copy(shares = listOf(VirtiofsShare("/srv", "srv"))),
+        )
+        for (request in requests) {
+            val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+            val reply = define(request, manager)
+            assertTrue(reply.toString(), reply is VmDefineReply.Refused)
+            assertTrue((reply as VmDefineReply.Refused).reasons.contains(SYSTEM_SHARE_REFUSAL))
+            // Nothing is defined, so no virtiofs device with accessmode passthrough ever reaches the root daemon.
+            assertTrue(manager.defined.isEmpty())
+        }
+        // The refusal says why, and never promises read-only or an ID mapping it cannot verify.
+        assertTrue(SYSTEM_SHARE_REFUSAL.contains("host root") && SYSTEM_SHARE_REFUSAL.contains("libvirt 11"))
+        // A system VM without folders is unaffected, and the same shares on a session VM are still defined.
+        assertTrue(define(system, FakeManager(connection = LibvirtConnection.SYSTEM)) is VmDefineReply.Defined)
+        val session = VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv")), FakeManager(), runCommand = { true }, homeDir = { "/home/u" })
+            .define(spec.copy(shares = listOf(VirtiofsShare("/srv", "srv"))), host, libvirt)
+        assertTrue(session.toString(), session is VmDefineReply.Defined)
+    }
+
+    @Test
+    fun aSystemVmCannotBeGivenThePipewireSoundOfTheUserAndSaysWhy() {
+        // Libvirt's QEMU account cannot reach /run/user/UID, so the spec is refused in words rather than defined without sound.
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            spec.copy(connection = LibvirtConnection.SYSTEM, pipewireRuntimeDir = "/run/user/1000")
+        }
+        assertTrue(error.message, error.message!!.contains("PipeWire"))
+    }
+
+    @Test
+    fun aSystemVmWithAnImageInHomeIsToldWhatItNeedsAndNothingIsChanged() {
+        val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+        val inHome = spec.copy(connection = LibvirtConnection.SYSTEM, disks = listOf(VmDisk("/home/u/vms/box.qcow2", createSizeGiB = 5)))
+        val reply = VmProvisioner(FakeFiles(dirs = setOf("/home/u/vms")), manager, runCommand = { true }, homeDir = { "/home/u" })
+            .define(inHome, host, systemLibvirt)
+        val notes = (reply as VmDefineReply.Defined).notes
+        assertTrue(notes.single().contains("/home/u/vms/box.qcow2") && notes.single().contains("changes no permissions"))
+        val elsewhere = VmProvisioner(FakeFiles(), FakeManager(connection = LibvirtConnection.SYSTEM), runCommand = { true }, homeDir = { "/home/u" })
+            .define(spec.copy(connection = LibvirtConnection.SYSTEM), host, systemLibvirt)
+        assertTrue((elsewhere as VmDefineReply.Defined).notes.isEmpty())
+    }
+
+    @Test
+    fun systemManagerRunsTheScriptBoundToTheSystemUriAndNoSudo() {
+        val uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val seen = mutableListOf<List<String>>()
+        val manager = LibvirtDomainManager(LibvirtConnection.SYSTEM) { command, _ ->
+            seen += command
+            ProviderOutput(0, uuid)
+        }
+        assertEquals(DomainResult.Done(uuid), manager.start(uuid))
+        val command = seen.single()
+        assertEquals("/usr/bin/python3", command.first())
+        assertTrue(command.none { it.contains("sudo") || it.contains("pkexec") })
+        val script = command[3]
+        assertTrue(script.contains("libvirt.open(\"qemu:///system\")") && script.contains("connection.getURI() != \"qemu:///system\""))
+        assertTrue(!script.contains("qemu:///session"))
+        // The session manager's script is untouched.
+        val session = mutableListOf<List<String>>()
+        LibvirtSessionDomainManager { command, _ -> session += command; ProviderOutput(0, uuid) }.start(uuid)
+        assertTrue(session.single()[3].contains("libvirt.open(\"qemu:///session\")") && !session.single()[3].contains("qemu:///system"))
+    }
+
+    @Test
+    fun aFailedStartPassesOnWhatLibvirtSaidAndNeverHidesAPermissionDenial() {
+        val manager = LibvirtDomainManager(LibvirtConnection.SYSTEM) { _, _ ->
+            ProviderOutput(1, "libvirt: internal error: virtiofsd failed: /home/u: Permission denied\u0007\n")
+        }
+        val failed = manager.start("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee") as DomainResult.Failed
+        assertTrue(failed.reason, failed.reason.contains("libvirt said: internal error: virtiofsd failed: /home/u: Permission denied."))
+        assertTrue(failed.reason, !failed.reason.contains('\u0007'))
+        assertTrue(failed.reason, failed.reason.contains("qemu:///system"))
+    }
+
+    @Test
+    fun aDeniedSystemOperationSaysItWasTheSystemConnectionAndHowAccessIsGranted() {
+        val manager = LibvirtDomainManager(LibvirtConnection.SYSTEM) { _, _ -> ProviderOutput(1, "") }
+        val failed = manager.define("<domain/>") as DomainResult.Failed
+        assertTrue(failed.reason.contains("qemu:///system") && failed.reason.contains("polkit"))
+        assertTrue(!failed.reason.contains("user session daemon"))
     }
 
     @Test

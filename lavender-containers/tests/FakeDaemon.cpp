@@ -205,8 +205,11 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
                          {}, {QStringLiteral("No distrobox program in /usr/bin/distrobox")}, QStringLiteral("Distrobox is not installed."), QStringLiteral("sudo dnf install distrobox")),
             record(QStringLiteral("libvirt-session"), QStringLiteral("libvirt (session)"), QStringLiteral("VM"), QStringLiteral("AVAILABLE"), QStringLiteral("Separate computer"), 1,
                    {QStringLiteral("Create"), QStringLiteral("Snapshots")}, {QStringLiteral("session socket exists")}, QString(), QString()),
-            record(QStringLiteral("libvirt-system"), QStringLiteral("libvirt (system)"), QStringLiteral("VM"), QStringLiteral("UNSUPPORTED_HERE"), QStringLiteral("Separate computer"), 0,
-                   {}, {}, QStringLiteral("This environment service runs as you."), QString()),
+            systemStatus == QLatin1String("AVAILABLE")
+                ? record(QStringLiteral("libvirt-system"), QStringLiteral("libvirt (system)"), QStringLiteral("VM"), systemStatus, QStringLiteral("Separate computer"), 1,
+                         {QStringLiteral("Create")}, {QStringLiteral("system socket answers")}, QString(), QString())
+                : record(QStringLiteral("libvirt-system"), QStringLiteral("libvirt (system)"), QStringLiteral("VM"), systemStatus, QStringLiteral("Separate computer"), 0,
+                         {}, {}, systemDenied, QString()),
             record(QStringLiteral("podman-user"), QStringLiteral("Podman (you)"), QStringLiteral("CONTAINER"), QStringLiteral("AVAILABLE"), QStringLiteral("Contained"), 1,
                    {QStringLiteral("Create"), QStringLiteral("Terminal")}, {QStringLiteral("podman version: 5.6.1")}, QString(), QString()),
         }}};
@@ -227,7 +230,10 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("VIRTIOFS"), virtiofsAvailable, virtiofsAvailable ? QStringLiteral("virtiofsd found") : QStringLiteral("virtiofsd not installed"));
         add(QStringLiteral("QEMU_BRIDGE_HELPER"), bridgeHelperAvailable, bridgeHelperAvailable ? QStringLiteral("virbr0 is allowed") : QStringLiteral("qemu-bridge-helper is not installed"));
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
-    } else if (words.at(1) == QLatin1String("libvirt-capabilities")) {
+    } else if (words.at(1) == QLatin1String("libvirt-capabilities-system") && systemStatus != QLatin1String("AVAILABLE")) {
+        reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), systemDenied}};
+    } else if (words.at(1) == QLatin1String("libvirt-capabilities") || words.at(1) == QLatin1String("libvirt-capabilities-system")) {
+        const bool system = words.at(1) == QLatin1String("libvirt-capabilities-system");
         auto strings = [](const QStringList &items) { QJsonArray list; for (const QString &item : items) list.append(item); return list; };
         auto guest = [&](const QString &arch, bool kvm, bool tcg, const QStringList &machines, const QStringList &loaders, const QStringList &graphics,
                          const QStringList &video, const QStringList &buses, const QStringList &tpm) {
@@ -245,7 +251,7 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             return object;
         };
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{
-            {QStringLiteral("connection"), QStringLiteral("SESSION")}, {QStringLiteral("hostArch"), QStringLiteral("x86_64")}, {QStringLiteral("libvirtVersion"), 11000000},
+            {QStringLiteral("connection"), system ? QStringLiteral("SYSTEM") : QStringLiteral("SESSION")}, {QStringLiteral("hostArch"), QStringLiteral("x86_64")}, {QStringLiteral("libvirtVersion"), 11000000},
             {QStringLiteral("guests"), QJsonArray{
                 guest(QStringLiteral("x86_64"), kvmAvailable, true, {QStringLiteral("q35"), QStringLiteral("pc")},
                       x86HasUefi ? QStringList{QStringLiteral("/usr/share/OVMF/OVMF_CODE.fd")} : QStringList(), {QStringLiteral("spice"), QStringLiteral("vnc")},

@@ -1,6 +1,7 @@
 package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.IntegratedSpec
 import dev.droidtop.shared.containers.engine.VmSpec
@@ -27,7 +28,8 @@ internal fun readStagedSpec(dir: Path, name: String): String? {
 internal fun validateSpec(
     kind: String,
     text: String,
-    libvirt: () -> LibvirtCapabilityReply? = { null },
+    /** Asks the connection the spec names, so a system spec is judged by `qemu:///system` and never by the session. */
+    libvirt: (LibvirtConnection) -> LibvirtCapabilityReply? = { null },
     host: () -> HostCapabilityReport,
 ): DesktopValidateReply = try {
     when (kind) {
@@ -35,9 +37,12 @@ internal fun validateSpec(
             val spec = desktopJson.decodeFromString(VmSpec.serializer(), text)
             val hostReport = host()
             // The same two-witness decision vm-define makes, so the form and Create cannot disagree about UEFI.
-            val reply = libvirt()
+            val reply = libvirt(spec.connection)
             val guest = (reply as? LibvirtCapabilityReply.Report)?.report?.guest(spec.arch.libvirtName)
-            val unmet = unmetHostRequirements(spec, hostReport, guest) +
+            val mismatch = (reply as? LibvirtCapabilityReply.Report)?.report?.connection?.takeIf { it != spec.connection }
+                ?.let { listOf("The capability report is for ${it.uri}, not ${spec.connection.uri}") }.orEmpty()
+            val unavailable = (reply as? LibvirtCapabilityReply.Unavailable)?.let { listOf("libvirt: ${it.reason}") }.orEmpty()
+            val unmet = mismatch + unavailable + unmetHostRequirements(spec, hostReport, guest) +
                 ((reply as? LibvirtCapabilityReply.Report)?.let { unmetGuestRequirements(spec, it.report, hostReport) }.orEmpty())
             DesktopValidateReply(unmet.isEmpty(), unmet)
         }

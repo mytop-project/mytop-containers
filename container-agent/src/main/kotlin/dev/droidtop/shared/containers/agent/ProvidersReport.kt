@@ -6,6 +6,7 @@ import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.ProviderFamily
 import dev.droidtop.shared.containers.engine.ProviderRecord
 import dev.droidtop.shared.containers.engine.ProviderStatus
@@ -173,7 +174,8 @@ internal fun libvirtSessionRecord(host: HostView, report: HostCapabilityReport, 
 
 /**
  * `qemu:///system`: [probe] opens the connection as the desktop user, so polkit or group authorization decides what is
- * reported, not the socket's presence. It is never AVAILABLE yet: creating and managing VMs there is not wired up.
+ * reported, not the socket's presence. It is AVAILABLE only when libvirt actually let this user open it; a refusal is
+ * reported as UNREACHABLE with libvirt's own words, and nothing is retried with more authority.
  */
 internal fun libvirtSystemRecord(
     report: HostCapabilityReport,
@@ -185,7 +187,7 @@ internal fun libvirtSystemRecord(
         id = "libvirt-system", name = "libvirt (system)", family = ProviderFamily.VM,
         status = ProviderStatus.UNSUPPORTED_HERE, isolation = "Separate computer", environments = count,
         evidence = listOfNotNull(socket?.detail),
-        reason = SYSTEM_SERVICE_REASON,
+        reason = "This report did not ask libvirt whether you may open qemu:///system.",
     )
     if (probe == null) return base
     if (socket?.detail?.startsWith("No qemu:///system socket") == true) {
@@ -193,12 +195,18 @@ internal fun libvirtSystemRecord(
             setup = "sudo dnf install libvirt-daemon-kvm qemu-kvm python3-libvirt (then enable the libvirt socket)")
     }
     return when (val answer = probe()) {
-        // Opening works, but the manager still defines, enrolls and manages VMs only in the user session, so this stays
-        // unsupported: reporting it as available would let a request meant for the system daemon land in the session.
-        is LibvirtCapabilityReply.Report -> base.copy(
-            evidence = base.evidence + "libvirt let this user open qemu:///system and listed ${answer.report.guests.size} guest architecture(s)",
-            reason = "libvirt lets you open the system connection, but the manager cannot create or manage VMs there yet.",
-        )
+        is LibvirtCapabilityReply.Report ->
+            if (answer.report.connection != LibvirtConnection.SYSTEM) {
+                // Never report the session's answer as the system's.
+                base.copy(status = ProviderStatus.UNREACHABLE, reason = "The probe answered for ${answer.report.connection.uri}, not qemu:///system.")
+            } else {
+                base.copy(
+                    status = ProviderStatus.AVAILABLE,
+                    evidence = base.evidence + "libvirt let this user open qemu:///system and listed ${answer.report.guests.size} guest architecture(s)",
+                    reason = null,
+                    capabilities = listOf("Create", "Start and stop", "Pause", "Console", "Display"),
+                )
+            }
         is LibvirtCapabilityReply.Unavailable -> base.copy(status = ProviderStatus.UNREACHABLE, reason = answer.reason)
     }
 }

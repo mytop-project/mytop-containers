@@ -240,7 +240,8 @@ esac
         QVERIFY(items("firstRunHelp").first()->isVisible());
         QVERIFY(!items("addExisting").first()->isVisible());
         QVERIFY(!QFile::exists(dir.filePath("calls"))); // no automatic discovery
-        controller->discoverExisting("LIBVIRT_QEMU_SYSTEM");
+        // The system connection has its own first-run button and its own tests (tst_controller); nothing runs until a click.
+        QVERIFY(!items("findFirstSystem").isEmpty() && items("findFirstSystem").first()->isVisible());
         QVERIFY(!QFile::exists(dir.filePath("calls")));
         click(vm ? "findFirstSession" : "findFirstPodman");
         QVERIFY(waitFor([&] { return items(button).first()->hasActiveFocus(); }));
@@ -1680,7 +1681,7 @@ esac
     }
 
     // The owner's two creation screenshots, through the Manager's New environment entry point. libvirt (session) is the only provider that
-    // can run a whole operating system here and the system provider is unsupported, so every requested choice it cannot meet must be named
+    // can run a whole operating system here (the fake daemon's system connection is denied), so every requested choice it cannot meet must be named
     // with its own alternatives, and none of them may be changed unless the person picks it.
     void severalBlockedChoicesAreAllShownWithTheirOwnAlternatives()
     {
@@ -1833,6 +1834,69 @@ esac
         const QString log = daemon.requests.join('\n');
         for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")})
             QVERIFY2(!log.contains(verb), qPrintable(verb));
+        delete page;
+    }
+
+    // libvirt (system) refuses shared folders, home access and sound. A person who picked it by hand is told exactly that on the
+    // review, before Create, keeps every answer, and is offered libvirt (session) because it is available; nothing changes until
+    // they pick it.
+    void aSystemProviderThatCannotShareOrPlaySoundSaysSoBeforeCreateAndOffersTheSession()
+    {
+        FakeDaemon daemon;
+        daemon.virtiofsAvailable = true;
+        daemon.bridgeHelperAvailable = true;
+        daemon.systemStatus = QStringLiteral("AVAILABLE");
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("advanced"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createEnvironment")).value(0), "clicked"));
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return true; return false; });
+            for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
+        QVERIFY(item(QStringLiteral("planCreatePage")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
+        auto *wizard = item(QStringLiteral("planCreatePage"));
+        QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("host").toMap().contains("VIRTIOFS"); }));
+
+        const QVariantMap asked{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "home"},
+                                {"network", "internet"}, {"devices", QVariantList{QStringLiteral("sound")}}, {"trust", "untrusted"}};
+        wizard->setProperty("answers", asked);
+        wizard->setProperty("chosenProvider", QStringLiteral("libvirt-system"));
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("invalid"); }));
+
+        // Said before Create, in the review, with the exact reasons; Create cannot be pressed.
+        QVERIFY(waitFor([&] { return !allItems(page, QStringLiteral("planError")).isEmpty(); }));
+        QStringList shown;
+        for (QQuickItem *i : allItems(page, QStringLiteral("planError"))) shown.append(i->property("text").toString());
+        const QString text = shown.join(QLatin1Char('\n'));
+        QVERIFY2(text.contains("owned by host root") && text.contains("read-only") && text.contains("PipeWire"), qPrintable(text));
+        QVERIFY(!item(QStringLiteral("planCreate"))->isEnabled());
+
+        // Every answer is kept as given, and nothing was sent.
+        QCOMPARE(wizard->property("answers").toMap(), asked);
+        QCOMPARE(wizard->property("chosenProvider").toString(), QStringLiteral("libvirt-system"));
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("vm-define")));
+
+        // The session provider is offered because it is available and meets the same answers; picking it changes only the provider.
+        QVERIFY(item(QStringLiteral("providerAlternatives")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("useProvider_libvirt-session")), "clicked"));
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
+        QCOMPARE(wizard->property("plan").toMap().value("provider").toString(), QStringLiteral("libvirt-session"));
+        QCOMPARE(wizard->property("answers").toMap(), asked);
+        QVERIFY(absent("providerAlternatives"));
         delete page;
     }
 

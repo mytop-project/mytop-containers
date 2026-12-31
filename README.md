@@ -134,8 +134,9 @@ returns `"manager":"distrobox"` and the Environment Manager enrolls them as
 Distrobox is a provider of its own (tracker #994). `rainbow-virtd providers`
 lists every provider the service can drive, in alphabetical order with none
 marked as a default: Distrobox, libvirt (session) and Podman (you), plus the
-system-wide libvirt and Podman as unsupported until the system service exists
-(tracker #1001). Each record has a status (`AVAILABLE`, `NOT_INSTALLED`,
+system-wide Podman as unsupported until the system service exists
+(tracker #1001). libvirt (system) is `AVAILABLE` only when libvirt lets this
+user open `qemu:///system`; otherwise it is `UNREACHABLE` with libvirt's reason. Each record has a status (`AVAILABLE`, `NOT_INSTALLED`,
 `UNREACHABLE`, `UNSUPPORTED_HERE`), version, isolation word, capabilities, the
 probe lines and how many listed environments it runs. Distrobox is available
 only when its engine is rootless Podman; a Docker or lilipod setup is reported
@@ -162,8 +163,30 @@ rainbow-virtd enroll work "Work environment" ROOTLESS_PODMAN CONTAINER_ID
 rainbow-virtd enroll dev-vm "Development VM" LIBVIRT_QEMU_SESSION DOMAIN_UUID
 ```
 
+The system connection is a separate backend, `LIBVIRT_QEMU_SYSTEM`
+(`qemu:///system`), with its own discovery, enrollment, lifecycle, console and
+metrics; a UUID on it is a different VM from the same UUID on the session. It
+uses only libvirt's own authorization (polkit or the `libvirt` group): this
+service never runs sudo, starts a service or changes file permissions. When
+libvirt refuses you, the request fails with libvirt's reason and nothing is
+tried on the session instead. `rainbow-virtd libvirt-capabilities-system`
+reports what the system connection offers. A system VM is defined with
+`"connection":"SYSTEM"` in its spec. Whole home (`home`) and chosen folders
+(`shares`) are refused on the system connection, in validation and in
+`vm-define`: the virtiofs device uses `accessmode='passthrough'` and libvirt's
+root-run virtiofsd would let guest root create host-root-owned (even setuid)
+files. Mapping the guest to your own UID/GID with libvirt's `<idmap>`, and
+`<readonly/>` for virtiofs (libvirt 11 and virtiofsd 1.13), are not verified
+here, so nothing is defined and nothing is changed. Use a session VM for shared
+folders. The
+sound of a system VM is not offered: libvirt's QEMU account cannot reach your
+PipeWire socket, so a spec asking for it is refused rather than created without
+sound. Images under your home are reported as needing access you grant yourself.
+Nothing here has been run against a live system libvirt.
+
 Use a full ID from `podman ps -a --no-trunc` or a domain UUID from
-`virsh --connect qemu:///session list --all --uuid`. The enrollment command
+`virsh --connect qemu:///session list --all --uuid`
+(`qemu:///system` for the system backend). The enrollment command
 checks the workload through its provider, then adds it to the selected
 inventory. It creates missing default directories, or uses an existing
 per-user directory for an explicit inventory. It preserves existing
