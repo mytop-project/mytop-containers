@@ -62,12 +62,12 @@ internal fun readVmConfiguration(
     run: (List<String>) -> ProviderOutput = { runProvider(it, seconds = 10, maxBytes = 256 * 1024) },
 ): CompartmentVmConfigurationReply {
     fun unavailable(reason: String) = CompartmentVmConfigurationReply.Unavailable(reason)
-    if (compartment.runtime.backend != CompartmentBackend.LIBVIRT_QEMU_SESSION ||
-        expectedUuid != compartment.runtime.instanceId || !stillEnrolled()) {
+    val connection = compartment.runtime.backend.libvirtConnection
+    if (connection == null || expectedUuid != compartment.runtime.instanceId || !stillEnrolled()) {
         return unavailable("The selected VM no longer matches the enrolled runtime. Refresh the compartment list.")
     }
     val output = try {
-        run(listOf("/usr/bin/python3", "-I", "-c", READ_VM_CONFIGURATION, expectedUuid))
+        run(listOf("/usr/bin/python3", "-I", "-c", libvirtScript(READ_VM_CONFIGURATION, connection), expectedUuid))
     } catch (_: IOException) { return unavailable("Libvirt could not read the VM definition.") }
     if (output.exitCode != 0) return unavailable("Libvirt could not read a persistent VM definition.")
     val report = parseVmConfiguration(output.stdout, compartment.id, expectedUuid)

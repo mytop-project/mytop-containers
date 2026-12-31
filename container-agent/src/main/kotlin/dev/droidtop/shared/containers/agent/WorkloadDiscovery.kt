@@ -38,7 +38,8 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
                 "{{.ID}} {{.Names}}",
             ),
         )
-        CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
+        CompartmentBackend.LIBVIRT_QEMU_SESSION, CompartmentBackend.LIBVIRT_QEMU_SYSTEM ->
+            ProcessBuilder("/usr/bin/python3", "-I", "-c", libvirtScript(LIBVIRT_DISCOVERY, backend))
     }
     val discovery = parseWorkloads(backend, inventory, readWorkloadProviderOutput(process, backend))
     if (!backend.isPodmanFamily || discovery.workloads.isEmpty()) return discovery
@@ -56,7 +57,8 @@ internal fun parseWorkloads(
     inventory: List<Compartment>,
     output: String,
 ): WorkloadDiscovery {
-    val enrolled = inventory.filter { it.runtime.backend.isPodmanFamily == backend.isPodmanFamily }
+    // The two libvirt connections are separate kinds: a domain is enrolled on the one it was found on.
+    val enrolled = inventory.filter { if (backend.isPodmanFamily) it.runtime.backend.isPodmanFamily else it.runtime.backend == backend }
         .associateBy { it.runtime.instanceId }
     val records = output.lineSequence().filter { it.isNotBlank() }.mapNotNull { line ->
         val id = line.substringBefore(' ')

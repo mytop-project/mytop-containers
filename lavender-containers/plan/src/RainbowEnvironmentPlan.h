@@ -165,11 +165,22 @@ struct Resolution {
     QJsonObject toJson() const;
 };
 
+// One answer the closest provider cannot meet, and what that provider can do for the same question instead. An alternative is only ever
+// offered; it is never applied without the person choosing it, so a requirement is not weakened silently.
+struct ConflictChoice {
+    QString key;
+    QString question;
+    QList<ValidationResult> reasons; // why the closest provider cannot do what was asked
+    QList<Resolution> alternatives; // what it can do for this question, each judged alone
+    QJsonObject toJson() const;
+};
+
 struct Conflict {
     ValidationResult problem;
     QStringList blocking; // requirement keys
     QString closest; // the available provider that came nearest, whose candidate reasons say why it does not fit
     QList<Resolution> resolutions; // answers that would resolve it, most specific first, trust last
+    QList<ConflictChoice> choices; // every answer the closest provider cannot meet, each with its own alternatives
 };
 
 // The answers so far and any manual choices. The same request gives the same plan in every UI mode.

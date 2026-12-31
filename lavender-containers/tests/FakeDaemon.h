@@ -35,6 +35,9 @@ public:
     bool vmConfigUnavailable = false;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
+    /// Whether the host has virtiofsd (shared folders and the whole home folder) and a QEMU bridge helper (host services networking).
+    bool virtiofsAvailable = false;
+    bool bridgeHelperAvailable = false;
     /// Whether this daemon knows `compartment-enter` and `providers` (tracker #994 3.1 and 3.2); false is an older one.
     bool enterSupported = true;
     bool providersSupported = true;

@@ -26,6 +26,14 @@ QJsonObject Resolution::toJson() const
     return {{QStringLiteral("question"), question}, {QStringLiteral("key"), key}, {QStringLiteral("value"), value}, {QStringLiteral("label"), label}};
 }
 
+QJsonObject ConflictChoice::toJson() const
+{
+    QJsonArray why, other;
+    for (const ValidationResult &r : reasons) why.append(r.toJson());
+    for (const Resolution &r : alternatives) other.append(r.toJson());
+    return {{QStringLiteral("key"), key}, {QStringLiteral("question"), question}, {QStringLiteral("reasons"), why}, {QStringLiteral("alternatives"), other}};
+}
+
 QJsonObject Plan::toJson() const
 {
     QJsonObject reqs;
@@ -70,10 +78,13 @@ QJsonObject Plan::toJson() const
     if (conflict) {
         QJsonArray resolutions;
         for (const Resolution &r : conflict->resolutions) resolutions.append(r.toJson());
+        QJsonArray choices;
+        for (const ConflictChoice &c : conflict->choices) choices.append(c.toJson());
         o.insert(QStringLiteral("conflict"), QJsonObject{{QStringLiteral("problem"), conflict->problem.toJson()},
                                                          {QStringLiteral("blocking"), QJsonArray::fromStringList(conflict->blocking)},
                                                          {QStringLiteral("closest"), conflict->closest},
-                                                         {QStringLiteral("resolutions"), resolutions}});
+                                                         {QStringLiteral("resolutions"), resolutions},
+                                                         {QStringLiteral("choices"), choices}});
     }
     return o;
 }
@@ -310,6 +321,7 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
             }
         } else {
             Conflict conflict;
+            int closestIndex = -1;
             QList<int> functional, available;
             for (int i = 0; i < evaluations.size(); ++i) {
                 if (evaluations.at(i).available) available.append(i);
@@ -328,8 +340,19 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
             } else if (available.isEmpty()) {
                 conflict.problem = m_contract.message(QStringLiteral("PLAN_NO_PROVIDER"), {tr("create environments")}, QStringLiteral("provider"));
             } else {
-                int closest = available.first();
-                for (int i : available) if (evaluations.at(i).reasons.size() < evaluations.at(closest).reasons.size()) closest = i;
+                // The closest is judged among providers that can do what the request is for; a provider that cannot even run that
+                // workload or system is not "nearly there" however few other answers it fails.
+                const QString workloadId = plan.requirements.value(QStringLiteral("workload")).value.toString();
+                const QString osId = plan.requirements.value(QStringLiteral("os")).value.toString();
+                QList<int> pool;
+                for (int i : available) {
+                    const ProviderDescriptor &p = m_contract.providers().at(i);
+                    if ((workloadId.isEmpty() || p.workloads.contains(workloadId)) && (osId.isEmpty() || p.os.contains(osId))) pool.append(i);
+                }
+                if (pool.isEmpty()) pool = available;
+                int closest = pool.first();
+                for (int i : pool) if (evaluations.at(i).reasons.size() < evaluations.at(closest).reasons.size()) closest = i;
+                closestIndex = closest;
                 conflict.closest = m_contract.providers().at(closest).id;
                 conflict.blocking = evaluations.at(closest).failingKeys;
                 QStringList needs;
@@ -371,6 +394,44 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
                     changed[q->key].value = alt.first;
                     changed[q->key].origin = QStringLiteral("answered");
                     if (works(changed)) conflict.resolutions.append({q->id, q->key, alt.first, alt.second});
+                }
+            }
+            // Every answer the closest provider cannot meet, each with what that provider can do for it, judged alone: several blockers
+            // at once still each get their own way out, and nothing is changed until the person picks one.
+            if (closestIndex >= 0) {
+                const ProviderDescriptor &cand = m_contract.providers().at(closestIndex);
+                for (const QString &key : conflict.blocking) {
+                    const Question *q = m_contract.questionForKey(key);
+                    if (!q || key == QLatin1String("trust") || !plan.requirements.contains(key)) continue;
+                    ConflictChoice choice;
+                    choice.key = key;
+                    choice.question = q->id;
+                    for (const ValidationResult &r : evaluations.at(closestIndex).reasons)
+                        if (r.field == q->id) choice.reasons.append(r);
+                    const QJsonValue current = plan.requirements.value(key).value;
+                    const auto fitsAlone = [&](const QJsonValue &value) {
+                        QMap<QString, Requirement> changed = plan.requirements;
+                        changed[key].value = value;
+                        changed[key].origin = QStringLiteral("answered");
+                        return !evaluate(cand, changed, caps).failingKeys.contains(key);
+                    };
+                    // What it is and which system it runs are the point of the request, not something to trade away.
+                    if (key == QLatin1String("workload") || key == QLatin1String("os")) {
+                        // Reasons only.
+                    } else if (q->multi) {
+                        for (const QJsonValue &v : current.toArray()) {
+                            QJsonArray without;
+                            for (const QJsonValue &w : current.toArray()) if (w != v) without.append(w);
+                            const Choice *c = q->choice(v.toString());
+                            // Only an item this provider cannot do is worth dropping.
+                            if (cand.supported(key).contains(v.toString()) || cand.alwaysGrants.value(key).toArray().contains(v)) continue;
+                            choice.alternatives.append({q->id, key, without, tr("Without: ") + (c ? tr(c->label) : v.toString())});
+                        }
+                    } else {
+                        for (const Choice &c : q->choices)
+                            if (c.id != current.toString() && fitsAlone(c.id)) choice.alternatives.append({q->id, key, c.id, tr(c.label)});
+                    }
+                    conflict.choices.append(choice);
                 }
             }
             plan.conflict = conflict;
@@ -541,7 +602,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("display"), req("display").toString() == QLatin1String("app-window")},
             {QStringLiteral("folders"), folders},
             {QStringLiteral("gpu"), devices.contains(QStringLiteral("gpu")) ? QStringLiteral("DRI") : QStringLiteral("NONE")},
-            {QStringLiteral("home"), files == QLatin1String("home") ? QStringLiteral("READ_WRITE") : QStringLiteral("NONE")},
+            {QStringLiteral("home"), files == QLatin1String("home") ? QStringLiteral("READ_WRITE") : files == QLatin1String("home-read") ? QStringLiteral("READ_ONLY") : QStringLiteral("NONE")},
             {QStringLiteral("limits"), limits},
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("HOST") : QStringLiteral("DEFAULT")},
             {QStringLiteral("pull"), QStringLiteral("MISSING")},
@@ -573,6 +634,10 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("disks"), disks},
         };
         if (network == QLatin1String("host")) spec.insert(QStringLiteral("bridge"), input.bridge);
+        // The whole home folder is only an access level here: the service resolves the real directory of the user it runs as, so
+        // no path of this computer is ever written into the request.
+        if (files == QLatin1String("home") || files == QLatin1String("home-read"))
+            spec.insert(QStringLiteral("home"), files == QLatin1String("home") ? QStringLiteral("READ_WRITE") : QStringLiteral("READ_ONLY"));
         if (files.startsWith(QLatin1String("chosen-"))) {
             QJsonArray shares;
             int i = 0;

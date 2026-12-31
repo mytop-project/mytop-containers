@@ -63,6 +63,25 @@ unsupported. Native actions require an agent that understands `compartment-distr
 A whole OS requires a VM provider. The current VM providers support a full desktop or
 no display. They cannot put individual guest app windows on this desktop.
 
+### Whole home and host services in a virtual machine
+
+These are composed from facilities the host reports, never granted by default and never dropped quietly:
+
+| Choice | Made from | Needs (reported by the host probe) |
+| --- | --- | --- |
+| My whole home folder, to read / to read and change | a virtiofs share tagged `home` with shared memory backing (`memfd`, `shared`) | `VIRTIOFS` (virtiofsd) |
+| The internet and services on this computer | a QEMU bridge (`virbr0` or an allowed bridge) | `QEMU_BRIDGE_HELPER` and a bridge its policy allows |
+
+The request carries only the access level (`home`: `READ_ONLY` or `READ_WRITE`). The service resolves the home directory of the
+user it runs as when the VM is defined, so no path of this computer is written into a request. If virtiofsd or the bridge helper is
+missing, the choice is a conflict that names the missing piece; nothing is weakened for you.
+
+Mounting the share is the guest's part, and the manager does not claim it happened: a Linux guest that runs cloud-init and was given
+the seed the service can write (`VmProvisioning.CloudInit` with `mountHome`) mounts it at `/mnt/host-home` at boot and prints a
+failure on the guest console. Any other Linux guest needs `sudo mount -t virtiofs home /mnt/host-home`, which is shown after
+creation. Windows needs the virtio-win virtiofs driver and WinFsp inside the guest. Not supported: individual guest app windows
+(Windowcast guest integration is not part of this repository), automatic mounting in an installer-based guest, `qemu:///system`.
+
 ### First run
 
 An empty inventory is not a search result. **Find containers** and **Find virtual machines** use the existing

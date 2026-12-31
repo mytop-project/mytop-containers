@@ -54,8 +54,8 @@ private fun observeProviderStates(backend: CompartmentBackend, instances: Set<St
             listOf("ps", "--all", "--no-trunc", "--format", "{{.ID}} {{.State}}") +
                 instances.map { "--filter=id=$it" },
         )
-        CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder(
-            listOf("/usr/bin/python3", "-I", "-c", LIBVIRT_STATES) + instances,
+        CompartmentBackend.LIBVIRT_QEMU_SESSION, CompartmentBackend.LIBVIRT_QEMU_SYSTEM -> ProcessBuilder(
+            listOf("/usr/bin/python3", "-I", "-c", libvirtScript(LIBVIRT_STATES, backend)) + instances,
         )
     }
     val output = try {

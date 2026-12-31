@@ -57,13 +57,13 @@ internal fun actionsFor(state: String?): Set<DesktopAction> = when (state) {
 
 /** A VM can be powered off without the guest's help while it exists as a running or stuck domain. Containers have Stop. */
 internal fun forceStopOffered(kind: CompartmentBackend, state: String?): Boolean =
-    kind == CompartmentBackend.LIBVIRT_QEMU_SESSION && state in setOf("running", "paused", "shutting-down", "blocked", "suspended")
+    kind.isLibvirt && state in setOf("running", "paused", "shutting-down", "blocked", "suspended")
 
 internal fun desktopWorkloads(entries: List<Compartment>, statuses: List<CompartmentStatus>): List<DesktopWorkload> {
     val byId = statuses.associateBy { it.id }
     return entries.map { compartment ->
         val state = byId[compartment.id]?.state ?: DESKTOP_STATE_UNAVAILABLE
-        val vmRunning = compartment.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION && state == "running"
+        val vmRunning = compartment.runtime.backend.isLibvirt && state == "running"
         DesktopWorkload(
             id = compartment.id,
             name = compartment.name,

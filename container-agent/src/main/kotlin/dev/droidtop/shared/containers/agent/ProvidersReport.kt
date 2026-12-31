@@ -5,6 +5,7 @@ import dev.droidtop.shared.containers.engine.Compartment
 import dev.droidtop.shared.containers.engine.CompartmentBackend
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
 import dev.droidtop.shared.containers.engine.ProviderFamily
 import dev.droidtop.shared.containers.engine.ProviderRecord
 import dev.droidtop.shared.containers.engine.ProviderStatus
@@ -31,6 +32,8 @@ internal fun providersReport(
     hostReport: HostCapabilityReport,
     inventory: List<Compartment>,
     run: (List<String>) -> ProviderOutput,
+    /** Asks libvirt, as this user, whether `qemu:///system` opens. Null reports it as not asked. */
+    systemProbe: (() -> LibvirtCapabilityReply)? = null,
 ): List<ProviderRecord> {
     val podmanPath = listOf("/usr/bin/podman").firstOrNull(host::exists)
     val boxes = if (podmanPath != null) distroboxContainerIds(run) else null
@@ -39,7 +42,7 @@ internal fun providersReport(
     return listOf(
         distroboxRecord(host, run, podmanPath, boxes, enrolledBoxes),
         libvirtSessionRecord(host, hostReport, inventory.count { it.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION }),
-        libvirtSystemRecord(hostReport),
+        libvirtSystemRecord(hostReport, inventory.count { it.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SYSTEM }, systemProbe),
         podmanSystemRecord(host),
         podmanUserRecord(host, run, podmanPath, enrolledPodman.size - enrolledBoxes),
     ).sortedBy { it.name.lowercase() }
@@ -168,12 +171,37 @@ internal fun libvirtSessionRecord(host: HostView, report: HostCapabilityReport, 
     )
 }
 
-internal fun libvirtSystemRecord(report: HostCapabilityReport): ProviderRecord = ProviderRecord(
-    id = "libvirt-system", name = "libvirt (system)", family = ProviderFamily.VM,
-    status = ProviderStatus.UNSUPPORTED_HERE, isolation = "Separate computer",
-    evidence = listOfNotNull(report.evidence.firstOrNull { it.capability == HostCapability.LIBVIRT_SYSTEM }?.detail),
-    reason = SYSTEM_SERVICE_REASON,
-)
+/**
+ * `qemu:///system`: [probe] opens the connection as the desktop user, so polkit or group authorization decides what is
+ * reported, not the socket's presence. It is never AVAILABLE yet: creating and managing VMs there is not wired up.
+ */
+internal fun libvirtSystemRecord(
+    report: HostCapabilityReport,
+    count: Int = 0,
+    probe: (() -> LibvirtCapabilityReply)? = null,
+): ProviderRecord {
+    val socket = report.evidence.firstOrNull { it.capability == HostCapability.LIBVIRT_SYSTEM }
+    val base = ProviderRecord(
+        id = "libvirt-system", name = "libvirt (system)", family = ProviderFamily.VM,
+        status = ProviderStatus.UNSUPPORTED_HERE, isolation = "Separate computer", environments = count,
+        evidence = listOfNotNull(socket?.detail),
+        reason = SYSTEM_SERVICE_REASON,
+    )
+    if (probe == null) return base
+    if (socket?.detail?.startsWith("No qemu:///system socket") == true) {
+        return base.copy(status = ProviderStatus.NOT_INSTALLED, reason = "libvirt's system daemon is not running or not installed: there is no socket under /run/libvirt.",
+            setup = "sudo dnf install libvirt-daemon-kvm qemu-kvm python3-libvirt (then enable the libvirt socket)")
+    }
+    return when (val answer = probe()) {
+        // Opening works, but the manager still defines, enrolls and manages VMs only in the user session, so this stays
+        // unsupported: reporting it as available would let a request meant for the system daemon land in the session.
+        is LibvirtCapabilityReply.Report -> base.copy(
+            evidence = base.evidence + "libvirt let this user open qemu:///system and listed ${answer.report.guests.size} guest architecture(s)",
+            reason = "libvirt lets you open the system connection, but the manager cannot create or manage VMs there yet.",
+        )
+        is LibvirtCapabilityReply.Unavailable -> base.copy(status = ProviderStatus.UNREACHABLE, reason = answer.reason)
+    }
+}
 
 internal fun podmanSystemRecord(host: HostView): ProviderRecord = ProviderRecord(
     id = "podman-system", name = "Podman (system)", family = ProviderFamily.CONTAINER,

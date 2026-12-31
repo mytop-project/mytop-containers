@@ -31,11 +31,12 @@ private data class ProviderDeletion(val undefined: Boolean = false, val deletedD
 internal class VmDeleter(
     private val run: (List<String>) -> ProviderOutput,
     private val unenroll: () -> String?,
+    private val connection: dev.droidtop.shared.containers.engine.LibvirtConnection = dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION,
 ) {
     fun delete(compartmentId: String, uuid: String, deleteDisks: Boolean, diskBoundary: String): VmDeleteReply {
         if (!VM_UUID.matches(uuid)) return VmDeleteReply.Refused(listOf("Use the VM's full ID."))
         val output = try {
-            run(listOf("/usr/bin/python3", "-I", "-c", VM_DELETE, uuid, deleteDisks.toString(), diskBoundary))
+            run(listOf("/usr/bin/python3", "-I", "-c", libvirtScript(VM_DELETE, connection), uuid, deleteDisks.toString(), diskBoundary))
         } catch (_: IOException) {
             return VmDeleteReply.Failed("libvirt could not be asked to delete the VM.", removed = false)
         }

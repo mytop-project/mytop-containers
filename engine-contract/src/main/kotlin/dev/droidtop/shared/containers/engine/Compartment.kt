@@ -40,7 +40,7 @@ data class CompartmentRuntime(val backend: CompartmentBackend, val instanceId: S
         when (backend) {
             CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER ->
                 require(ManagedContainer.isContainerId(instanceId)) { "Use a full Podman container ID" }
-            CompartmentBackend.LIBVIRT_QEMU_SESSION ->
+            CompartmentBackend.LIBVIRT_QEMU_SESSION, CompartmentBackend.LIBVIRT_QEMU_SYSTEM ->
                 require(UUID.matches(instanceId)) { "Use a canonical lowercase libvirt domain UUID" }
         }
     }
@@ -56,6 +56,13 @@ enum class CompartmentBackend {
     LIBVIRT_QEMU_SESSION,
 
     /**
+     * A domain of the root `libvirtd` (`qemu:///system`), reached only through the connection libvirt's own authorization
+     * (polkit or the socket's group) lets the desktop user open: no sudo, no helper. A different trust level from the
+     * user session, so a different kind: a domain here is never enrolled as, or confused with, a session domain.
+     */
+    LIBVIRT_QEMU_SYSTEM,
+
+    /**
      * A distrobox-style container: a rootless Podman container made to share the host's home, display, audio, GPU
      * and devices. It is the same engine as [ROOTLESS_PODMAN] but a different trust level, so it is a different kind.
      * Clients that did not declare support for it never see it (see `ClientNegotiation.kt`).
@@ -64,6 +71,16 @@ enum class CompartmentBackend {
 
     /** Kinds that run in rootless Podman. One Podman container can be enrolled as only one of them. */
     val isPodmanFamily: Boolean get() = this == ROOTLESS_PODMAN || this == INTEGRATED_CONTAINER
+
+    /** The libvirt connection a VM kind lives on; null for the container kinds. */
+    val libvirtConnection: LibvirtConnection?
+        get() = when (this) {
+            LIBVIRT_QEMU_SESSION -> LibvirtConnection.SESSION
+            LIBVIRT_QEMU_SYSTEM -> LibvirtConnection.SYSTEM
+            else -> null
+        }
+
+    val isLibvirt: Boolean get() = libvirtConnection != null
 }
 
 @Serializable

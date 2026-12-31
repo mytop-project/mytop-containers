@@ -116,11 +116,24 @@ internal fun decodeLibvirtProbeOutput(text: String): LibvirtProbeOutput =
  * Asks the user's `qemu:///session` for its capabilities. Host capabilities come over a read-only connection; libvirt
  * only answers domain capabilities on a normal connection to the same user session. It opens and changes no domain.
  */
-internal fun probeLibvirtSession(run: (ProcessBuilder) -> String = ::runBoundedProvider): LibvirtCapabilityReply = try {
-    val text = run(ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_CAPABILITIES))
-    LibvirtCapabilityReply.Report(parseLibvirtCapabilities(decodeLibvirtProbeOutput(text), LibvirtConnection.SESSION))
+internal fun probeLibvirtSession(run: (ProcessBuilder) -> String = ::runBoundedProvider): LibvirtCapabilityReply =
+    probeLibvirt(LibvirtConnection.SESSION, run)
+
+/**
+ * The same query against `qemu:///system`. It is a real libvirt open as the desktop user, so the answer is libvirt's own
+ * authorization: a reachable socket the user may not open (polkit or group) is reported as unavailable with libvirt's
+ * reason, never as support. No sudo, no helper, and no domain is opened or changed.
+ */
+internal fun probeLibvirtSystem(run: (ProcessBuilder) -> String = ::runBoundedProvider): LibvirtCapabilityReply =
+    probeLibvirt(LibvirtConnection.SYSTEM, run)
+
+internal fun probeLibvirt(connection: LibvirtConnection, run: (ProcessBuilder) -> String = ::runBoundedProvider): LibvirtCapabilityReply = try {
+    val text = run(ProcessBuilder("/usr/bin/python3", "-I", "-c", libvirtScript(LIBVIRT_CAPABILITIES, connection)))
+    LibvirtCapabilityReply.Report(parseLibvirtCapabilities(decodeLibvirtProbeOutput(text), connection))
 } catch (error: IOException) {
-    LibvirtCapabilityReply.Unavailable(error.message ?: "The libvirt query failed")
+    LibvirtCapabilityReply.Unavailable(
+        (error.message ?: "The libvirt query failed") + if (connection == LibvirtConnection.SYSTEM) " " + libvirtConnectionHint(connection) else "",
+    )
 } catch (_: org.xml.sax.SAXException) {
     LibvirtCapabilityReply.Unavailable("libvirt returned capabilities that could not be read")
 } catch (_: RuntimeException) {

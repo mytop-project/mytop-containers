@@ -989,6 +989,172 @@
     },
     "errors": []
    }
+  },
+  {
+   "name": "a whole OS with whole home and host services: every blocked choice is named with its own alternatives, none applied",
+   "note": "Podman and Distrobox are nearer by count but cannot run a whole OS, so the closest is the VM provider; libvirt (system) is unsupported here. Folders I choose need virtiofs, which is absent, so only None is offered for files.",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE"
+   ],
+   "request": {
+    "answers": {
+     "workload": "operating-system",
+     "os": "linux",
+     "display": "app-window",
+     "files": "home",
+     "network": "host",
+     "devices": [],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "provider": "",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "closest": "libvirt-session",
+     "blocking": [
+      "display",
+      "files",
+      "network"
+     ],
+     "choices": {
+      "display": [
+       "full-desktop",
+       "none"
+      ],
+      "files": [
+       "none"
+      ],
+      "network": [
+       "none",
+       "internet"
+      ]
+     }
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "whole OS, full desktop, whole home read and write, host services: a virtual machine composes all of it from virtiofs and a bridge",
+   "note": "The first requested combination. Whole home is virtiofs and host services is the QEMU bridge helper, both reported as evidence.",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE",
+    "VIRTIOFS",
+    "QEMU_BRIDGE_HELPER"
+   ],
+   "request": {
+    "answers": {
+     "workload": "operating-system",
+     "os": "linux",
+     "display": "full-desktop",
+     "files": "home",
+     "network": "host",
+     "devices": [],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "ready",
+    "provider": "libvirt-session",
+    "isolation": "separate-computer",
+    "create": "vm",
+    "answered": {
+     "files": "home",
+     "network": "host",
+     "display": "full-desktop"
+    },
+    "errors": []
+   }
+  },
+  {
+   "name": "the same with app windows: only the display blocks, and whole home and host services stay as asked",
+   "note": "Per-app windows of a virtual machine need guest window integration (Windowcast) that this computer does not report; nothing else is weakened.",
+   "host": {
+    "threads": 16,
+    "memoryMiB": 32768,
+    "diskFreeGiB": 500
+   },
+   "providers": {
+    "distrobox": "AVAILABLE",
+    "podman-user": "AVAILABLE",
+    "libvirt-session": "AVAILABLE",
+    "libvirt-system": {
+     "status": "UNSUPPORTED_HERE",
+     "reason": "This environment service runs as you."
+    }
+   },
+   "evidence": [
+    "KVM_DEVICE",
+    "OVMF_UEFI",
+    "SWTPM",
+    "SPICE",
+    "VIRTIOFS",
+    "QEMU_BRIDGE_HELPER"
+   ],
+   "request": {
+    "answers": {
+     "workload": "operating-system",
+     "os": "linux",
+     "display": "app-window",
+     "files": "home",
+     "network": "host",
+     "devices": [],
+     "trust": "untrusted"
+    }
+   },
+   "expect": {
+    "status": "conflict",
+    "provider": "",
+    "conflict": {
+     "code": "PLAN_NO_PROVIDER",
+     "closest": "libvirt-session",
+     "blocking": [
+      "display"
+     ],
+     "choices": {
+      "display": [
+       "full-desktop",
+       "none"
+      ]
+     }
+    },
+    "errors": []
+   }
   }
  ]
 }

@@ -168,7 +168,11 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     in.diskPath = defaultDiskPath(r.name);
     in.runtimeDir = runtimeDir();
     const QStringList bridges = m_capabilities.value(QStringLiteral("bridges")).toStringList();
-    if (!bridges.isEmpty()) in.bridge = bridges.first();
+    // The probe lists named bridges, or "all" and then "!NAME" for each denied one; "all" is a policy, not a bridge to attach to.
+    for (const QString &bridge : bridges) {
+        if (!bridge.startsWith(QLatin1Char('!')) && bridge != QLatin1String("all")) { in.bridge = bridge; break; }
+    }
+    // With only "all" the default bridge stays; the daemon still refuses one the policy denies, and says so.
     const QString arch = m_capabilities.value(QStringLiteral("hostArch")).toString().toUpper();
     if (!arch.isEmpty()) in.hostArch = arch;
     QString error;
@@ -1467,8 +1471,12 @@ void ContainersController::startVmDefinition(const QString &name)
         for (const QJsonValue &value : reply.value(QStringLiteral("createdDisks")).toArray()) {
             disks << value.toString();
         }
+        QStringList notes;
+        for (const QJsonValue &value : reply.value(QStringLiteral("notes")).toArray()) {
+            notes << value.toString();
+        }
         // From here the VM exists. Whatever happens next, its UUID is kept and shown.
-        updateCreation({{QStringLiteral("uuid"), uuid}, {QStringLiteral("define"), QStringLiteral("ok")}, {QStringLiteral("disks"), disks}, {QStringLiteral("retryable"), true}});
+        updateCreation({{QStringLiteral("uuid"), uuid}, {QStringLiteral("define"), QStringLiteral("ok")}, {QStringLiteral("disks"), disks}, {QStringLiteral("notes"), notes}, {QStringLiteral("retryable"), true}});
         enrollAndReload();
     });
 }
@@ -1484,7 +1492,8 @@ void ContainersController::enrollAndReload()
             Q_EMIT creatingChanged();
             if (status == QLatin1String("ok")) {
                 updateCreation({{QStringLiteral("inventory"), QStringLiteral("ok")}, {QStringLiteral("retryable"), false}});
-                setResult(QStringLiteral("%1 was defined, enrolled and is in the daemon's list. VM ID: %2").arg(name, uuid), false);
+                const QString notes = m_creation.value(QStringLiteral("notes")).toStringList().join(QLatin1Char(' '));
+                setResult(QStringLiteral("%1 was defined, enrolled and is in the daemon's list. VM ID: %2%3").arg(name, uuid, notes.isEmpty() ? QString() : QStringLiteral(" ") + notes), false);
             } else {
                 updateCreation({{QStringLiteral("inventory"), status}, {QStringLiteral("retryable"), true}});
                 setResult(QStringLiteral("%1 is defined (VM ID %2) and enrolled, but the daemon's list was not refreshed: %3 You can retry; nothing is defined again.").arg(name, uuid, text), true);

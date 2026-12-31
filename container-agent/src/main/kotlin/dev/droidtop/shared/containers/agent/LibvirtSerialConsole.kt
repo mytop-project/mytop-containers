@@ -30,9 +30,10 @@ internal fun sampleLibvirtSerialConsole(
     instanceId: String,
     expectedDomainId: Int,
     startProcess: (ProcessBuilder) -> Process,
+    connection: dev.droidtop.shared.containers.engine.LibvirtConnection = dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION,
 ): SerialConsoleReply {
     val process = try {
-        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SERIAL_CONSOLE, instanceId, expectedDomainId.toString()))
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", libvirtScript(SERIAL_CONSOLE, connection), instanceId, expectedDomainId.toString()))
     } catch (_: IOException) {
         return SerialConsoleReply.Unavailable("Could not start the local libvirt console provider")
     }

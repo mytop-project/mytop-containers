@@ -164,7 +164,7 @@ private fun probeLibvirtSystem(host: HostView): CapabilityEvidence {
     val socket = listOf("/run/libvirt/virtqemud-sock", "/run/libvirt/libvirt-sock").firstOrNull(host::exists)
         ?: return evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "No qemu:///system socket under /run/libvirt")
     return if (host.accessible(socket, write = true)) {
-        evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "$socket is reachable; the agent still enrolls only qemu:///session domains")
+        evidence(cap, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "$socket is reachable by file permission; whether libvirt authorizes this user is decided by opening qemu:///system, not by this check")
     } else {
         evidence(cap, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "$socket exists but the service user cannot open it; the libvirt group grants that")
     }

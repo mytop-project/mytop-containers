@@ -9,7 +9,7 @@ sealed interface VmDefineReply {
     /** The domain exists in the user's libvirt session under [uuid]; enroll it to manage it as a compartment. */
     @Serializable
     @SerialName("defined")
-    data class Defined(val uuid: String, val createdDisks: List<String>) : VmDefineReply
+    data class Defined(val uuid: String, val createdDisks: List<String>, val notes: List<String> = emptyList()) : VmDefineReply
 
     /** Nothing was created. Each reason names a missing facility or an unsafe disk path. */
     @Serializable

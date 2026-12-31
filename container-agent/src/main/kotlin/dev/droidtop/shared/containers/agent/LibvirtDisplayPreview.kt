@@ -39,9 +39,10 @@ internal fun captureLibvirtDisplay(
     instanceId: String,
     expectedDomainId: Int,
     startProcess: (ProcessBuilder) -> Process,
+    connection: dev.droidtop.shared.containers.engine.LibvirtConnection = dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION,
 ): DisplayPreviewReply {
     val process = try {
-        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", SCREENSHOT, instanceId, expectedDomainId.toString()))
+        startProcess(ProcessBuilder("/usr/bin/python3", "-I", "-c", libvirtScript(SCREENSHOT, connection), instanceId, expectedDomainId.toString()))
     } catch (_: IOException) {
         return DisplayPreviewReply.Unavailable("Could not start the local libvirt display provider")
     }

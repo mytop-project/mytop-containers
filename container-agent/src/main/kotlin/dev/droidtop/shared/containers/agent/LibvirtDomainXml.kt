@@ -12,6 +12,7 @@ import dev.droidtop.shared.containers.engine.VmDiskFormat
 import dev.droidtop.shared.containers.engine.VmDisplay
 import dev.droidtop.shared.containers.engine.VmFirmware
 import dev.droidtop.shared.containers.engine.VmGuest
+import dev.droidtop.shared.containers.engine.VmHomeAccess
 import dev.droidtop.shared.containers.engine.VmNetwork
 import dev.droidtop.shared.containers.engine.VmProvisioning
 import dev.droidtop.shared.containers.engine.VmSpec
@@ -53,6 +54,11 @@ private const val QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
 /** Renders libvirt domain XML for a `qemu:///session` guest. Pure: it reads nothing from the host. */
 internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): String {
+    // Home access names no path; the agent must have turned it into the home share first. Never emit a domain that
+    // quietly lacks the folder the person asked for.
+    require(spec.home == VmHomeAccess.NONE || spec.shares.any { it.tag == VmSpec.HOME_SHARE_TAG }) {
+        "The home folder share must be resolved before the domain is rendered"
+    }
     val arch = spec.arch
     val x86 = arch == GuestArch.X86_64
     val kvm = spec.acceleration == VmAcceleration.KVM
@@ -269,7 +275,7 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
     if (spec.firmware != VmFirmware.BIOS) add(HostCapability.OVMF_UEFI)
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) add(HostCapability.OVMF_SECURE_BOOT)
     if (spec.tpm) add(HostCapability.SWTPM)
-    if (spec.shares.isNotEmpty()) add(HostCapability.VIRTIOFS)
+    if (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) add(HostCapability.VIRTIOFS)
     if (spec.network == VmNetwork.BRIDGE) add(HostCapability.QEMU_BRIDGE_HELPER)
     when (spec.display) {
         VmDisplay.SPICE -> add(HostCapability.SPICE)

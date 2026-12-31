@@ -67,7 +67,8 @@
       { "id": "none", "label": "None", "need": "keep your files out of reach" },
       { "id": "chosen-read", "label": "Folders I choose, to read", "need": "read folders you choose" },
       { "id": "chosen-write", "label": "Folders I choose, to read and change", "need": "change folders you choose" },
-      { "id": "home", "label": "My whole home folder", "need": "reach your home folder" }
+      { "id": "home-read", "label": "My whole home folder, to read", "need": "read your whole home folder" },
+      { "id": "home", "label": "My whole home folder, to read and change", "need": "reach your home folder" }
     ]
   },
   {

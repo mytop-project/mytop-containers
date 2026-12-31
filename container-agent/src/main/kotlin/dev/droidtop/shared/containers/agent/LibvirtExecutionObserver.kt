@@ -16,7 +16,10 @@ import kotlin.concurrent.withLock
 internal data class VmExecution(val id: String, val domainId: Int)
 
 /** Active QEMU IDs are meaningful only while this private provider connection is alive. */
-internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Closeable {
+internal class LibvirtExecutionObserver(
+    private val enrolledUuid: String,
+    private val connection: dev.droidtop.shared.containers.engine.LibvirtConnection = dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION,
+) : Closeable {
     private data class Session(
         val process: Process,
         var activation: VmExecution? = null,
@@ -98,7 +101,7 @@ internal class LibvirtExecutionObserver(private val enrolledUuid: String) : Clos
     }
 
     private fun openSession(): Session = Session(
-        ProcessBuilder("/usr/bin/python3", "-I", "-u", "-c", OBSERVE_EXECUTION, enrolledUuid)
+        ProcessBuilder("/usr/bin/python3", "-I", "-u", "-c", libvirtScript(OBSERVE_EXECUTION, connection), enrolledUuid)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start(),
     )
 

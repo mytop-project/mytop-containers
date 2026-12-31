@@ -3,6 +3,7 @@ package dev.droidtop.shared.containers.agent
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReport
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.VmDefineReply
 import dev.droidtop.shared.containers.engine.VmProvisioning
 import dev.droidtop.shared.containers.engine.VmSpec
@@ -149,8 +150,21 @@ internal class VmProvisioner(
     private val manager: DomainManager,
     private val toolchain: QemuToolchain = SystemQemuToolchain,
     private val runCommand: (List<String>) -> Boolean,
+    /** The home directory of the user this agent runs as; the spec only says how much of it the guest gets. */
+    private val homeDir: () -> String? = { System.getProperty("user.home") },
+    /** Writes the cloud-init seed for the home mount; returns null on success or what went wrong. */
+    private val writeSeed: (VmSpec, String) -> String? = { spec, path -> buildHomeSeed(spec, path, runCommand) },
 ) {
-    fun define(spec: VmSpec, host: HostCapabilityReport, libvirt: LibvirtCapabilityReply): VmDefineReply {
+    fun define(requested: VmSpec, host: HostCapabilityReport, libvirt: LibvirtCapabilityReply): VmDefineReply {
+        // This provisioner defines in the user session only. A spec for another connection is refused, never defined here.
+        if (requested.connection != LibvirtConnection.SESSION) {
+            return VmDefineReply.Refused(listOf("Creating a VM on ${requested.connection.uri} is not supported yet; nothing was created."))
+        }
+        val spec = try {
+            resolveHomeShare(requested, homeDir())
+        } catch (error: IllegalArgumentException) {
+            return VmDefineReply.Refused(listOf(error.message ?: "The home folder cannot be shared"))
+        }
         val reasons = mutableListOf<String>()
         val known = (libvirt as? LibvirtCapabilityReply.Report)?.report?.guest(spec.arch.libvirtName)
         reasons += unmetHostRequirements(spec, host, known)
@@ -177,8 +191,17 @@ internal class VmProvisioner(
             }
             created += path
         }
+        // The home mount's seed is ours to write, so a failure to write it is a failure to create, never a quiet skip.
+        (spec.provisioning as? VmProvisioning.CloudInit)?.takeIf { it.mountHome }?.let { seed ->
+            val problem = writeSeed(spec, seed.seedIsoPath)
+            if (problem != null) {
+                created.forEach(files::delete)
+                return VmDefineReply.Failed(problem)
+            }
+            created += seed.seedIsoPath
+        }
         return when (val result = manager.define(xml)) {
-            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created)
+            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec))
             is DomainResult.Failed -> {
                 created.forEach(files::delete)
                 VmDefineReply.Failed(result.reason)
@@ -198,7 +221,13 @@ internal class VmProvisioner(
             }
         }
         when (val provisioning = spec.provisioning) {
-            is VmProvisioning.CloudInit -> if (!files.exists(provisioning.seedIsoPath)) add("${provisioning.seedIsoPath}: no such seed image")
+            is VmProvisioning.CloudInit ->
+                if (provisioning.mountHome) {
+                    // The agent writes this seed, and never over a file that is already there.
+                    val folder = provisioning.seedIsoPath.substringBeforeLast('/', "").ifEmpty { "/" }
+                    if (files.exists(provisioning.seedIsoPath)) add("${provisioning.seedIsoPath}: already exists; refusing to overwrite it")
+                    else if (!files.isDirectory(folder)) add("${provisioning.seedIsoPath}: its folder does not exist")
+                } else if (!files.exists(provisioning.seedIsoPath)) add("${provisioning.seedIsoPath}: no such seed image")
             is VmProvisioning.Ignition -> if (!files.exists(provisioning.configPath)) add("${provisioning.configPath}: no such config")
             null -> Unit
         }

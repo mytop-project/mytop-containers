@@ -75,7 +75,7 @@ internal fun parsePodmanStats(json: String, enrolled: List<Compartment>): List<W
 
 /** Parses the libvirt stats script's `uuid cpu_ns balloon_kib` lines. */
 internal fun parseLibvirtStats(output: String, enrolled: List<Compartment>): List<WorkloadMetrics> {
-    val byUuid = enrolled.filter { it.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION }.associateBy { it.runtime.instanceId }
+    val byUuid = enrolled.filter { it.runtime.backend.isLibvirt }.associateBy { it.runtime.instanceId }
     return output.lineSequence().mapNotNull { line ->
         val f = line.trim().split(' ')
         if (f.size != 3) return@mapNotNull null
@@ -121,10 +121,10 @@ internal class WorkloadObserver(
             val parsed = if (out != null && out.exitCode == 0) runCatching { parsePodmanStats(out.stdout, enrolled) }.getOrNull() else null
             if (parsed == null) missing += podman.map { it.id } else readings += parsed
         }
-        val vms = enrolled.filter { it.runtime.backend == CompartmentBackend.LIBVIRT_QEMU_SESSION }
-        if (vms.isNotEmpty()) {
+        // One query per libvirt connection: the user session and the system daemon are asked separately.
+        for ((connection, vms) in enrolled.filter { it.runtime.backend.isLibvirt }.groupBy { it.runtime.backend.libvirtConnection!! }) {
             val out = try {
-                run(listOf("/usr/bin/python3", "-I", "-c", STATS_SCRIPT) + vms.map { it.runtime.instanceId })
+                run(listOf("/usr/bin/python3", "-I", "-c", libvirtScript(STATS_SCRIPT, connection)) + vms.map { it.runtime.instanceId })
             } catch (_: IOException) {
                 null
             }

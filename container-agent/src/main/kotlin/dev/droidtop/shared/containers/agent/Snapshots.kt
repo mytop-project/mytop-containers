@@ -110,7 +110,10 @@ internal fun localPodmanImageCommand(arguments: List<String>): List<String> =
     listOf("/usr/bin/podman", "--remote=false") + arguments
 
 /** Libvirt domain snapshots in the user's session. Internal snapshots need qcow2 disks; revert discards the present state. */
-internal class LibvirtSnapshots(private val run: (List<String>, String?) -> ProviderOutput) {
+internal class LibvirtSnapshots(
+    private val connection: dev.droidtop.shared.containers.engine.LibvirtConnection = dev.droidtop.shared.containers.engine.LibvirtConnection.SESSION,
+    private val run: (List<String>, String?) -> ProviderOutput,
+) {
     fun create(uuid: String, label: String, description: String): SnapshotReply {
         if (!LABEL.matches(label)) return SnapshotReply.Refused("Use a snapshot name of lowercase letters, digits, dots, dashes or underscores")
         val xml = "<domainsnapshot><name>$label</name><description>${description.filter { !it.isISOControl() }.take(200).xmlEscaped()}</description></domainsnapshot>"
@@ -150,7 +153,7 @@ internal class LibvirtSnapshots(private val run: (List<String>, String?) -> Prov
     }
 
     private fun call(operation: String, uuid: String, label: String, xml: String?): ProviderOutput? = try {
-        run(listOf("/usr/bin/python3", "-I", "-c", SNAPSHOT_SCRIPT, operation, uuid, label), xml)
+        run(listOf("/usr/bin/python3", "-I", "-c", libvirtScript(SNAPSHOT_SCRIPT, connection), operation, uuid, label), xml)
     } catch (_: IOException) {
         null
     }
@@ -192,5 +195,5 @@ private fun String.xmlEscaped() = replace("&", "&amp;").replace("<", "&lt;").rep
 /** Picks the snapshot mechanism for an enrolled compartment. */
 internal fun snapshotKind(compartment: Compartment): String = when (compartment.runtime.backend) {
     CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER -> "podman-commit"
-    CompartmentBackend.LIBVIRT_QEMU_SESSION -> "libvirt-internal"
+    CompartmentBackend.LIBVIRT_QEMU_SESSION, CompartmentBackend.LIBVIRT_QEMU_SYSTEM -> "libvirt-internal"
 }

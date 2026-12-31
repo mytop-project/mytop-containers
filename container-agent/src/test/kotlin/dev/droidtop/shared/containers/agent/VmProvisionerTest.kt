@@ -76,6 +76,18 @@ class VmProvisionerTest {
     }
 
     @Test
+    fun aSystemConnectionSpecIsRefusedNeverDefinedInTheUserSession() {
+        val files = FakeFiles()
+        val manager = FakeManager()
+        val ran = mutableListOf<List<String>>()
+        val reply = provisioner(files, manager, ran).define(spec.copy(connection = LibvirtConnection.SYSTEM), host, libvirt)
+        assertTrue(reply is VmDefineReply.Refused)
+        assertTrue((reply as VmDefineReply.Refused).reasons.single().contains("qemu:///system"))
+        assertTrue(manager.defined.isEmpty())
+        assertTrue(ran.isEmpty())
+    }
+
+    @Test
     fun neverOverwritesAnExistingImage() {
         val files = FakeFiles(mutableSetOf("/v/box.qcow2"))
         val ran = mutableListOf<List<String>>()

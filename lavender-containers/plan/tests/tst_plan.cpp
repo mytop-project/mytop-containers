@@ -244,6 +244,25 @@ private Q_SLOTS:
                                       && r.toObject().value(QStringLiteral("value")) == w.toObject().value(QStringLiteral("value")));
                 check(found, QStringLiteral("resolution %1=%2").arg(w.toObject().value(QStringLiteral("key")).toString(), w.toObject().value(QStringLiteral("value")).toString()));
             }
+            // Each blocked answer carries its own alternatives, all of them, and the original answers are untouched.
+            const QJsonObject wantChoices = want.value(QStringLiteral("choices")).toObject();
+            const QJsonArray gotChoices = got.value(QStringLiteral("choices")).toArray();
+            if (!wantChoices.isEmpty()) check(gotChoices.size() == wantChoices.size(), QStringLiteral("choice count"));
+            for (auto it = wantChoices.begin(); it != wantChoices.end(); ++it) {
+                bool seen = false;
+                for (const QJsonValue &c : gotChoices) {
+                    if (c.toObject().value(QStringLiteral("key")).toString() != it.key()) continue;
+                    seen = true;
+                    QStringList have;
+                    for (const QJsonValue &a : c.toObject().value(QStringLiteral("alternatives")).toArray()) have.append(a.toObject().value(QStringLiteral("value")).toString());
+                    QStringList wanted = strings(QJsonValue(it.value()));
+                    have.sort();
+                    wanted.sort();
+                    check(have == wanted, QStringLiteral("alternatives for ") + it.key());
+                    check(!c.toObject().value(QStringLiteral("reasons")).toArray().isEmpty(), QStringLiteral("a reason for ") + it.key());
+                }
+                check(seen, QStringLiteral("choice ") + it.key());
+            }
             if (want.contains(QStringLiteral("resolutionCount"))) check(resolutions.size() == want.value(QStringLiteral("resolutionCount")).toInt(), QStringLiteral("resolution count"));
             // A conflict never names a provider: nothing is picked behind the person's back.
             check(actual.value(QStringLiteral("provider")).toString().isEmpty(), QStringLiteral("no provider in a conflict"));
@@ -316,6 +335,7 @@ private Q_SLOTS:
         QSet<QString> vmKeys;
         const QJsonObject vms = fixtures.value(QStringLiteral("vm")).toObject();
         for (const QJsonValue &v : vms) for (const QString &k : v.toObject().keys()) vmKeys.insert(k);
+        for (const QJsonValue &v : fixtures.value(QStringLiteral("vmPlan")).toObject()) for (const QString &k : v.toObject().keys()) vmKeys.insert(k);
         for (const QJsonValue &v : list) {
             const QJsonObject vector = v.toObject();
             const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
@@ -340,6 +360,58 @@ private Q_SLOTS:
         input.name = QStringLiteral("two words");
         QVERIFY(planner.createRequest(container, input, &error).isEmpty());
         QVERIFY(!error.isEmpty());
+    }
+
+    // Whole home is an access level in the request, never a path: the service resolves the real home of the user it runs as.
+    void wholeHomeAndHostServicesBecomeAnAccessLevelAndABridgeNotAPath()
+    {
+        const Planner planner;
+        QJsonObject vector;
+        for (const QJsonValue &v : vectors())
+            if (v.toObject().value(QStringLiteral("name")).toString().startsWith(QStringLiteral("whole OS, full desktop, whole home"))) vector = v.toObject();
+        QVERIFY(!vector.isEmpty());
+        const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+        QVERIFY(plan.ready());
+        QCOMPARE(plan.provider, QStringLiteral("libvirt-session"));
+        CreateInput input;
+        input.name = QStringLiteral("whole-os");
+        input.diskPath = QStringLiteral("/data/disks/whole-os.qcow2");
+        input.installer = QStringLiteral("/iso/installer.iso");
+        input.bridge = QStringLiteral("virbr0");
+        // Even a client that has folders on hand must not turn the home folder into a share path.
+        input.folders.append({QDir::homePath() + QStringLiteral("/Documents"), true});
+        QString error;
+        const QJsonObject made = planner.createRequest(plan, input, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        const QJsonObject spec = made.value(QStringLiteral("spec")).toObject();
+        QCOMPARE(spec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_WRITE"));
+        QCOMPARE(spec.value(QStringLiteral("network")).toString(), QStringLiteral("BRIDGE"));
+        QCOMPARE(spec.value(QStringLiteral("bridge")).toString(), QStringLiteral("virbr0"));
+        QCOMPARE(spec.value(QStringLiteral("display")).toString(), QStringLiteral("SPICE"));
+        QVERIFY(!spec.contains(QStringLiteral("shares")));
+        QVERIFY(!QJsonDocument(spec).toJson().contains(QDir::homePath().toUtf8()));
+
+        // Read only is its own choice and stays read only.
+        QJsonObject readOnly = vector;
+        QJsonObject request = readOnly.value(QStringLiteral("request")).toObject();
+        QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
+        answers.insert(QStringLiteral("files"), QStringLiteral("home-read"));
+        request.insert(QStringLiteral("answers"), answers);
+        readOnly.insert(QStringLiteral("request"), request);
+        const Plan roPlan = planner.plan(requestFor(readOnly), capabilitiesFor(readOnly));
+        QVERIFY(roPlan.ready());
+        QCOMPARE(planner.createRequest(roPlan, input, &error).value(QStringLiteral("spec")).toObject().value(QStringLiteral("home")).toString(), QStringLiteral("READ_ONLY"));
+
+        // Without virtiofsd or the bridge helper the request is a conflict that says what is missing; nothing is dropped.
+        QJsonObject missing = vector;
+        missing.insert(QStringLiteral("evidence"), QJsonArray{QStringLiteral("KVM_DEVICE"), QStringLiteral("OVMF_UEFI"), QStringLiteral("SWTPM"), QStringLiteral("SPICE")});
+        const Plan blocked = planner.plan(requestFor(missing), capabilitiesFor(missing));
+        QCOMPARE(blocked.status, QStringLiteral("conflict"));
+        QStringList texts;
+        for (const ConflictChoice &c : blocked.conflict->choices) for (const ValidationResult &r : c.reasons) texts.append(r.text);
+        QVERIFY2(texts.join(QLatin1Char(' ')).contains(QStringLiteral("virtiofsd")), qPrintable(texts.join(QLatin1Char(' '))));
+        QVERIFY2(texts.join(QLatin1Char(' ')).contains(QStringLiteral("bridge helper")), qPrintable(texts.join(QLatin1Char(' '))));
+        QCOMPARE(blocked.requirements.value(QStringLiteral("files")).value.toString(), QStringLiteral("home"));
     }
 
     void panelsFollowTheProvidersCapabilities()

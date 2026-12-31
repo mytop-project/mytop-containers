@@ -6,6 +6,11 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class VmSpec(
     val name: String,
+    /**
+     * Where the domain is defined. [LibvirtConnection.SYSTEM] is the root `libvirtd`, reached with the user's own libvirt
+     * authorization; a VM there runs as libvirt's QEMU user, so it cannot use this user's PipeWire runtime directory.
+     */
+    val connection: LibvirtConnection = LibvirtConnection.SESSION,
     val guest: VmGuest = VmGuest.LINUX,
     val arch: GuestArch = GuestArch.X86_64,
     /** A libvirt machine type such as `q35` or `virt`. Null picks the architecture's usual one. */
@@ -19,6 +24,12 @@ data class VmSpec(
     val disks: List<VmDisk>,
     val provisioning: VmProvisioning? = null,
     val shares: List<VirtiofsShare> = emptyList(),
+    /**
+     * The desktop user's whole home folder. The spec carries only the access level; the agent resolves the real home
+     * directory of the user it runs as when the VM is defined, so no path is ever written into a spec by a client. It
+     * becomes the virtiofs share tagged [HOME_SHARE_TAG].
+     */
+    val home: VmHomeAccess = VmHomeAccess.NONE,
     val network: VmNetwork = VmNetwork.USER,
     /** The host bridge for [VmNetwork.BRIDGE], such as `virbr0`. Null for every other mode. */
     val bridge: String? = null,
@@ -47,6 +58,14 @@ data class VmSpec(
         require(shares.size <= 16 && shares.map(VirtiofsShare::tag).toSet().size == shares.size) {
             "Use up to 16 shares with distinct tags"
         }
+        (provisioning as? VmProvisioning.CloudInit)?.let {
+            require(!it.mountHome || (home != VmHomeAccess.NONE && guest == VmGuest.LINUX)) {
+                "Mounting the home folder in the guest needs a Linux guest and home access"
+            }
+        }
+        require(connection == LibvirtConnection.SESSION || pipewireRuntimeDir == null) {
+            "A system VM runs as libvirt's QEMU user and cannot use your PipeWire sound; choose a session VM for sound"
+        }
         pipewireRuntimeDir?.let { requireAbsolutePath(it, "PipeWire runtime directory") }
         require(cpuPinning.isEmpty() || cpuPinning.size == cpus) { "Pin every virtual CPU or none: ${cpuPinning.size} given for $cpus" }
         require(cpuPinning.toSet().size == cpuPinning.size) { "Pin each virtual CPU to a different host CPU" }
@@ -64,6 +83,8 @@ data class VmSpec(
     }
 
     companion object {
+        /** The virtiofs tag of the home share; the guest mounts it by this name. */
+        const val HOME_SHARE_TAG = "home"
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
         private val BRIDGE_NAME = Regex("[A-Za-z][A-Za-z0-9_.-]{0,14}")
         private val MACHINE = Regex("[a-z0-9][a-z0-9._-]{0,63}")
@@ -143,9 +164,13 @@ data class VmDisk(
 
 @Serializable
 sealed interface VmProvisioning {
-    /** A cloud-init NoCloud seed ISO (volume label `cidata`) attached as a read-only CD-ROM. */
+    /**
+     * A cloud-init NoCloud seed ISO (volume label `cidata`) attached as a read-only CD-ROM. With [mountHome] the agent
+     * writes the seed itself (the file must not exist yet) so a guest that runs cloud-init mounts the home share
+     * by tag at boot; without it the seed is existing media the caller made.
+     */
     @Serializable
-    data class CloudInit(val seedIsoPath: String) : VmProvisioning {
+    data class CloudInit(val seedIsoPath: String, val mountHome: Boolean = false) : VmProvisioning {
         init { requireAbsolutePath(seedIsoPath, "Seed ISO path") }
     }
 
@@ -172,6 +197,10 @@ data class VirtiofsShare(val hostDir: String, val tag: String, val readOnly: Boo
         val TAG = Regex("[A-Za-z0-9_-]{1,36}")
     }
 }
+
+/** How much of the desktop user's home folder the guest gets. */
+@Serializable
+enum class VmHomeAccess { NONE, READ_ONLY, READ_WRITE }
 
 @Serializable
 enum class VmNetwork {

@@ -25,6 +25,12 @@ Rectangle {
     readonly property bool wholeOs: (requirement("workload") || {}).value === "operating-system"
     readonly property bool displayConflict: wholeOs && (requirement("display") || {}).value === "app-window"
         && osProviders.length > 0 && !osProviders.some(p => p.display.includes("app-window"))
+    /// Every provider that could run what was asked (the workload and system), available or not, so each one's real status shows.
+    readonly property var relevantProviders: {
+        const workload = (requirement("workload") || {}).value
+        const system = (requirement("os") || {}).value
+        return manager.planProviders().filter(p => (!workload || p.workloads.includes(workload)) && (!system || p.os.includes(system)))
+    }
     function providerStatus(provider) {
         const report = manager.providers
         if (!report.loaded) return "Checking providers…"
@@ -362,22 +368,68 @@ Rectangle {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: LavenderPalette.textPrimary
-                            text: flow.displayConflict
-                                  ? "A whole operating system needs its own desktop to show windows. It cannot show individual app windows on this desktop. Changing the display keeps your trust choice."
-                                  : flow.plan.conflict ? flow.plan.conflict.problem.text : ""
+                            text: flow.plan.conflict ? flow.plan.conflict.problem.text : ""
                         }
+                        // Which providers could do what was asked, and what each reports here, so a provider that is only
+                        // "detected" is never mistaken for one that can run this.
                         Label {
                             objectName: "osProviderStatus"
-                            visible: flow.wholeOs
+                            visible: flow.relevantProviders.length > 0
                             Layout.fillWidth: true
                             color: LavenderPalette.textMuted
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
-                            text: visible ? flow.osProviders.map(p => flow.providerStatus(p)).join("\n") : ""
+                            text: visible ? flow.relevantProviders.map(p => flow.providerStatus(p)).join("\n") : ""
+                        }
+                        // Every answer the nearest provider cannot meet, each with its own way out. Nothing is changed until one is picked.
+                        Repeater {
+                            model: flow.plan.conflict && flow.plan.conflict.choices ? flow.plan.conflict.choices : []
+                            ColumnLayout {
+                                id: blocker
+                                required property var modelData
+                                objectName: "conflictBlocker_" + modelData.key
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Label {
+                                    objectName: "blockerReason_" + blocker.modelData.key
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: LavenderPalette.textPrimary
+                                    textFormat: Text.PlainText
+                                    text: blocker.modelData.reasons.map(r => r.text).join(" ")
+                                          + (blocker.modelData.key === "display" && flow.wholeOs && flow.displayConflict
+                                             ? " A whole operating system shows its own desktop; it cannot show individual app windows on this desktop. Changing the display keeps your trust choice." : "")
+                                }
+                                Label {
+                                    objectName: "blockerNoAlternative_" + blocker.modelData.key
+                                    visible: blocker.modelData.alternatives.length === 0
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: LavenderPalette.textMuted
+                                    font.pixelSize: LavenderPalette.fontSizeSmall
+                                    text: blocker.modelData.key === "workload" || blocker.modelData.key === "os"
+                                          ? "This is what you asked to run, so it is not offered as something to change."
+                                          : "Nothing else is available for this question here."
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Repeater {
+                                        model: blocker.modelData.alternatives
+                                        Button {
+                                            required property var modelData
+                                            objectName: "alternative_" + modelData.key + "_" + (Array.isArray(modelData.value) ? "without" : modelData.value)
+                                            text: modelData.label
+                                            onClicked: flow.setAnswer(modelData.key, modelData.value)
+                                        }
+                                    }
+                                }
+                            }
                         }
                         Button {
                             objectName: "useFullDesktop"
                             visible: flow.displayConflict && !!flow.plan.conflict && !flow.plan.conflict.resolutions.some(r => r.key === "display" && r.value === "full-desktop")
+                                     && !(flow.plan.conflict.choices || []).some(c => c.alternatives.some(a => a.key === "display" && a.value === "full-desktop"))
                             text: "Use its own full desktop"
                             onClicked: flow.setAnswer("display", "full-desktop")
                         }
@@ -392,7 +444,7 @@ Rectangle {
                             color: LavenderPalette.textMuted
                             font.pixelSize: LavenderPalette.fontSizeSmall
                             visible: !!flow.plan.conflict && flow.plan.conflict.resolutions.length > 0
-                            text: "Any one of these would work:"
+                            text: "Changing just one of these would be enough on its own:"
                         }
                         Flow {
                             Layout.fillWidth: true
@@ -554,6 +606,17 @@ Rectangle {
                         }
                     }
                     Loader { id: isoPicker; active: false }
+                    // Whole home for a virtual machine: said plainly in the review, with what the guest still has to do.
+                    Label {
+                        objectName: "wholeHomeNote"
+                        visible: flow.isVm && ((flow.requirement("files") || {}).value === "home" || (flow.requirement("files") || {}).value === "home-read")
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: LavenderPalette.textPrimary
+                        text: "Your whole home folder is shared with the virtual machine, "
+                              + ((flow.requirement("files") || {}).value === "home-read" ? "to read only" : "to read and change")
+                              + ". It is not mounted for you: after you install the system, mount it inside the guest. The command is shown when the machine is created. Windows needs the virtio-win virtiofs driver and WinFsp."
+                    }
                     Label {
                         visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"
                         color: LavenderPalette.textPrimary

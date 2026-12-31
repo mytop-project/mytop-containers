@@ -1,4 +1,51 @@
 {
+  "vmPlan": {
+    "linux-home-read-only": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_ONLY",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-home-read-write-bridge": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "bridge": "virbr0",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_WRITE",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "BRIDGE",
+      "tpm": false,
+      "video": "VIRTIO"
+    }
+  },
   "container": {
     "default": {
       "audio": false,

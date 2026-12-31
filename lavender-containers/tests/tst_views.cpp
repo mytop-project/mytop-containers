@@ -1679,6 +1679,163 @@ esac
         delete page;
     }
 
+    // The owner's two creation screenshots, through the Manager's New environment entry point. libvirt (session) is the only provider that
+    // can run a whole operating system here and the system provider is unsupported, so every requested choice it cannot meet must be named
+    // with its own alternatives, and none of them may be changed unless the person picks it.
+    void severalBlockedChoicesAreAllShownWithTheirOwnAlternatives()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createEnvironment")).value(0), "clicked"));
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return true; return false; });
+            for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
+        QVERIFY(item(QStringLiteral("planCreatePage")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
+        auto *wizard = item(QStringLiteral("planCreatePage"));
+        QVERIFY(waitFor([&] { return !wizard->property("plan").toMap().value("candidates").toList().isEmpty(); }));
+        // The folder-sharing evidence (virtiofs) is missing in this fixture, so read-only or writable folders are not on offer either.
+        QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool(); }));
+
+        QVariantMap screenshot{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "home"},
+                               {"network", "host"}, {"devices", QVariantList{}}, {"trust", "untrusted"}};
+        wizard->setProperty("answers", screenshot);
+        QVERIFY(item("conflictText"));
+        // The actual providers: the session one is available, the system one says why it is not.
+        QVERIFY(waitFor([&] { const QString s = item("osProviderStatus")->property("text").toString(); return s.contains("libvirt (session) — Available") && s.contains("libvirt (system) — This environment service runs as you."); }));
+        // This host has neither virtiofsd nor a bridge helper, and the reasons say exactly that instead of "cannot".
+        QVERIFY(waitFor([&] { return item("blockerReason_files")->property("text").toString().contains("libvirt (session) needs virtiofsd"); }));
+        QVERIFY(item("blockerReason_files")->property("text").toString().contains("to reach your home folder"));
+        QVERIFY(item("blockerReason_network")->property("text").toString().contains("libvirt (session) needs a QEMU bridge helper"));
+        QVERIFY(item("blockerReason_network")->property("text").toString().contains("to reach services on this computer"));
+        QVERIFY(absent("conflictBlocker_display"));
+        QVERIFY(item("alternative_files_none"));
+        QVERIFY(item("alternative_network_none"));
+        QVERIFY(item("alternative_network_internet"));
+        QVERIFY(absent("alternative_files_home"));
+        // Nothing was weakened for the person.
+        QCOMPARE(wizard->property("answers").toMap().value("files").toString(), QStringLiteral("home"));
+        QCOMPARE(wizard->property("answers").toMap().value("network").toString(), QStringLiteral("host"));
+        QCOMPARE(wizard->property("plan").toMap().value("status").toString(), QStringLiteral("conflict"));
+        QVERIFY(wizard->property("plan").toMap().value("provider").toString().isEmpty());
+
+        // Choosing one alternative changes only that answer; the other blocker stays, and so does the trust choice.
+        QVERIFY(QMetaObject::invokeMethod(item("alternative_files_none"), "clicked"));
+        QVERIFY(waitFor([&] { return absent("conflictBlocker_files"); }));
+        QCOMPARE(wizard->property("answers").toMap().value("network").toString(), QStringLiteral("host"));
+        QCOMPARE(wizard->property("answers").toMap().value("trust").toString(), QStringLiteral("untrusted"));
+        QVERIFY(item("conflictBlocker_network"));
+
+        // The second screenshot: app windows asked for as well, so three choices are blocked at once.
+        screenshot.insert("display", "app-window");
+        wizard->setProperty("answers", screenshot);
+        QVERIFY(item("conflictBlocker_display"));
+        QVERIFY(item("conflictBlocker_files"));
+        QVERIFY(item("conflictBlocker_network"));
+        QVERIFY(item("blockerReason_display")->property("text").toString().contains("individual app windows"));
+        QVERIFY(item("alternative_display_full-desktop"));
+        QVERIFY(item("alternative_display_none"));
+        QVERIFY(absent("alternative_display_app-window"));
+        QCOMPARE(wizard->property("answers").toMap().value("display").toString(), QStringLiteral("app-window"));
+        QVERIFY(waitFor([&] { return item("osProviderStatus")->property("text").toString().contains("libvirt (system)"); }));
+
+        // None of this created, enrolled, started or stopped anything.
+        const QString log = daemon.requests.join('\n');
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")})
+            QVERIFY2(!log.contains(verb), qPrintable(verb));
+        delete page;
+    }
+
+    // The same two screenshots on a host that has virtiofsd and a QEMU bridge helper: whole home and host services are composed from
+    // them, so the first one is simply ready as asked, and the second is blocked by the display alone, with nothing else weakened.
+    void wholeHomeAndHostServicesWorkWhenTheHostHasVirtiofsAndABridgeHelper()
+    {
+        FakeDaemon daemon;
+        daemon.virtiofsAvailable = true;
+        daemon.bridgeHelperAvailable = true;
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}", {{QStringLiteral("manager"), QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createEnvironment")).value(0), "clicked"));
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            waitFor([&] { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return true; return false; });
+            for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
+        QVERIFY(item(QStringLiteral("planCreatePage")));
+        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
+        auto *wizard = item(QStringLiteral("planCreatePage"));
+        QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("host").toMap().contains("VIRTIOFS"); }));
+
+        // Screenshot 1: a whole Linux OS, its own full desktop, the whole home folder, host services.
+        QVariantMap screenshot{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "home"},
+                               {"network", "host"}, {"devices", QVariantList{}}, {"trust", "untrusted"}};
+        wizard->setProperty("answers", screenshot);
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
+        QCOMPARE(wizard->property("plan").toMap().value("provider").toString(), QStringLiteral("libvirt-session"));
+        QCOMPARE(wizard->property("plan").toMap().value("create").toString(), QStringLiteral("vm"));
+        QVERIFY(absent("conflictBox"));
+        // Exactly what was asked, nothing weakened and the trust choice kept.
+        const QVariantMap answers = wizard->property("answers").toMap();
+        QCOMPARE(answers.value("files").toString(), QStringLiteral("home"));
+        QCOMPARE(answers.value("network").toString(), QStringLiteral("host"));
+        QCOMPARE(answers.value("display").toString(), QStringLiteral("full-desktop"));
+        QCOMPARE(answers.value("trust").toString(), QStringLiteral("untrusted"));
+
+        // Read only is its own choice.
+        screenshot.insert("files", "home-read");
+        wizard->setProperty("answers", screenshot);
+        QVERIFY(waitFor([&] { return wizard->property("plan").toMap().value("status").toString() == QStringLiteral("ready")
+                                     && wizard->property("plan").toMap().value("requirements").toMap().value("files").toMap().value("value").toString() == QStringLiteral("home-read"); }));
+        screenshot.insert("files", "home");
+
+        // Screenshot 2: app windows. Only the display blocks; whole home and host services are not offered as things to drop.
+        screenshot.insert("display", "app-window");
+        wizard->setProperty("answers", screenshot);
+        QVERIFY(item("conflictBox"));
+        QVERIFY(item("conflictBlocker_display"));
+        QVERIFY(absent("conflictBlocker_files"));
+        QVERIFY(absent("conflictBlocker_network"));
+        QVERIFY(item("blockerReason_display")->property("text").toString().contains("individual app windows"));
+        QVERIFY(item("alternative_display_full-desktop"));
+        QCOMPARE(wizard->property("answers").toMap().value("files").toString(), QStringLiteral("home"));
+        QCOMPARE(wizard->property("answers").toMap().value("network").toString(), QStringLiteral("host"));
+        QCOMPARE(wizard->property("answers").toMap().value("display").toString(), QStringLiteral("app-window"));
+        QCOMPARE(wizard->property("answers").toMap().value("trust").toString(), QStringLiteral("untrusted"));
+
+        // Looking at all this created, enrolled, started or stopped nothing.
+        const QString log = daemon.requests.join('\n');
+        for (const QString &verb : {QStringLiteral("integrated-create"), QStringLiteral("vm-define"), QStringLiteral("enroll"), QStringLiteral("compartment-start"), QStringLiteral("compartment-stop")})
+            QVERIFY2(!log.contains(verb), qPrintable(verb));
+        delete page;
+    }
+
     // Tracker #1016 section 3: New environment opens the decision flow. Opening it only reads; Simple asks one open question at a
     // time, and Create sends what the plan says.
     void theManagerOffersNewEnvironmentAndOpeningItCreatesOrEnrollsNothing()
@@ -1721,7 +1878,7 @@ esac
                                        {"os", "linux"}, {"files", "none"}, {"network", "internet"}, {"devices", QVariantList{}}};
         wizard->setProperty("answers", incompatible);
         QVERIFY(item("conflictText"));
-        QVERIFY(item("conflictText")->property("text").toString().contains("individual app windows"));
+        QVERIFY(item("blockerReason_display")->property("text").toString().contains("individual app windows"));
         QVERIFY(item("osProviderStatus"));
         QVERIFY(waitFor([&] { return item("osProviderStatus")->property("text").toString().contains("libvirt (session)"); }));
         wizard->setProperty("answers", QVariantMap{});

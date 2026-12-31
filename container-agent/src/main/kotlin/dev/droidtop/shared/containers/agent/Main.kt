@@ -10,6 +10,7 @@ import dev.droidtop.shared.containers.engine.ResourceReadingReason
 import dev.droidtop.shared.containers.engine.ComposeProjectsReply
 import dev.droidtop.shared.containers.engine.DockerCompatReport
 import dev.droidtop.shared.containers.engine.CompartmentBackend
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.CompartmentCapabilities
 import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
@@ -243,7 +244,10 @@ fun main(args: Array<String>) {
                 require(args.size in 3..4 && (args.size == 3 || args[3] == "--delete-disks")) { "Usage: rainbow-virtd vm-delete ID UUID [--delete-disks]" }
                 val runtime = inventoryEditingUser()
                 val id = args[1].also(::validateCompartmentId)
-                val expected = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args[2])
+                // The enrolled kind says which libvirt connection the VM is on; a UUID alone never picks one.
+                val enrolledBackend = configuredCompartments(runtime.uid, hasLegacyContainer = false, allowMissingOverride = true)
+                    .firstOrNull { it.id == id }?.runtime?.backend?.takeIf { it.isLibvirt } ?: CompartmentBackend.LIBVIRT_QEMU_SESSION
+                val expected = CompartmentRuntime(enrolledBackend, args[2])
                 val dataHome = System.getenv("XDG_DATA_HOME")?.takeIf { it.startsWith("/") } ?: (System.getProperty("user.home") + "/.local/share")
                 val reply = VmDeleter(
                     run = { command -> runProvider(command, null, 60, 4096) },
@@ -255,6 +259,7 @@ fun main(args: Array<String>) {
                             error.message ?: "It could not be taken out of the list."
                         }
                     },
+                    connection = enrolledBackend.libvirtConnection!!,
                 ).delete(id, expected.instanceId, args.size == 4, "$dataHome/lavender-containers/disks")
                 println(json.encodeToString(VmDeleteReply.serializer(), reply))
                 if (reply !is VmDeleteReply.Deleted) exitProcess(2)
@@ -587,7 +592,7 @@ fun main(args: Array<String>) {
                         else -> podman.delete(compartment.id, name)
                     }
                 } else {
-                    val vm = LibvirtSnapshots { command, stdin -> runProvider(command, stdin, 600, 64 * 1024) }
+                    val vm = LibvirtSnapshots(compartment.runtime.backend.libvirtConnection ?: LibvirtConnection.SESSION) { command, stdin -> runProvider(command, stdin, 600, 64 * 1024) }
                     val uuid = compartment.runtime.instanceId
                     when (verb) {
                         "create" -> vm.create(uuid, name, "Mytop snapshot of ${compartment.id}")
@@ -912,7 +917,7 @@ private fun parseRequirement(name: String): CompartmentGuarantee =
 
 private fun parseCompartmentBackend(name: String): CompartmentBackend =
     CompartmentBackend.entries.firstOrNull { it.name == name }
-        ?: error("Use ROOTLESS_PODMAN or LIBVIRT_QEMU_SESSION as the backend")
+        ?: error("Use ROOTLESS_PODMAN, LIBVIRT_QEMU_SESSION or LIBVIRT_QEMU_SYSTEM as the backend")
 
 private fun encodeCompartmentInventory(compartments: List<Compartment>): String {
     val record = json.encodeToString(compartments)
@@ -923,6 +928,7 @@ private fun encodeCompartmentInventory(compartments: List<Compartment>): String 
 private fun compartmentBackend(runtime: CompartmentRuntime): ManagedContainerBackend = when (runtime.backend) {
     CompartmentBackend.ROOTLESS_PODMAN -> RootlessPodman(runtime.instanceId)
     CompartmentBackend.LIBVIRT_QEMU_SESSION -> LibvirtQemuSession(runtime.instanceId)
+    CompartmentBackend.LIBVIRT_QEMU_SYSTEM -> LibvirtQemuSession(runtime.instanceId, LibvirtConnection.SYSTEM)
     CompartmentBackend.INTEGRATED_CONTAINER -> IntegratedContainer(runtime.instanceId)
 }
 
@@ -1263,7 +1269,7 @@ private fun servePeer(
                                 ProvidersReply.Unavailable("The service is busy. Try again shortly.")
                             } else {
                                 try {
-                                    ProvidersReply.Report(providersReport(RealHost, probeHostCapabilities(), snapshot.entries, ::providerQuery))
+                                    ProvidersReply.Report(providersReport(RealHost, probeHostCapabilities(), snapshot.entries, ::providerQuery, systemProbe = { probeLibvirtSystem() }))
                                 } catch (_: RuntimeException) {
                                     ProvidersReply.Unavailable("The provider probe failed")
                                 }
@@ -1490,7 +1496,7 @@ private fun capabilitiesFor(runtime: CompartmentRuntime): CompartmentCapabilitie
     val residualAuthority = when (runtime.backend) {
         CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER ->
             setOf(CompartmentResidualAuthority.SHARED_HOST_KERNEL)
-        CompartmentBackend.LIBVIRT_QEMU_SESSION -> emptySet()
+        CompartmentBackend.LIBVIRT_QEMU_SESSION, CompartmentBackend.LIBVIRT_QEMU_SYSTEM -> emptySet()
     }
     return CompartmentCapabilities(runtime, emptySet(), residualAuthority)
 }

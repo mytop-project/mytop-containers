@@ -224,7 +224,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("SWTPM"), true, QStringLiteral("swtpm found"));
         add(QStringLiteral("SPICE"), true, QStringLiteral("spice module found"));
         add(QStringLiteral("VNC"), true, QStringLiteral("built in"));
-        add(QStringLiteral("VIRTIOFS"), false, QStringLiteral("virtiofsd not installed"));
+        add(QStringLiteral("VIRTIOFS"), virtiofsAvailable, virtiofsAvailable ? QStringLiteral("virtiofsd found") : QStringLiteral("virtiofsd not installed"));
+        add(QStringLiteral("QEMU_BRIDGE_HELPER"), bridgeHelperAvailable, bridgeHelperAvailable ? QStringLiteral("virbr0 is allowed") : QStringLiteral("qemu-bridge-helper is not installed"));
         reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
     } else if (words.at(1) == QLatin1String("libvirt-capabilities")) {
         auto strings = [](const QStringList &items) { QJsonArray list; for (const QString &item : items) list.append(item); return list; };

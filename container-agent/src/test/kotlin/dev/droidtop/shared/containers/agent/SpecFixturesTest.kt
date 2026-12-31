@@ -84,6 +84,13 @@ class SpecFixturesTest {
         assertEquals(VmFirmware.entries.toSet(), vms.map { it.firmware }.toSet())
         assertEquals(VmDisplay.entries.toSet(), vms.map { it.display }.toSet())
         assertEquals(VmNetwork.entries.toSet(), vms.map { it.network }.toSet())
+        // The planner's VMs: whole-home access, which the manual form does not offer, decoded by the real VmSpec too.
+        val planned = root.getValue("vmPlan").jsonObject.mapValues { (_, element) -> strict.decodeFromString(VmSpec.serializer(), element.toString()) }
+        assertEquals(
+            setOf(dev.droidtop.shared.containers.engine.VmHomeAccess.READ_ONLY, dev.droidtop.shared.containers.engine.VmHomeAccess.READ_WRITE),
+            planned.values.map { it.home }.toSet(),
+        )
+        assertTrue(planned.values.none { it.shares.isNotEmpty() })
         assertEquals(setOf(VmVideo.VIRTIO, VmVideo.QXL), vms.map { it.video }.toSet())
         val disks: List<VmDisk> = vms.flatMap { it.disks }
         assertEquals(setOf(VmBus.VIRTIO, VmBus.SATA, VmBus.USB), disks.map { it.bus }.toSet())

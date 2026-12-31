@@ -4,6 +4,7 @@ import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.EngineRequest
+import dev.droidtop.shared.containers.engine.LibvirtConnection
 
 // Keep the status list and lifecycle inspection on the same state names.
 internal val libvirtDomainStates = """
@@ -22,8 +23,12 @@ internal val libvirtDomainStates = """
 """.trimIndent() + "\n"
 
 /** Uses the distro's libvirt binding and resolves domains exclusively by UUID. */
-internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
-    private val executionObserver = LibvirtExecutionObserver(allowedId)
+internal class LibvirtQemuSession(
+    allowedId: String,
+    /** The connection this VM lives on. `qemu:///system` is reached only with the user's own libvirt authorization. */
+    val connection: LibvirtConnection = LibvirtConnection.SESSION,
+) : ProcessLifecycleBackend(allowedId, "libvirt QEMU") {
+    private val executionObserver = LibvirtExecutionObserver(allowedId, connection)
 
     fun observeExecution(): VmExecution? = executionObserver.observe()
 
@@ -130,7 +135,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     ): DisplayPreviewReply =
         withRuntimeOperation({ DisplayPreviewReply.Unavailable(it) }) {
             withObservedExecution(expectedExecution, { DisplayPreviewReply.Unavailable(it) }) { execution ->
-                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                when (val reply = captureLibvirtDisplay(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess, connection)) {
                     is DisplayPreviewReply.Captured -> reply.copy(executionId = execution.id)
                     is DisplayPreviewReply.Unavailable -> reply
                 }
@@ -143,7 +148,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
     ): SerialConsoleReply =
         withRuntimeOperation({ SerialConsoleReply.Unavailable(it) }) {
             withObservedExecution(expectedExecution, { SerialConsoleReply.Unavailable(it) }) { execution ->
-                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess)) {
+                when (val reply = sampleLibvirtSerialConsole(compartmentId, allowedId, execution.domainId, ::startRuntimeProcess, connection)) {
                     is SerialConsoleReply.Captured -> reply.copy(executionId = execution.id)
                     is SerialConsoleReply.Unavailable -> reply
                 }
@@ -168,7 +173,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
         expectedDomainId: Int? = null,
     ): ProcessBuilder =
         ProcessBuilder(
-            "/usr/bin/python3", "-I", "-c", LIFECYCLE, operation, allowedId,
+            "/usr/bin/python3", "-I", "-c", libvirtScript(LIFECYCLE, connection), operation, allowedId,
             (CompartmentGuarantee.SEPARATE_KERNEL in requirements).toString(),
             (CompartmentGuarantee.MEDIATED_FILES in requirements).toString(),
             expectedDomainId?.toString() ?: "-",
@@ -241,7 +246,7 @@ internal class LibvirtQemuSession(allowedId: String) : ProcessLifecycleBackend(a
 
     override fun failureReason(request: EngineRequest.Lifecycle): String = failureWithReason(
         "Libvirt could not ${request.operation} the VM", lastProviderText,
-        "The libvirt QEMU session operation failed. Check that python3-libvirt is installed, the service user can open qemu:///session, and the domain UUID exists",
+        "The libvirt QEMU operation failed. ${libvirtConnectionHint(connection)} Check that the domain UUID exists",
     )
 
     internal companion object {

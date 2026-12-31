@@ -311,6 +311,11 @@ class DistroboxProviderTest {
         assertEquals(1, distrobox.environments)
         assertEquals(1, list.single { it.id == "podman-user" }.environments)
         assertEquals(ProviderStatus.UNSUPPORTED_HERE, list.single { it.id == "libvirt-system" }.status)
+        // Even when libvirt lets the user open the system connection, the manager cannot create or manage VMs there yet.
+        val probed = providersReport(BoxHost(withDistrobox), libvirtReady, inventory, providerRun(), systemProbe = {
+            dev.droidtop.shared.containers.engine.LibvirtCapabilityReply.Unavailable("Authorization failed")
+        })
+        assertEquals(ProviderStatus.UNREACHABLE, probed.single { it.id == "libvirt-system" }.status)
         assertTrue("KVM acceleration" in list.single { it.id == "libvirt-session" }.capabilities)
     }
 

@@ -127,11 +127,19 @@ QJsonValue value;
 QString label;
 QJsonObject toJson() const;
 }
+struct ConflictChoice {
+QString key;
+QString question;
+QList<ValidationResult> reasons;
+QList<Resolution> alternatives;
+QJsonObject toJson() const;
+}
 struct Conflict {
 ValidationResult problem;
 QStringList blocking;
 QString closest;
 QList<Resolution> resolutions;
+QList<ConflictChoice> choices;
 }
 struct Request {
 QJsonObject answers;
