@@ -31,6 +31,8 @@ Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
 Recommends:     gtk3
 Recommends:     gtk-vnc2
+# SPICE displays (the planner's default); VNC viewing works without it.
+Recommends:     spice-gtk3
 Recommends:     python3-gobject
 
 %description vm

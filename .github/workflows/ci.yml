@@ -75,6 +75,19 @@ jobs:
           }
           grep -E 'tests="1" skipped="0"' container-agent/build/test-results/test/*NativeDistroboxTest.xml
 
+  native-viewer:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test private viewer routing and native SPICE bindings
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-spiceclientgtk-3.0 gir1.2-gtk-vnc-2.0 xvfb xauth
+          /usr/bin/python3 tools/test-view-compartment.py
+          xvfb-run -a /usr/bin/python3 tools/test-spice-introspection.py
+
   installed-launcher:
     runs-on: ubuntu-24.04
     steps:
