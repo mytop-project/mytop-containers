@@ -12,12 +12,10 @@ over one Qt 6 client library. Design: `../docs/lavender-containers-desktop-desig
   group by group, kind or status), the environment page (overview, what it can reach), and Create, which asks what to run, then
   base (images already on this computer first), name, size, network, storage and a review. `WorkloadFilter` only narrows and
   orders what the daemon reported. Images on this computer come from the user's own `podman images`, read only.
-- The standalone window (`rainbow-environment-manager`, `ManagerWindow.qml`) follows tracker #1008 section 6: a sidebar of ten
-  pages (Environments, Templates, Services, Devices, Policy, Defaults, Updates, Backups, Activity, Providers), a page header, and
-  a status bar whose counts filter the table. Below 760 px the sidebar is a drawer. A page whose backend the environment service
-  lacks shows what it will do and "Not available with this version of the environment service". Command line: `--page <id>`,
-  `--environment <id>`, `--section <name>`, `--create`; anything else prints usage. Ctrl+B collapses the sidebar, Alt+1 to Alt+0
-  jump to the pages.
+- The standalone window (`rainbow-environment-manager`, `ManagerWindow.qml`) contains
+  Environments, Templates and images, Activity, and Settings. Open the wizard with
+  `--create` or a box’s applications with `--environment <id> --section apps`.
+  A second launch sends the request to the existing window.
 - `plasmoid/`, `kcm/`: thin wrappers (panel applet `org.lavender.containers`, settings module `kcm_lavender_containers`).
 - `tests/`: `FakeDaemon` and two QtTest suites.
 
@@ -29,20 +27,41 @@ cmake -S lavender-containers -B build && cmake --build build && ctest --test-dir
 
 CI runs this in `.github/workflows/ci.yml` (job `desktop-ui`, Ubuntu 24.04, Qt 6.4, offscreen). Do not build it on the workstation.
 
-## Never run against
+## Native qualification
 
-Everything below was NOT exercised; the tests use a fake daemon that reproduces the reply shapes in the Kotlin sources.
+The hosted `native-distrobox` job uses a unique disposable Distrobox and rootless Podman.
+It exercises the provider code for creation, discovery, entry, application export, listing and
+removal, upgrade, refusal to delete a running box, and deletion after stopping. The manual
+`CI` workflow also runs `nativeBoxWizard` in `desktop-ui` with the built agent and Qt client.
+It tests the direct creation form, inventory reload, runtime identity and typed deletion.
+Do not enable either test in a personal session.
 
-- A real Podman, Docker-compatible socket, distrobox-style container, libvirt/QEMU VM (native or cross-architecture), or a Windows/WinBoat guest.
-- A real `container-agent` process: the Kotlin API is unit-tested only, and the real socket framing was not driven by the Qt client.
-- A real Lavender or Plasma session: `plasmoid/contents/ui/main.qml` and `kcm/contents/ui/main.qml` import KDE libraries that CI does
-  not have, so they were never loaded, not even syntax-checked by the QML engine. The plasmoid and KCM package metadata and install paths
-  are unverified against Plasma 6.8.
-- `pkcheck` and polkit: only the command line and the decision logic are tested; no policy file ships yet and no operation uses it.
-- Viewer launch (`mytop-view-compartment`), exported launcher entries, window-origin badges in Carabiner, desktop notifications on screen,
-  the QML plugin load path (`import Lavender.Containers` from an installed module), icons, translations, accessibility, dark/light themes.
-- Creation and removal against a real provider: the Environments page can create a container or a virtual machine, and the tests drive that flow
-  against the fake daemon only. No create has run against a real Podman or libvirt session yet.
+The Fedora `installed-manager` job resolves `mytop-containers.desktop` with
+`/usr/lib/lavender/share` first in `XDG_DATA_DIRS`. It checks the published manager and the
+candidate RPM in a clean container. Its inventory socket is a fixture. The packaged entry
+point and the rootless provider are tested separately. These checks do not exercise a real
+Lavender login, a graphical terminal emulator, a VM installation or an application launch.
+
+## Distrobox in the manager
+
+Use **Find containers** for existing boxes. The manager matches the full IDs from local
+Podman against its `manager=distrobox` label filter. Enrollment is explicit. To create a
+new box, open **New environment** and choose **Distrobox** in direct setup. A box shares
+the host kernel, home and desktop. Only allow an unverified image when you trust its
+source. Changing the image clears that choice. A policy rejection still blocks creation.
+
+Open a box’s full details for **Terminal** or **Upgrade in terminal**. Entry may start a
+stopped box. The terminal shows the outcome of an upgrade. Under **Applications**, use
+**List exports** to see exported launchers. For **Export** or **Remove launcher**, enter
+the absolute path to the guest desktop file. Removal asks for confirmation and leaves
+the app installed. These actions may start the box. Stop the box and type its exact name
+to delete it. Deletion also removes its Distrobox exports.
+
+The service only manages rootless Podman boxes. Docker, lilipod, rootful engines, fuzzy
+app-name matching, binary exports and installing guest packages from this panel are
+unsupported. Native actions require an agent that understands `compartment-distrobox`.
+A whole OS requires a VM provider. The current VM providers support a full desktop or
+no display. They cannot put individual guest app windows on this desktop.
 
 ### First run
 
