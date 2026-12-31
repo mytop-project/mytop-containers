@@ -99,7 +99,8 @@ xdo("windowfocus", "--sync", window)
 xdo("key", "Tab", "Tab", "Tab", "Tab", "Tab", "Tab", "space")
 capture("03-discovery")
 assert calls.read_text().splitlines() == [f"discover {kind}"]
-xdo("key", "Tab", "Tab", "Tab", "space")
+# From the focused Rootless Podman provider button: session, system-libvirt, Search again, then Enroll.
+xdo("key", "Tab", "Tab", "Tab", "Tab", "space")
 capture("04-result")
 assert updated.wait(5)
 assert calls.read_text().splitlines() == [f"discover {kind}", f"enroll demo Demo {kind} {instance}"]
