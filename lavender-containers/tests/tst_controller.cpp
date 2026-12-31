@@ -680,7 +680,7 @@ private Q_SLOTS:
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.setAgentCommand(rig.script);
-        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"connection\":\"SYSTEM\"}"));
         QVERIFY(waitFor([&] { return !controller.creating(); }));
         QCOMPARE(controller.creation().value(QStringLiteral("define")).toString(), QStringLiteral("ok"));
         QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("ok"));
@@ -708,7 +708,7 @@ private Q_SLOTS:
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.setAgentCommand(rig.script);
-        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"connection\":\"SYSTEM\"}"));
         QVERIFY(waitFor([&] { return !controller.creating(); }));
         QVERIFY(controller.lastResultIsError());
         QVERIFY2(controller.lastResult().contains(QStringLiteral("qemu:///system")), qPrintable(controller.lastResult()));
@@ -728,7 +728,7 @@ private Q_SLOTS:
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.setAgentCommand(rig.script);
-        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"ELSEWHERE"})"));
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"connection\":\"ELSEWHERE\"}"));
         QVERIFY(waitFor([&] { return !controller.creating(); }));
         QVERIFY(controller.lastResultIsError());
         QCOMPARE(callsTo(rig, QStringLiteral("vm-define")), 0);
@@ -745,7 +745,7 @@ private Q_SLOTS:
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
         controller.setAgentCommand(rig.script);
-        controller.createVm(QStringLiteral("vm1"), QStringLiteral(R"({"connection":"SYSTEM"})"));
+        controller.createVm(QStringLiteral("vm1"), QStringLiteral("{\"connection\":\"SYSTEM\"}"));
         QVERIFY(waitFor([&] { return !controller.creating(); }));
         QCOMPARE(controller.creation().value(QStringLiteral("enroll")).toString(), QStringLiteral("failed"));
         {
