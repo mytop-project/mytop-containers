@@ -191,8 +191,6 @@ internal class VmProvisioner(
     private val homeDir: () -> String? = { System.getProperty("user.home") },
     /** Writes the cloud-init seed for the home mount; returns null on success or what went wrong. */
     private val writeSeed: (VmSpec, String) -> String? = { spec, path -> buildHomeSeed(spec, path, runCommand) },
-    /** This service's own non-root user and group, read from the process itself and only when a system share is asked for. */
-    private val shareIdentity: () -> ShareIdentity? = { localShareIdentity() },
 ) {
     fun define(requested: VmSpec, host: HostCapabilityReport, libvirt: LibvirtCapabilityReply): VmDefineReply {
         // A provisioner is bound to one connection. A spec for the other one is refused, never defined on this one:
@@ -214,8 +212,6 @@ internal class VmProvisioner(
         val reasons = mutableListOf<String>()
         val known = (libvirt as? LibvirtCapabilityReply.Report)?.report?.guest(spec.arch.libvirtName)
         reasons += unmetHostRequirements(spec, host, known)
-        val mapping = systemShareIdentity(spec, shareIdentity)
-        reasons += systemShareProblems(spec, mapping)
         when (libvirt) {
             is LibvirtCapabilityReply.Report -> reasons += unmetGuestRequirements(spec, libvirt.report, host)
             is LibvirtCapabilityReply.Unavailable -> reasons += "libvirt: ${libvirt.reason}"
@@ -223,7 +219,7 @@ internal class VmProvisioner(
         reasons += diskProblems(spec)
         if (reasons.isNotEmpty()) return VmDefineReply.Refused(reasons)
 
-        val xml = renderDomainXml(spec, toolchain, mapping)
+        val xml = renderDomainXml(spec, toolchain)
         val created = mutableListOf<String>()
         for (command in diskCreationCommands(spec, toolchain)) {
             val path = command[command.size - 2]
@@ -249,7 +245,7 @@ internal class VmProvisioner(
             created += seed.seedIsoPath
         }
         return when (val result = manager.define(xml)) {
-            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + systemShareNotes(spec, mapping) + systemImageNotes(spec, homeDir()))
+            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + systemImageNotes(spec, homeDir()))
             is DomainResult.Failed -> {
                 created.forEach(files::delete)
                 VmDefineReply.Failed(result.reason)

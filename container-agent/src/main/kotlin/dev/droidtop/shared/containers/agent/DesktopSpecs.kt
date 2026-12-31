@@ -30,8 +30,6 @@ internal fun validateSpec(
     text: String,
     /** Asks the connection the spec names, so a system spec is judged by `qemu:///system` and never by the session. */
     libvirt: (LibvirtConnection) -> LibvirtCapabilityReply? = { null },
-    /** The service's own non-root identity, asked for only when a system share is in the spec. */
-    shareIdentity: () -> ShareIdentity? = { localShareIdentity() },
     host: () -> HostCapabilityReport,
 ): DesktopValidateReply = try {
     when (kind) {
@@ -45,7 +43,6 @@ internal fun validateSpec(
                 ?.let { listOf("The capability report is for ${it.uri}, not ${spec.connection.uri}") }.orEmpty()
             val unavailable = (reply as? LibvirtCapabilityReply.Unavailable)?.let { listOf("libvirt: ${it.reason}") }.orEmpty()
             val unmet = mismatch + unavailable + unmetHostRequirements(spec, hostReport, guest) +
-                systemShareProblems(spec, systemShareIdentity(spec, shareIdentity)) +
                 ((reply as? LibvirtCapabilityReply.Report)?.let { unmetGuestRequirements(spec, it.report, hostReport) }.orEmpty())
             DesktopValidateReply(unmet.isEmpty(), unmet)
         }

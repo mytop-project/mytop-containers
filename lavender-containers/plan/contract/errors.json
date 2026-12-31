@@ -85,9 +85,9 @@
     "text": "%1 is not an answer to %2."
   },
   {
-    "code": "PLAN_SYSTEM_READONLY_UNVERIFIED",
-    "key": "plan.system-readonly-unverified",
-    "text": "Read-only shared folders and read-only home access are not offered on %1: libvirt documents read-only file sharing as needing libvirt 11 and virtiofsd 1.13, and the versions that would run here are not verified. Choose read and change, which maps only the guest's root user to your account (other guest users are not mapped), or use libvirt (session)."
+    "code": "PLAN_SYSTEM_SHARES_REFUSED",
+    "key": "plan.system-shares-refused",
+    "text": "Shared folders and home access are not offered on %1: libvirt's root-run file sharing would let the guest's root create files owned by host root, and mapping the guest to your own user, or making the share read-only, cannot be verified here. Only libvirt (session) offers shared folders."
   },
   {
     "code": "PLAN_SYSTEM_SOUND_REFUSED",

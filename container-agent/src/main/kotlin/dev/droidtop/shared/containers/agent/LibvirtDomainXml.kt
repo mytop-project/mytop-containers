@@ -53,22 +53,13 @@ private fun render(node: Node, depth: Int, out: StringBuilder) {
 
 private const val QEMU_NS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
-/**
- * Renders libvirt domain XML for a guest on [VmSpec.connection]. Pure: it reads nothing from the host.
- *
- * On `qemu:///system` every share carries an explicit `<idmap>` of one guest uid and gid, 0, onto [shareIdentity], so
- * libvirt passes it to virtiofsd as `--uid-map` and `--gid-map` instead of leaving the root daemon's passthrough
- * unmapped. Without that identity, or with a read-only share (not verifiable here), nothing is rendered.
- */
-internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain, shareIdentity: ShareIdentity? = null): String {
+/** Renders libvirt domain XML for a guest on [VmSpec.connection]. Pure: it reads nothing from the host. */
+internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): String {
     // Home access names no path; the agent must have turned it into the home share first. Never emit a domain that
     // quietly lacks the folder the person asked for.
     require(spec.home == VmHomeAccess.NONE || spec.shares.any { it.tag == VmSpec.HOME_SHARE_TAG }) {
         "The home folder share must be resolved before the domain is rendered"
     }
-    val systemShares = spec.connection == LibvirtConnection.SYSTEM && spec.shares.isNotEmpty()
-    require(!systemShares || shareIdentity != null) { "A share on qemu:///system needs the desktop user's ID mapping" }
-    require(!systemShares || spec.shares.none { it.readOnly }) { SYSTEM_READONLY_REFUSAL }
     val arch = spec.arch
     val x86 = arch == GuestArch.X86_64
     val kvm = spec.acceleration == VmAcceleration.KVM
@@ -145,16 +136,6 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
             node("target", "dir" to share.tag),
         )
         if (share.readOnly) children += node("readonly")
-        if (systemShares && shareIdentity != null) {
-            // Guest root only: no other guest ID and no host root is mapped.
-            children += node(
-                "idmap",
-                children = listOf(
-                    node("uid", "start" to "0", "target" to shareIdentity.uid.toString(), "count" to "1"),
-                    node("gid", "start" to "0", "target" to shareIdentity.gid.toString(), "count" to "1"),
-                ),
-            )
-        }
         devices += node("filesystem", "type" to "mount", "accessmode" to "passthrough", children = children)
     }
     when (spec.network) {
@@ -287,11 +268,17 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
     return buildString { render(root, 0, this) }
 }
 
-// Host folders on `qemu:///system` (SystemShares.kt): the device keeps accessmode='passthrough', so on the root daemon an
-// unmapped guest root would create files owned by host root. Each system share therefore carries an explicit single
-// <idmap> of guest 0 onto the desktop user, and is refused when that identity is unknown. Read-only is refused too:
-// libvirt documents <readonly/> for virtiofs as needing libvirt 11 and virtiofsd 1.13, and nothing here verifies the
-// version of the exact virtiofsd binary libvirt will run.
+/**
+ * Why host folders (the home folder included) are refused on `qemu:///system`. The device is rendered with
+ * accessmode='passthrough', which on the root daemon lets guest root create files owned by host root, setuid included.
+ * libvirt's `<idmap>` could narrow that to the desktop user's UID/GID, but its guarantees for the root daemon's
+ * virtiofsd are not established here, and `<readonly/>` for virtiofs needs libvirt 11 and virtiofsd 1.13, which nothing
+ * here verifies. Until both are proven, the share is refused rather than defined with a claim it cannot keep.
+ */
+internal const val SYSTEM_SHARE_REFUSAL =
+    "Shared folders and home access are not offered on qemu:///system: libvirt's root-run virtiofsd would let the guest's root create " +
+        "files owned by host root, and mapping the guest to your own user, or making the share read-only (which needs libvirt 11 and virtiofsd 1.13), " +
+        "cannot be verified here. Use a session VM for shared folders. Nothing was created or changed."
 
 /** The host capabilities [spec] cannot run without. */
 internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = buildSet {
@@ -328,6 +315,7 @@ internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport, g
             (capability == HostCapability.LIBVIRT_SESSION && evidence?.status == CapabilityStatus.UNKNOWN)
         if (acceptable) null else "$capability: ${evidence?.detail ?: "not probed"}"
     } + listOfNotNull(
+        SYSTEM_SHARE_REFUSAL.takeIf { spec.connection == LibvirtConnection.SYSTEM && (spec.shares.isNotEmpty() || spec.home != VmHomeAccess.NONE) },
         spec.bridge?.takeIf { spec.connection == LibvirtConnection.SESSION && !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
     )
 

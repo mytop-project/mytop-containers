@@ -80,12 +80,7 @@ Mounting the share is the guest's part, and the manager does not claim it happen
 the seed the service can write (`VmProvisioning.CloudInit` with `mountHome`) mounts it at `/mnt/host-home` at boot and prints a
 failure on the guest console. Any other Linux guest needs `sudo mount -t virtiofs home /mnt/host-home`, which is shown after
 creation. Windows needs the virtio-win virtiofs driver and WinFsp inside the guest. Not supported: individual guest app windows
-(Windowcast guest integration is not part of this repository), automatic mounting in an installer-based guest.
-
-On libvirt (system), whole home and chosen folders are offered read and change only. The service maps the guest's root user, and only
-that user, to your desktop account for the share; other guest users are not mapped and may be unable to use it, and the service says so
-after creation. Read-only home and read-only chosen folders are not offered there: libvirt documents read-only virtiofs as needing
-libvirt 11 and virtiofsd 1.13, and the exact versions that would run are not verified here. libvirt (session) keeps read-only.
+(Windowcast guest integration is not part of this repository), automatic mounting in an installer-based guest, `qemu:///system`.
 
 ### First run
 

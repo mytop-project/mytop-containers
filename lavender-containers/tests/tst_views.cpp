@@ -1837,10 +1837,10 @@ esac
         delete page;
     }
 
-    // libvirt (system) refuses read-only home access and sound (read and change is offered, with only the guest's root user mapped).
-    // A person who picked it by hand is told exactly that on the review, before Create, keeps every answer, and is offered libvirt
-    // (session) because it is available; nothing changes until they pick it.
-    void aSystemProviderThatCannotShareReadOnlyOrPlaySoundSaysSoBeforeCreateAndOffersTheSession()
+    // libvirt (system) refuses shared folders, home access and sound. A person who picked it by hand is told exactly that on the
+    // review, before Create, keeps every answer, and is offered libvirt (session) because it is available; nothing changes until
+    // they pick it.
+    void aSystemProviderThatCannotShareOrPlaySoundSaysSoBeforeCreateAndOffersTheSession()
     {
         FakeDaemon daemon;
         daemon.virtiofsAvailable = true;
@@ -1871,7 +1871,7 @@ esac
         auto *wizard = item(QStringLiteral("planCreatePage"));
         QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("host").toMap().contains("VIRTIOFS"); }));
 
-        const QVariantMap asked{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "home-read"},
+        const QVariantMap asked{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "home"},
                                 {"network", "internet"}, {"devices", QVariantList{QStringLiteral("sound")}}, {"trust", "untrusted"}};
         wizard->setProperty("answers", asked);
         wizard->setProperty("chosenProvider", QStringLiteral("libvirt-system"));
@@ -1882,7 +1882,7 @@ esac
         QStringList shown;
         for (QQuickItem *i : allItems(page, QStringLiteral("planError"))) shown.append(i->property("text").toString());
         const QString text = shown.join(QLatin1Char('\n'));
-        QVERIFY2(text.contains("virtiofsd 1.13") && text.contains("read-only") && text.contains("PipeWire"), qPrintable(text));
+        QVERIFY2(text.contains("owned by host root") && text.contains("read-only") && text.contains("PipeWire"), qPrintable(text));
         QVERIFY(!item(QStringLiteral("planCreate"))->isEnabled());
 
         // Every answer is kept as given, and nothing was sent.
