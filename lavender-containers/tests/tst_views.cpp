@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QProcess>
 #include <QUuid>
 #include <QImage>
@@ -2645,6 +2646,18 @@ esac
         QVERIFY(one("inspectorPane") && one("inspectorPane")->isVisible());
         QVERIFY(one("environmentTable")->isVisible());
         QVERIFY(!one("toolbarStart")->isEnabled());
+        // The narrow navigator uses concise labels without clipping any choice.
+        auto *groupChoice = one("groupChoice");
+        QVERIFY(groupChoice);
+        const QStringList groupLabels = {QStringLiteral("Group by"), QStringLiteral("Group"),
+            QStringLiteral("Kind"), QStringLiteral("Status"), QStringLiteral("Provider"), QStringLiteral("Isolation")};
+        for (int i = 0; i < groupLabels.size(); ++i) {
+            groupChoice->setProperty("currentIndex", i);
+            QCOMPARE(groupChoice->property("displayText").toString(), groupLabels.at(i));
+            const QFont font = groupChoice->property("font").value<QFont>();
+            QVERIFY(QFontMetricsF(font).horizontalAdvance(groupLabels.at(i)) <= groupChoice->property("availableWidth").toReal());
+        }
+        groupChoice->setProperty("currentIndex", 0);
 
         // Real click selects the VM and reveals its actual known status/identity without leaving inventory.
         QVERIFY(clickRow("win"));

@@ -312,10 +312,11 @@ Rectangle {
             ComboBox {
                 id: groupChoice
                 objectName: "groupChoice"
-                width: view.managerLayout ? 84 : Math.min(190, Math.max(110, Math.floor(parent.width * 0.34)))
+                width: view.managerLayout ? 112 : Math.min(190, Math.max(110, Math.floor(parent.width * 0.34)))
                 Accessible.name: "Group by"
                 model: ["No grouping", "Group by group", "Group by kind", "Group by status", "Group by provider", "Group by isolation"]
-                displayText: view.managerLayout && currentIndex === 0 ? "Group" : currentText
+                // Keep the full, descriptive menu entries while fitting the narrow navigator.
+                displayText: view.managerLayout ? ["Group by", "Group", "Kind", "Status", "Provider", "Isolation"][currentIndex] : currentText
                 readonly property string groupKey: ["none", "group", view.managerLayout ? "environmentKind" : "kind", "state", "provider", "isolation"][currentIndex]
                 onActivated: workloads.groupBy = groupKey
             }
