@@ -4,7 +4,7 @@ name: CI
 # their builds here, as mytop-net does, follows once a program pins it (mytop-project/tracker#960 step 1.1, task 5).
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [develop, "ci/**"]
   pull_request:
   workflow_dispatch:
 
