@@ -2,24 +2,24 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The actions of the manager window, for the environment selected in the table (virt-manager's and Qubes Manager's toolbar).
-// An action the environment cannot take now stays visible and disabled with the reason on hover, never hidden. The rarer and
-// riskier ones (force stop, remove from the list, delete) sit under More and ask their question first, Cancel on the left.
+// The actions for the environment (or environments) selected in the navigator, shown under the selected-environment header
+// (virt-manager's and Qubes Manager's toolbar, kept to what applies now). The primary action is Start, Resume or Shut Down;
+// Start and Shut Down stay visible and disabled with the reason on hover, while Display, Console and Terminal appear only when
+// the environment really has them. Everything rarer sits under More, where an action that cannot run now stays listed with its
+// reason. Force stop, remove from the list and delete ask their question first, Cancel on the left.
 ColumnLayout {
     id: bar
 
     property var controller
     /// Simple mode keeps the rarer actions under More (tracker #1016 section 1).
     readonly property bool simple: !controller || controller.uiMode === "simple"
-    /// The workload id selected in the table; empty when nothing is.
+    /// The workload id selected in the navigator; empty when nothing is.
     property string selectedId: ""
     /// Every selected environment. With more than one, Start, Shut Down and Pause act on each one that can.
     property var selectedIds: []
     readonly property bool several: selectedIds.length > 1
     signal detailsRequested(string workloadId)
     signal isolationRequested(string workloadId)
-    signal createRequested()
-    signal enrollRequested()
 
     /// The row as the list holds it, kept current while it is selected.
     property var env: ({})
@@ -62,6 +62,9 @@ ColumnLayout {
     readonly property bool canPauseAny: has && selectedWhereCount("canPause") > 0
     readonly property bool allPaused: has && selectedWhereCount("canResume") === Math.max(1, selectedIds.length) && !canStartAny
     function selectedWhereCount(role) { env; selectedIds; return selectedWhere(role).length }
+    readonly property bool displayAvailable: !several && has && !!env.canDisplay
+    readonly property bool consoleAvailable: !several && has && !!env.canConsole
+    readonly property bool terminalAvailable: !several && has && !!env.canTerminal
 
     spacing: LavenderPalette.spacing / 2
 
@@ -95,52 +98,68 @@ ColumnLayout {
     Shortcut { sequence: "Ctrl+T"; enabled: bar.visible && bar.has && !bar.several && bar.env.canTerminal; onActivated: bar.controller.openTerminal(bar.selectedId) }
 
     Flow {
+        objectName: "environmentActions"
         Layout.fillWidth: true
-        spacing: 2
-        ToolButton {
-            id: newButton
-            objectName: "toolbarNew"
-            text: "New environment"
-            icon.name: "list-add"
-            ToolTip.visible: hovered
-            ToolTip.text: "New environment (Ctrl+N)"
-            onClicked: newMenu.open()
-            Menu {
-                id: newMenu
-                y: newButton.height
-                MenuItem { objectName: "menuNewEnvironment"; text: "New Environment"; onTriggered: bar.createRequested() }
-                MenuItem { text: "New Disposable…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
-                MenuItem { text: "New Template…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
-                MenuItem { text: "New Service Environment…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
-                MenuSeparator {}
-                MenuItem { objectName: "menuEnrol"; text: "Enrol Existing…"; onTriggered: bar.enrollRequested() }
-                MenuItem { text: "Restore From Backup…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }
-            }
-        }
-        ToolSeparator {}
-        ToolButton {
+        spacing: LavenderPalette.spacing / 2
+        // Start or Resume, the one primary action; Shut Down beside it.
+        Button {
             objectName: "toolbarStart"
             text: bar.allPaused ? "Resume" : "Start"
             icon.name: "media-playback-start"
+            highlighted: enabled
+            visible: bar.canStartAny || bar.allPaused || !bar.has
             enabled: bar.canStartAny || bar.allPaused
+            Accessible.description: ToolTip.text
             ToolTip.visible: hovered
             ToolTip.text: enabled ? (bar.allPaused ? "Resume (Ctrl+R)" : "Start (Ctrl+R)") : bar.why(false, bar.several ? "None of the selected environments can be started now." : "It is already running or cannot be started now.")
             onClicked: bar.allPaused ? bar.performAll("canResume", "resume") : bar.performAll("canStart", "start")
         }
-        ToolButton {
+        // Only what this environment really has: a display, a console, a terminal. Their reasons are under More.
+        Button {
+            objectName: "toolbarDisplay"
+            text: "Display"
+            icon.name: "video-display"
+            highlighted: bar.displayAvailable && !bar.canStartAny && !bar.allPaused
+            visible: bar.displayAvailable
+            enabled: bar.displayAvailable
+            onClicked: bar.controller.openViewer(bar.selectedId, "display")
+        }
+        Button {
+            objectName: "toolbarConsole"
+            text: "Console"
+            icon.name: "utilities-terminal"
+            visible: bar.consoleAvailable
+            enabled: bar.consoleAvailable
+            onClicked: bar.controller.openViewer(bar.selectedId, "console")
+        }
+        Button {
+            objectName: "toolbarTerminal"
+            text: "Terminal"
+            icon.name: "utilities-terminal"
+            highlighted: bar.terminalAvailable && !bar.displayAvailable && !bar.canStartAny && !bar.allPaused
+            visible: bar.terminalAvailable
+            enabled: bar.terminalAvailable
+            ToolTip.visible: hovered && !enabled
+            ToolTip.text: bar.single(bar.has && bar.env.canTerminal, "A terminal opens in a running container.")
+            onClicked: bar.controller.openTerminal(bar.selectedId)
+        }
+        Button {
             objectName: "toolbarStop"
             text: "Shut Down"
             icon.name: "system-shutdown"
+            visible: bar.canStopAny || !bar.has
             enabled: bar.canStopAny
+            Accessible.description: ToolTip.text
             ToolTip.visible: hovered
             ToolTip.text: enabled ? "Shut down (Ctrl+E)" : bar.why(false, bar.several ? "None of the selected environments is running." : "It is not running.")
             onClicked: bar.performAll("canStop", "stop")
         }
-        ToolButton {
+        Button {
             objectName: "toolbarPause"
             text: "Pause"
             icon.name: "media-playback-pause"
-            visible: !bar.allPaused && !bar.simple
+            // Offered when it can be used; in Simple mode it lives under More.
+            visible: !bar.simple && !bar.allPaused && bar.canPauseAny
             enabled: bar.canPauseAny
             ToolTip.visible: hovered
             ToolTip.text: enabled ? "Pause (Ctrl+P)" : bar.why(false, "Only a running environment that supports it can be paused.")
@@ -152,39 +171,11 @@ ColumnLayout {
             visible: false
             onClicked: bar.performAll("canResume", "resume")
         }
-        ToolSeparator {}
-        ToolButton {
-            objectName: "toolbarDisplay"
-            text: "Display"
-            icon.name: "video-display"
-            enabled: !bar.several && bar.has && bar.env.canDisplay
-            ToolTip.visible: hovered && !enabled
-            ToolTip.text: bar.single(bar.has && bar.env.canDisplay, "It has no display to show now.")
-            onClicked: bar.controller.openViewer(bar.selectedId, "display")
-        }
-        ToolButton {
-            objectName: "toolbarConsole"
-            text: "Console"
-            icon.name: "utilities-terminal"
-            enabled: !bar.several && bar.has && bar.env.canConsole
-            ToolTip.visible: hovered && !enabled
-            ToolTip.text: bar.single(bar.has && bar.env.canConsole, "It has no console to open now.")
-            onClicked: bar.controller.openViewer(bar.selectedId, "console")
-        }
-        ToolButton {
-            objectName: "toolbarTerminal"
-            text: "Terminal"
-            icon.name: "utilities-terminal"
-            enabled: !bar.several && bar.has && bar.env.canTerminal
-            ToolTip.visible: hovered && !enabled
-            ToolTip.text: bar.single(bar.has && bar.env.canTerminal, "A terminal opens in a running container.")
-            onClicked: bar.controller.openTerminal(bar.selectedId)
-        }
-        ToolSeparator {}
         ToolButton {
             objectName: "toolbarDetails"
             text: "Settings"
             icon.name: "configure"
+            visible: !bar.several
             enabled: bar.has && !bar.several
             ToolTip.visible: hovered && !enabled
             ToolTip.text: bar.single(true, "")
@@ -194,7 +185,10 @@ ColumnLayout {
             id: moreButton
             objectName: "toolbarMore"
             text: "More"
+            icon.name: "overflow-menu"
+            visible: !bar.several
             enabled: bar.has && !bar.several
+            Accessible.name: "More actions"
             onClicked: moreMenu.open()
             Menu {
                 id: moreMenu
@@ -208,6 +202,38 @@ ColumnLayout {
                     enabled: bar.canPauseAny
                     onTriggered: bar.performAll("canPause", "pause")
                 }
+                // The ways in that are not available now stay listed, with why.
+                MenuSeparator { visible: !bar.displayAvailable || !bar.consoleAvailable || !bar.terminalAvailable }
+                MenuItem {
+                    objectName: "menuDisplay"
+                    visible: !bar.displayAvailable
+                    height: visible ? implicitHeight : 0
+                    text: "Open display"
+                    enabled: false
+                    ToolTip.visible: hovered
+                    ToolTip.text: "It has no display to show now."
+                }
+                MenuItem {
+                    objectName: "menuConsole"
+                    visible: !bar.consoleAvailable
+                    height: visible ? implicitHeight : 0
+                    text: "Open console"
+                    enabled: false
+                    ToolTip.visible: hovered
+                    ToolTip.text: "It has no console to open now."
+                }
+                MenuItem {
+                    objectName: "menuTerminal"
+                    visible: !bar.terminalAvailable
+                    height: visible ? implicitHeight : 0
+                    text: "Open terminal"
+                    enabled: false
+                    ToolTip.visible: hovered
+                    ToolTip.text: "A terminal opens in a running container."
+                }
+                MenuSeparator {}
+                MenuItem { objectName: "menuCopyName"; text: "Copy name"; onTriggered: bar.controller.copyText(bar.env.name) }
+                MenuItem { objectName: "menuCopyId"; text: "Copy id"; onTriggered: bar.controller.copyText(bar.selectedId) }
                 MenuItem { objectName: "menuForce"; text: "Force stop…"; enabled: bar.has && bar.env.canForceStop; onTriggered: bar.confirming = "force" }
                 MenuSeparator {}
                 MenuItem { objectName: "toolbarClone"; text: "Clone…"; enabled: false; ToolTip.visible: hovered; ToolTip.text: bar.unsupported }

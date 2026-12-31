@@ -2567,7 +2567,14 @@ esac
         QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("chip_running")).first(), "clicked"));
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).size() == 2; }));
         QVERIFY(!host->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(allItems(frame, QStringLiteral("chip_template")).first(), "clicked"));
+        auto *typeFilter = allItems(frame, QStringLiteral("kindFilterMenuButton")).first();
+        QVERIFY(typeFilter->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(typeFilter, "clicked"));
+        // Popups live in the window's overlay, not under the page's visual tree.
+        QVERIFY(waitFor([&] { return !allItems(window.contentItem(), QStringLiteral("kindFilter_template")).isEmpty(); }));
+        auto *templateFilter = allItems(window.contentItem(), QStringLiteral("kindFilter_template")).first();
+        QVERIFY(QMetaObject::invokeMethod(templateFilter, "triggered"));
+        QTest::keyClick(&window, Qt::Key_Escape);
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("tableRow")).isEmpty(); }));
         QCOMPARE(controller.filteredModel()->stateFilter(), QString());
         QVERIFY(waitFor([&] { return allItems(frame, QStringLiteral("clearFilters")).first()->isVisible(); }));
@@ -2643,6 +2650,11 @@ esac
         QVERIFY(clickRow("win"));
         QVERIFY(waitFor([&] { return one("inspectorTitle") && one("inspectorTitle")->property("text").toString() == QStringLiteral("Windows"); }));
         QVERIFY(one("environmentTable")->isVisible());
+        QVERIFY(one("environmentNavigator") && one("environmentNavigator")->isVisible());
+        QVERIFY(one("workspaceHeader") && one("workspaceHeader")->isVisible());
+        QVERIFY(one("identityGroup") && one("identityGroup")->isVisible());
+        QVERIFY(one("isolationGroup") && one("isolationGroup")->isVisible());
+        QVERIFY(!one("toolbarStart")->isVisible());
         QVERIFY(one("toolbarConsole")->isEnabled());
         QVERIFY(!one("toolbarTerminal")->isEnabled());
         QVERIFY(capture("rainbow-wide-current.png"));

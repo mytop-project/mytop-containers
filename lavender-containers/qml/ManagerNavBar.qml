@@ -25,7 +25,23 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.leftMargin: LavenderPalette.spacing
         anchors.rightMargin: LavenderPalette.spacing
-        spacing: 2
+        spacing: LavenderPalette.spacing / 2
+        Label {
+            visible: !bar.compact
+            text: "Environment Manager"
+            color: LavenderPalette.textPrimary
+            font.bold: true
+            font.pixelSize: LavenderPalette.fontSizeTitle + 1
+            rightPadding: LavenderPalette.spacing
+            Accessible.role: Accessible.Heading
+        }
+        Rectangle {
+            visible: !bar.compact
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 24
+            color: LavenderPalette.textMuted
+            opacity: 0.25
+        }
         Repeater {
             model: bar.pages
             ToolButton {
@@ -47,8 +63,12 @@ Rectangle {
                 Layout.preferredWidth: bar.compact ? 1 : implicitWidth
                 Layout.minimumWidth: bar.compact ? 44 : implicitWidth
                 font.pixelSize: bar.compact ? LavenderPalette.fontSizeSmall : LavenderPalette.fontSize
+                background: Rectangle {
+                    radius: LavenderPalette.radius / 2
+                    color: button.checked ? LavenderPalette.lavenderSoft : (button.hovered ? LavenderPalette.surfaceRaised : "transparent")
+                }
                 Rectangle {
-                    visible: bar.compact && button.checked
+                    visible: button.checked
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(parent.width - 12, 64)

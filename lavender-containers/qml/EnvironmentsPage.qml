@@ -26,7 +26,9 @@ ColumnLayout {
     /// The environment whose page is open; empty while the list shows.
     property string detailId: ""
     property string detailSection: ""
-    onDetailIdChanged: if (detailId.length === 0) detailSection = ""
+    // Coming back from Details or Create, the keyboard returns to the list with the same environment selected.
+    onDetailIdChanged: if (detailId.length === 0) { detailSection = ""; Qt.callLater(listView.restoreFocus) }
+    onCreatingChanged: if (!creating) Qt.callLater(listView.restoreFocus)
     readonly property var creation: manager.creation
     /// Whether the providers panel under the list is open.
     property bool providersOpen: false
@@ -115,12 +117,14 @@ ColumnLayout {
                 Layout.rightMargin: LavenderPalette.spacing
                 Label {
                     Layout.fillWidth: true
-                    color: LavenderPalette.textPrimary
+                    color: LavenderPalette.textMuted
+                    font.pixelSize: LavenderPalette.fontSizeSmall
                     wrapMode: Text.Wrap
                     text: "Showing only environments that are " + ({ running: "running", paused: "paused", stopped: "stopped", attention: "in need of attention" }[environmentPage.manager.filteredModel.stateFilter] || environmentPage.manager.filteredModel.stateFilter) + "."
                 }
                 Button {
                     objectName: "clearStateFilter"
+                    flat: true
                     text: "Show All"
                     onClicked: environmentPage.manager.filteredModel.stateFilter = ""
                 }

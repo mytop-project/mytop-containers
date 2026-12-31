@@ -2,18 +2,20 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The environments as a table (tracker #1008 6.2.3), one row each: label chip with the isolation glyph, name, state, kind,
-// isolation and provider, with Template, Network and Group behind the header's Columns menu. Click selects; Ctrl+click and
-// Shift+click select several; Ctrl+A selects all. Double click or Enter opens the environment's page, Space starts or shuts
-// down the focused row, Delete asks to delete it, right click opens the actions. The column headers sort. Status is always a
-// shape and a word, never colour alone. A pinned "This computer" row sits on top when nothing narrows the list.
+// The environment navigator (tracker #1008 6.2.3): one compact two-line row each. First line: label chip with the isolation
+// glyph, name and kind. Second line: the actual state (a shape and a word, never colour alone), isolation and provider. Click
+// selects; Ctrl+click and Shift+click select several; Ctrl+A selects all. Double click or Enter opens the environment's page,
+// Space starts or shuts down the focused row, Delete asks to delete it, right click opens the actions. The sort strip above the
+// list sorts by what each row shows. A pinned "This computer" row sits on top when nothing narrows the list.
 Rectangle {
     id: table
 
     property var controller
-    property bool concise: false
-    readonly property bool narrowColumns: width < 580
-    /// The environment the toolbar acts on when one is needed: the last one clicked. Empty when nothing is selected.
+    /// Kept for callers that still ask for the concise layout; the navigator is always concise.
+    property bool concise: true
+    /// A navigator this narrow drops the provider from the second line; the name and the state always stay.
+    readonly property bool narrowColumns: width < 280
+    /// The environment the actions act on when one is needed: the last one clicked. Empty when nothing is selected.
     property string selectedId: ""
     /// Every selected environment, in the order they were picked.
     property var selectedIds: []
@@ -30,17 +32,14 @@ Rectangle {
     property bool sortDescending: false
     readonly property int count: list.count
 
-    /// The columns, in order. `shown` is the person's choice from the Columns menu; Label and Name cannot be hidden.
+    /// The columns, in order. `shown` is the person's choice from the sort strip's menu; Name cannot be hidden.
     property var columns: [
-        { key: "label", title: "Label", weight: 0, width: 28, hideable: false, shown: true, sorts: false },
-        { key: "name", title: "Name", weight: 3, hideable: false, shown: true, sorts: true },
-        { key: "state", title: "State", weight: 2, hideable: true, shown: true, sorts: true },
-        { key: "environmentKind", title: "Kind", weight: 2, hideable: true, shown: true, sorts: true },
-        { key: "isolation", title: "Isolation", weight: 2, hideable: true, shown: true, sorts: true },
-        { key: "provider", title: "Provider", weight: 2, hideable: true, shown: true, sorts: true },
-        { key: "template", title: "Template", weight: 2, hideable: true, shown: false, sorts: false },
-        { key: "network", title: "Network", weight: 2, hideable: true, shown: false, sorts: false },
-        { key: "group", title: "Group", weight: 2, hideable: true, shown: false, sorts: true }
+        { key: "name", title: "Name", hideable: false, shown: true, sorts: true },
+        { key: "state", title: "State", hideable: true, shown: true, sorts: true },
+        { key: "environmentKind", title: "Kind", hideable: true, shown: true, sorts: true },
+        { key: "isolation", title: "Isolation", hideable: true, shown: true, sorts: true },
+        { key: "provider", title: "Provider", hideable: true, shown: true, sorts: true },
+        { key: "group", title: "Group", hideable: true, shown: false, sorts: true }
     ]
     /// The columns a UI mode starts with (tracker #1016 section 1): Simple shows name, state and isolation; the others add kind
     /// and provider. The Columns menu still changes them until the mode changes again.
@@ -54,9 +53,7 @@ Rectangle {
         columns = next
     }
     function shown(key) {
-        // Narrow inventory retains the essential name/status and puts actual type/provider
-        // under the name. The original chosen columns return on widening.
-        if (narrowColumns && key !== "label" && key !== "name" && key !== "state") return false
+        if (narrowColumns && key === "provider") return false
         for (const c of columns) if (c.key === key) return c.shown
         return false
     }
@@ -85,10 +82,27 @@ Rectangle {
         if (kept.length !== selectedIds.length) selectedIds = kept
         if (selectedId.length > 0 && !controller.model.get(selectedId).workloadId) selectedId = kept.length > 0 ? kept[kept.length - 1] : ""
     }
+    /// The keyboard cursor follows the selected environment when the list is sorted, filtered or refreshed under it.
+    function syncCurrent() {
+        if (selectedId.length === 0 || !controller) return
+        for (let r = 0; r < list.count; ++r) {
+            if (idAt(r) === selectedId) {
+                if (list.currentIndex !== r) list.currentIndex = r
+                return
+            }
+        }
+    }
     Connections {
         target: table.controller ? table.controller.model : null
         function onRowsRemoved() { table.pruneSelection() }
         function onModelReset() { table.pruneSelection() }
+    }
+    Connections {
+        target: table.controller ? table.controller.filteredModel : null
+        function onLayoutChanged() { Qt.callLater(table.syncCurrent) }
+        function onModelReset() { Qt.callLater(table.syncCurrent) }
+        function onRowsInserted() { Qt.callLater(table.syncCurrent) }
+        function onRowsRemoved() { Qt.callLater(table.syncCurrent) }
     }
 
     function isSelected(id) { return selectedIds.indexOf(id) >= 0 }
@@ -119,6 +133,8 @@ Rectangle {
         selectedIds = ids
         if (ids.length > 0 && selectedId.length === 0) selectedId = ids[0]
     }
+    /// Puts the keyboard cursor on the list (after the search field, Esc in the search, or a closed question).
+    function focusList() { list.forceActiveFocus() }
 
     // One glyph set, used everywhere (6.2.3 and 6.2.5).
     function stateGlyph(state) {
@@ -127,7 +143,7 @@ Rectangle {
     }
     function stateTone(state) {
         return state === "running" ? LavenderPalette.ok : state === "paused" || state === "suspended" ? LavenderPalette.caution
-             : state === "crashed" ? LavenderPalette.danger : LavenderPalette.textPrimary
+             : state === "crashed" ? LavenderPalette.danger : LavenderPalette.textMuted
     }
     function isolationGlyph(isolation) {
         return isolation === "separate" ? "■" : isolation === "contained" ? "◧" : isolation === "integrated" ? "⧉"
@@ -153,21 +169,30 @@ Rectangle {
             }
         }
     }
-    /// Opens the Columns menu (the filter bar's Columns button, or a right click on the header).
+    /// Opens the Columns menu (a right click on the sort strip).
     function openColumnsMenu() { columnsMenu.popup() }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Column headers: they sort, and say which column and which way. Right click chooses the columns.
-        RowLayout {
+        // The sort strip: it sorts, and says by what and which way. Right click chooses what each row shows.
+        Flow {
             objectName: "tableHeader"
             Layout.fillWidth: true
             Layout.leftMargin: LavenderPalette.spacing
             Layout.rightMargin: LavenderPalette.spacing
-            spacing: LavenderPalette.spacing
+            spacing: 0
             TapHandler { acceptedButtons: Qt.RightButton; onTapped: columnsMenu.popup() }
+            Label {
+                height: 26
+                verticalAlignment: Text.AlignVCenter
+                rightPadding: LavenderPalette.spacing / 2
+                text: "Sort"
+                color: LavenderPalette.textMuted
+                font.pixelSize: LavenderPalette.fontSizeSmall
+                Accessible.ignored: true
+            }
             Repeater {
                 model: table.columns
                 ToolButton {
@@ -175,22 +200,45 @@ Rectangle {
                     objectName: "header_" + (modelData.key === "environmentKind" ? "kind" : modelData.key)
                     visible: table.shown(modelData.key)
                     enabled: modelData.sorts
-                    Layout.fillWidth: modelData.weight > 0
-                    Layout.preferredWidth: modelData.weight > 0 ? modelData.weight : modelData.width
-                    Layout.maximumWidth: modelData.weight > 0 ? Number.POSITIVE_INFINITY : modelData.width
-                    text: modelData.key === "label" ? "" : modelData.title + (table.sortBy === modelData.key ? (table.sortDescending ? "  ▾" : "  ▴") : "")
+                    height: 26
+                    padding: 4
+                    leftPadding: 6
+                    rightPadding: 6
+                    text: modelData.title + (table.sortBy === modelData.key ? (table.sortDescending ? " ▾" : " ▴") : "")
+                    font.pixelSize: LavenderPalette.fontSizeSmall
                     font.bold: table.sortBy === modelData.key
-                    Accessible.name: modelData.sorts ? "Sort by " + modelData.title.toLowerCase() : modelData.title
-                    // Draw the header once: KDE's native ToolButton backing may otherwise
-                    // paint its text as well as this custom contentItem.
+                    Accessible.name: "Sort by " + modelData.title.toLowerCase()
+                    // Draw the strip once: KDE's native ToolButton backing may otherwise paint its text as well as this contentItem.
                     background: Rectangle {
-                        color: parent.hovered ? LavenderPalette.lavenderSoft : LavenderPalette.surfaceRaised
+                        radius: LavenderPalette.radius / 2
+                        color: parent.hovered ? LavenderPalette.lavenderSoft : "transparent"
                         border.width: parent.activeFocus ? 1 : 0
                         border.color: LavenderPalette.lavender
                     }
-                    contentItem: Label { text: parent.text; font: parent.font; color: LavenderPalette.textPrimary; horizontalAlignment: Text.AlignLeft; elide: Text.ElideRight }
+                    contentItem: Label {
+                        text: parent.text
+                        font: parent.font
+                        color: table.sortBy === parent.modelData.key ? LavenderPalette.textPrimary : LavenderPalette.textMuted
+                        verticalAlignment: Text.AlignVCenter
+                    }
                     onClicked: table.toggleSort(modelData.key)
                 }
+            }
+            // What each row shows: kind, isolation, provider and group. Also on a right click of the strip.
+            ToolButton {
+                objectName: "columnsButton"
+                height: 26
+                padding: 4
+                leftPadding: 6
+                rightPadding: 6
+                text: "⋯"
+                font.pixelSize: LavenderPalette.fontSizeSmall
+                Accessible.name: "Choose what each row shows"
+                ToolTip.visible: hovered
+                ToolTip.text: "Choose what each row shows"
+                background: Rectangle { radius: LavenderPalette.radius / 2; color: parent.hovered ? LavenderPalette.lavenderSoft : "transparent" }
+                contentItem: Label { text: parent.text; font: parent.font; color: LavenderPalette.textMuted; verticalAlignment: Text.AlignVCenter }
+                onClicked: columnsMenu.popup()
             }
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: LavenderPalette.lavenderSoft }
@@ -201,6 +249,8 @@ Rectangle {
             visible: table.showHost
             Layout.fillWidth: true
             focusPolicy: Qt.NoFocus
+            topPadding: 4
+            bottomPadding: 4
             Accessible.name: "This computer. Its settings are the defaults for new environments."
             onDoubleClicked: table.hostRequested()
             ToolTip.visible: hovered
@@ -217,24 +267,15 @@ Rectangle {
                 Label {
                     objectName: "hostName"
                     Layout.fillWidth: true
-                    Layout.preferredWidth: 3
                     text: "This computer"
                     font.bold: true
+                    elide: Text.ElideRight
                     color: LavenderPalette.textPrimary
                 }
                 Label {
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 2
-                    visible: table.shown("state")
-                    text: "● Running"
-                    color: LavenderPalette.ok
-                }
-                Label {
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: (table.shown("environmentKind") ? 2 : 0) + (table.shown("isolation") ? 2 : 0) + (table.shown("provider") ? 2 : 0)
-                                           + (table.shown("template") ? 2 : 0) + (table.shown("network") ? 2 : 0) + (table.shown("group") ? 2 : 0)
-                    text: "Host"
+                    text: "● Host"
                     color: LavenderPalette.textMuted
+                    font.pixelSize: LavenderPalette.fontSizeSmall
                 }
             }
             background: Rectangle { color: parent.hovered ? LavenderPalette.lavenderSoft : "transparent" }
@@ -251,6 +292,7 @@ Rectangle {
             keyNavigationEnabled: false
             Accessible.role: Accessible.List
             Accessible.name: "Environments"
+            ScrollBar.vertical: ScrollBar {}
 
             section.property: table.groupBy === "none" ? "" : "sectionLabel"
             section.criteria: ViewSection.FullString
@@ -310,8 +352,11 @@ Rectangle {
 
                 objectName: "tableRow"
                 width: list.width
+                topPadding: 6
+                bottomPadding: 6
                 highlighted: table.isSelected(row.workloadId)
                 Accessible.name: row.name + ", " + row.stateLabel + ", " + row.environmentKindLabel + ", " + row.isolationLabel + ", " + row.provider
+                Accessible.selected: row.highlighted
                 function pick(modifiers) {
                     if (modifiers & Qt.ControlModifier) table.toggle(row.workloadId)
                     else if (modifiers & Qt.ShiftModifier) table.selectRange(row.index)
@@ -346,9 +391,10 @@ Rectangle {
                     // Label chip: the first letter, with the isolation glyph in the corner. No label colour from the service yet.
                     Rectangle {
                         objectName: "labelChip"
-                        Layout.preferredWidth: 22
-                        Layout.preferredHeight: 22
-                        radius: 4
+                        Layout.preferredWidth: 30
+                        Layout.preferredHeight: 30
+                        Layout.alignment: Qt.AlignVCenter
+                        radius: 6
                         color: row.highlighted ? LavenderPalette.textOnAccent : LavenderPalette.lavenderSoft
                         ToolTip.visible: chipHover.hovered
                         ToolTip.text: "No label · " + row.isolationLabel
@@ -366,24 +412,18 @@ Rectangle {
                             text: table.isolationGlyph(row.isolation)
                             font.pixelSize: LavenderPalette.fontSizeSmall - 1
                             color: row.highlighted ? LavenderPalette.lavender : LavenderPalette.textPrimary
-                        }
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 3
-                        spacing: LavenderPalette.spacing / 2
-                        Label {
-                            objectName: "stateDot"
-                            text: table.stateGlyph(row.workloadState)
-                            color: row.highlighted ? LavenderPalette.textOnAccent : table.stateTone(row.workloadState)
                             Accessible.ignored: true
                         }
-                        Column {
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        RowLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            spacing: LavenderPalette.spacing / 2
                             Label {
                                 objectName: "nameLabel"
-                                width: parent.width
+                                Layout.fillWidth: true
                                 text: row.name
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
@@ -391,81 +431,68 @@ Rectangle {
                                 color: row.fg
                             }
                             Label {
-                                objectName: "inventoryType"
-                                width: parent.width
-                                visible: table.concise
-                                text: row.kindLabel + (table.narrowColumns && row.provider.length > 0 ? " · " + row.provider : "")
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
+                                objectName: "kindCell"
+                                visible: table.shown("environmentKind")
+                                text: row.environmentKindLabel
                                 font.pixelSize: LavenderPalette.fontSizeSmall
                                 color: row.fgMuted
                             }
                         }
-                    }
-                    Label {
-                        objectName: "stateLabel"
-                        visible: table.shown("state")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: table.stateGlyph(row.workloadState) + " " + (row.feedback.length > 0 ? row.stateLabel + " · " + row.feedback : row.stateLabel)
-                        elide: Text.ElideRight
-                        color: row.highlighted ? LavenderPalette.textOnAccent : table.stateTone(row.workloadState)
-                    }
-                    Label {
-                        objectName: "kindCell"
-                        visible: table.shown("environmentKind")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: row.environmentKindLabel
-                        elide: Text.ElideRight
-                        color: row.fgMuted
-                    }
-                    Label {
-                        objectName: "isolationCell"
-                        visible: table.shown("isolation")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: table.isolationGlyph(row.isolation) + " " + row.isolationLabel
-                        elide: Text.ElideRight
-                        color: row.fgMuted
-                    }
-                    Label {
-                        objectName: "providerCell"
-                        visible: table.shown("provider")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: row.provider
-                        elide: Text.ElideRight
-                        color: row.fgMuted
-                    }
-                    Label {
-                        visible: table.shown("template")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: "Not reported"
-                        elide: Text.ElideRight
-                        color: row.fgMuted
-                    }
-                    Label {
-                        visible: table.shown("network")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: "Not reported"
-                        elide: Text.ElideRight
-                        color: row.fgMuted
-                    }
-                    Label {
-                        visible: table.shown("group")
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 2
-                        text: row.group.length > 0 ? row.group : "—"
-                        elide: Text.ElideRight
-                        color: row.fgMuted
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: LavenderPalette.spacing
+                            Label {
+                                objectName: "stateDot"
+                                visible: table.shown("state")
+                                text: table.stateGlyph(row.workloadState)
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.highlighted ? LavenderPalette.textOnAccent : table.stateTone(row.workloadState)
+                                Accessible.ignored: true
+                            }
+                            Label {
+                                objectName: "stateLabel"
+                                visible: table.shown("state")
+                                Layout.maximumWidth: Math.max(60, row.width * 0.5)
+                                text: row.feedback.length > 0 ? row.stateLabel + " · " + row.feedback : row.stateLabel
+                                elide: Text.ElideRight
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.highlighted ? LavenderPalette.textOnAccent : table.stateTone(row.workloadState)
+                            }
+                            Label {
+                                objectName: "isolationCell"
+                                visible: table.shown("isolation")
+                                Layout.fillWidth: !providerCell.visible
+                                text: table.isolationGlyph(row.isolation) + " " + row.isolationLabel
+                                elide: Text.ElideRight
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.fgMuted
+                            }
+                            Label {
+                                id: providerCell
+                                objectName: "providerCell"
+                                visible: table.shown("provider")
+                                Layout.fillWidth: true
+                                text: row.provider
+                                elide: Text.ElideRight
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.fgMuted
+                            }
+                            Label {
+                                visible: table.shown("group") && row.group.length > 0
+                                Layout.maximumWidth: Math.max(40, row.width * 0.25)
+                                text: row.group
+                                elide: Text.ElideRight
+                                font.pixelSize: LavenderPalette.fontSizeSmall
+                                color: row.fgMuted
+                            }
+                            // Keeps the cells packed left when none of them stretch.
+                            Item { Layout.fillWidth: true; visible: !providerCell.visible && !table.shown("isolation") }
+                        }
                     }
                 }
                 background: Rectangle {
-                    color: row.highlighted ? LavenderPalette.lavender : (row.hovered ? LavenderPalette.lavenderSoft
-                           : (row.index % 2 === 1 ? Qt.tint(LavenderPalette.surface, Qt.rgba(LavenderPalette.textPrimary.r, LavenderPalette.textPrimary.g, LavenderPalette.textPrimary.b, 0.035)) : LavenderPalette.surface))
+                    radius: LavenderPalette.radius / 2
+                    color: row.highlighted ? LavenderPalette.lavender : (row.hovered ? LavenderPalette.lavenderSoft : "transparent")
                     border.width: list.activeFocus && list.currentIndex === row.index ? 1 : 0
                     border.color: LavenderPalette.textPrimary
                 }

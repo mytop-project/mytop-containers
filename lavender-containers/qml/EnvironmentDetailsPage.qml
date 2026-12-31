@@ -11,6 +11,9 @@ Rectangle {
     required property string workloadId
     // Embedded in the manager's persistent inspector, with the same real sections.
     property bool compact: false
+    /// Whether the page draws its own title, status and Back or Open details row. The manager's workspace turns it off when its
+    /// own header, above the page, already names the environment and holds its actions.
+    property bool showHeader: true
     property bool initialized: false
     readonly property bool compactSections: compact || width < 600
     readonly property bool conciseOverview: !compact
@@ -168,6 +171,41 @@ Rectangle {
         panel: page.manager.isolation
     }
 
+    /// A compact, theme-aware section in the Overview. Contents stay in their natural reading order.
+    component OverviewGroup: Frame {
+        id: group
+        property string title
+        default property alias groupContent: groupBody.data
+        Layout.fillWidth: true
+        Layout.alignment: Qt.AlignTop
+        padding: LavenderPalette.spacingLarge
+        Accessible.role: Accessible.Grouping
+        Accessible.name: title
+        background: Rectangle {
+            radius: LavenderPalette.radius
+            color: LavenderPalette.surfaceRaised
+            border.width: 1
+            border.color: Qt.tint(LavenderPalette.surface, Qt.rgba(LavenderPalette.textMuted.r, LavenderPalette.textMuted.g, LavenderPalette.textMuted.b, 0.22))
+        }
+        contentItem: ColumnLayout {
+            id: groupBody
+            spacing: LavenderPalette.spacing
+            Label {
+                text: group.title
+                color: LavenderPalette.textPrimary
+                font.pixelSize: LavenderPalette.fontSizeTitle
+                font.bold: true
+                Accessible.role: Accessible.Heading
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: LavenderPalette.textMuted
+                opacity: 0.22
+                Accessible.ignored: true
+            }
+        }
+    }
     component VmResources: ColumnLayout {
         spacing: LavenderPalette.spacing
         Repeater {
@@ -246,9 +284,10 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
-            Button { objectName: "detailsBack"; visible: !page.compact; text: page.conciseOverview ? "Back" : "Back to environments"; icon.name: "go-previous"; Accessible.name: "Back to environments"; onClicked: page.closed() }
+            visible: page.showHeader
+            Button { objectName: page.showHeader ? "detailsBack" : ""; visible: !page.compact; text: page.conciseOverview ? "Back" : "Back to environments"; icon.name: "go-previous"; Accessible.name: "Back to environments"; onClicked: page.closed() }
             Label {
-                objectName: page.compact ? "inspectorTitle" : "detailsTitle"
+                objectName: !page.showHeader ? "" : page.compact ? "inspectorTitle" : "detailsTitle"
                 Layout.fillWidth: true
                 text: page.known ? page.detail.name : "This environment is no longer in the list"
                 color: LavenderPalette.textPrimary
@@ -257,7 +296,7 @@ Rectangle {
                 elide: Text.ElideRight
             }
             ToolButton {
-                objectName: "expandInspector"
+                objectName: page.showHeader ? "expandInspector" : ""
                 visible: page.compact
                 text: "Open details"
                 icon.name: "go-next"
@@ -265,8 +304,8 @@ Rectangle {
             }
         }
         Label {
-            objectName: "detailsStatus"
-            visible: page.known
+            objectName: page.showHeader ? "detailsStatus" : ""
+            visible: page.known && page.showHeader
             Layout.fillWidth: true
             text: page.conciseOverview && page.known ? page.detail.kindLabel + " · " + page.glyph + " " + page.stateWord + " · " + page.detail.isolationLabel
                   : page.glyph + " " + page.stateWord + " · " + (page.known ? page.isolationGlyph + " " + page.detail.isolationLabel + " · " + page.detail.provider : "") + (page.known && page.detail.group.length > 0 ? " · " + page.detail.group : "")
@@ -369,20 +408,72 @@ Rectangle {
                         columns: width >= 680 ? 2 : 1
                         rowSpacing: LavenderPalette.spacing
                         columnSpacing: LavenderPalette.spacing
-                        GroupBox {
-                            objectName: "vmConfigurationOverview"
-                            title: "Configured hardware"
-                            visible: page.vmSupported
-                            Layout.fillWidth: true
+                        // Identity: what it is, and what runs it.
+                        OverviewGroup {
+                            objectName: "identityGroup"
+                            title: "Identity"
+                            Layout.preferredWidth: 1
+                            Repeater {
+                                model: page.known ? [
+                                    ["Type", page.detail.kindLabel],
+                                    ["Provider", page.detail.provider],
+                                    ["Group", page.detail.group],
+                                    ["Host", "This computer"]
+                                ].filter(f => f[1] && f[1].length > 0) : []
+                                RowLayout {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    spacing: LavenderPalette.spacing
+                                    Label { Layout.preferredWidth: 72; text: modelData[0]; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall }
+                                    Label { objectName: "identityValue"; Layout.fillWidth: true; text: modelData[1]; textFormat: Text.PlainText; wrapMode: Text.WordWrap; color: LavenderPalette.textPrimary }
+                                    Accessible.name: modelData[0] + ": " + modelData[1]
+                                }
+                            }
+                        }
+                        // Isolation: how far it is from this computer, with the claims the service observed.
+                        OverviewGroup {
+                            objectName: "isolationGroup"
+                            title: "Isolation"
+                            Layout.preferredWidth: 1
+                            Label {
+                                objectName: "isolationSummary"
+                                Layout.fillWidth: true
+                                text: page.known ? page.isolationGlyph + " " + page.detail.isolationLabel : ""
+                                color: LavenderPalette.textPrimary
+                                font.bold: true
+                                wrapMode: Text.WordWrap
+                            }
+                            Repeater {
+                                model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.claims || []).filter(c => c.verdict === "PROVEN") : []
+                                Label {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: "✓ " + sharing.words(modelData.guarantee)
+                                    color: LavenderPalette.ok
+                                    Accessible.name: sharing.words(modelData.guarantee) + ", observed"
+                                }
+                            }
+                            Repeater {
+                                model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.residual || []).filter(r => !r.planned).slice(0, 2) : []
+                                Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: LavenderPalette.textMuted }
+                            }
+                        }
+                        // Resources: what a VM is configured with, and what a running container is observed using.
+                        OverviewGroup {
+                            objectName: "resourcesGroup"
+                            title: "Resources"
                             Layout.columnSpan: parent.columns
-                            Layout.alignment: Qt.AlignTop
+                            Layout.preferredWidth: 1
                             ColumnLayout {
-                                anchors.fill: parent
+                                objectName: "vmConfigurationOverview"
+                                visible: page.vmSupported
+                                Layout.fillWidth: true
                                 spacing: LavenderPalette.spacing
                                 RowLayout {
                                     visible: page.vmConfigured
                                     Layout.fillWidth: true
-                                    Label { Layout.fillWidth: true; text: "Persistent configuration · read only"; color: LavenderPalette.textMuted }
+                                    Label { Layout.fillWidth: true; text: "Configured · read only"; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall }
                                     ToolButton { objectName: "refreshVmConfiguration"; icon.name: "view-refresh"; text: "Refresh configuration"; display: AbstractButton.IconOnly; onClicked: page.loadVmConfig() }
                                 }
                                 VmConfigStatus { visible: !page.vmConfigured }
@@ -398,7 +489,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 1
                                         Layout.alignment: Qt.AlignTop
-                                        Label { text: "Storage"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                                        Label { text: "Storage"; font.bold: true; color: LavenderPalette.textPrimary }
                                         VmDisks { Layout.fillWidth: true }
                                     }
                                     ColumnLayout {
@@ -406,48 +497,23 @@ Rectangle {
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 1
                                         Layout.alignment: Qt.AlignTop
-                                        Label { text: "Network"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                                        Label { text: "Network"; font.bold: true; color: LavenderPalette.textPrimary }
                                         VmInterfaces { Layout.fillWidth: true }
                                     }
                                 }
                             }
-                        }
-                        GroupBox {
-                            title: "Host and isolation"
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
-                            ColumnLayout {
-                                anchors.fill: parent
-                                Label { Layout.fillWidth: true; text: page.known ? page.detail.provider : ""; color: LavenderPalette.textPrimary; wrapMode: Text.WordWrap }
-                                Label { visible: page.known && page.detail.group.length > 0; Layout.fillWidth: true; text: page.known ? page.detail.group : ""; color: LavenderPalette.textMuted; wrapMode: Text.WordWrap }
-                                Label { Layout.fillWidth: true; text: "This computer"; color: LavenderPalette.textMuted }
-                                Repeater {
-                                    model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.claims || []).filter(c => c.verdict === "PROVEN") : []
-                                    Label {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WordWrap
-                                        text: "✓ " + sharing.words(modelData.guarantee)
-                                        color: LavenderPalette.ok
-                                        Accessible.name: sharing.words(modelData.guarantee) + ", observed"
-                                    }
-                                }
-                                Repeater {
-                                    model: sharing.available && sharing.panel.compartmentId === page.workloadId ? (sharing.panel.residual || []).filter(r => !r.planned).slice(0, 2) : []
-                                    Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: LavenderPalette.textMuted }
-                                }
+                            Label {
+                                objectName: "resourcesNotReading"
+                                visible: !page.vmSupported && !page.resourceSupported
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: LavenderPalette.textMuted
+                                text: "Readings appear while it is running."
                             }
-                        }
-                        GroupBox {
-                            objectName: "resourceReadings"
-                            title: "Resources · observed"
-                            visible: page.resourceSupported
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
                             ColumnLayout {
-                                anchors.fill: parent
+                                objectName: "resourceReadings"
+                                visible: page.resourceSupported
+                                Layout.fillWidth: true
                                 Label { objectName: "observedMemory"; visible: page.observed(page.resourceReport.memoryCurrentBytes); Layout.fillWidth: true; text: page.observed(page.resourceReport.memoryCurrentBytes) ? (page.resourceReport.memoryCurrentBytes.value / 1048576).toFixed(0) + " MiB RAM in use" : ""; color: LavenderPalette.textPrimary; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle }
                                 Label { objectName: "observedCpuTime"; visible: page.observed(page.resourceReport.cpu); Layout.fillWidth: true; text: page.observed(page.resourceReport.cpu) ? (page.resourceReport.cpu.value.usageUsec / 1000000).toFixed(1) + " s total CPU time" : ""; color: LavenderPalette.textPrimary }
                                 Label { visible: page.observed(page.resourceReport.ioPressure) && !!page.resourceReport.ioPressure.value.some; Layout.fillWidth: true; text: page.observed(page.resourceReport.ioPressure) && !!page.resourceReport.ioPressure.value.some ? page.resourceReport.ioPressure.value.some.avg10.toFixed(1) + "% I/O pressure (10 s)" : ""; color: LavenderPalette.textMuted }
@@ -455,19 +521,16 @@ Rectangle {
                                 Button { objectName: "refreshResources"; text: "Refresh"; enabled: !page.observation.pending; onClicked: page.loadResources() }
                             }
                         }
-                        GroupBox {
+                        // Recent activity: only when this window has asked something of it.
+                        OverviewGroup {
+                            objectName: "recentActivityGroup"
                             title: "Recent activity"
-                            Layout.fillWidth: true
+                            visible: activityPane.lines.length > 0
+                            Layout.columnSpan: parent.columns
                             Layout.preferredWidth: 1
-                            Layout.alignment: Qt.AlignTop
-                            ColumnLayout {
-                                anchors.fill: parent
-                                Label { visible: activityPane.lines.length === 0; Layout.fillWidth: true; text: "No recent actions"; color: LavenderPalette.textMuted }
-                                Repeater {
-                                    model: activityPane.lines.slice(0, 3)
-                                    Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: modelData.isError ? LavenderPalette.danger : LavenderPalette.textPrimary }
-                                }
-
+                            Repeater {
+                                model: activityPane.lines.slice(0, 3)
+                                Label { required property var modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; textFormat: Text.PlainText; text: modelData.text; color: modelData.isError ? LavenderPalette.danger : LavenderPalette.textPrimary }
                             }
                         }
                     }

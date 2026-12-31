@@ -121,6 +121,24 @@ jobs:
       - name: Test against the fake daemon
         run: ctest --test-dir build/lavender-containers --output-on-failure
 
+      - name: Capture the native Environment Manager review screens
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QT_QUICK_CONTROLS_STYLE: Basic
+        run: |
+          set -euo pipefail
+          export RAINBOW_MANAGER_SCREENSHOT_DIR="$RUNNER_TEMP/rainbow-manager-screenshots"
+          mkdir -p "$RAINBOW_MANAGER_SCREENSHOT_DIR"
+          build/lavender-containers/tst_views theManagerKeepsSelectedDetailsBesideTheInventory
+          test -s "$RAINBOW_MANAGER_SCREENSHOT_DIR/rainbow-inventory-final.png"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b9e4452b48d7c77f84cd10e0d
+        with:
+          name: rainbow-manager-native-screens
+          path: ${{ runner.temp }}/rainbow-manager-screenshots/*.png
+          if-no-files-found: error
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: github.event_name == 'workflow_dispatch'
         with:
