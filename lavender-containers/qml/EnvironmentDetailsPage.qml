@@ -206,13 +206,14 @@ Rectangle {
             }
         }
     }
-    component VmResources: ColumnLayout {
+    component VmResources: Column {
         spacing: LavenderPalette.spacing
         Repeater {
             model: page.vmResourceItems
             RowLayout {
                 required property var modelData
-                Layout.fillWidth: true
+                width: parent.width
+                height: implicitHeight
                 Label { Layout.preferredWidth: 110; text: modelData.label; color: LavenderPalette.textMuted }
                 Label { objectName: modelData.label === "Virtual CPUs" ? "vmCpuValue" : "vmMemoryValue"; Layout.fillWidth: true; text: modelData.display; color: LavenderPalette.textPrimary; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; visible: modelData.display.length > 0 }
                 Label { visible: modelData.maxDisplay.length > 0 && modelData.maxDisplay !== modelData.display; text: "Max " + modelData.maxDisplay; color: LavenderPalette.textMuted }

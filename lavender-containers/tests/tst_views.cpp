@@ -2668,14 +2668,25 @@ esac
             return nullptr;
         };
         QVERIFY(waitFor([&] { return visibleOne("vmCpuValue") && visibleOne("vmCpuValue")->property("text").toString() == QStringLiteral("4"); }));
+        QVERIFY(waitFor([&] { return visibleOne("vmMemoryValue"); }));
         QCOMPARE(visibleOne("vmMemoryValue")->property("text").toString(), QStringLiteral("8 GiB"));
+        // The overview and dedicated CPU/memory tab must lay out distinct rows,
+        // including on older Qt 6 releases used by the desktop CI image.
+        const auto resourcesDoNotOverlap = [&] {
+            auto *cpu = visibleOne("vmCpuValue");
+            auto *memory = visibleOne("vmMemoryValue");
+            return cpu && memory && cpu->height() > 0 && memory->height() > 0
+                && cpu->mapRectToScene(cpu->boundingRect()).bottom()
+                    <= memory->mapRectToScene(memory->boundingRect()).top();
+        };
+        QVERIFY(waitFor(resourcesDoNotOverlap));
         QVERIFY(visibleOne("vmDiskRow"));
         QVERIFY(visibleOne("vmInterfaceRow"));
         QVERIFY(daemon.requests.join('\n').contains(QStringLiteral("compartment-vm-config win")));
         QVERIFY(capture("rainbow-vm-config-wide.png"));
         QVERIFY(one("panel_resources")->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(one("panel_resources"), "clicked"));
-        QVERIFY(waitFor([&] { return visibleOne("vmCpuValue"); }));
+        QVERIFY(waitFor(resourcesDoNotOverlap));
         QVERIFY(capture("rainbow-vm-cpu-memory.png"));
         QVERIFY(QMetaObject::invokeMethod(one("panel_storage"), "clicked"));
         QVERIFY(waitFor([&] { return visibleOne("vmDiskRow"); }));
