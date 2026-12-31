@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import com.oniimediaworks.rainbow.ui as RUi
 
 // One row per workload: name, kind and state, and only the actions the daemon offered for that state.
 ListView {
@@ -174,7 +175,7 @@ ListView {
                     text: "We recommend Cancel."
                     color: LavenderPalette.danger
                 }
-                LavenderCheckBox {
+                RUi.CheckBox {
                     id: deleteDisks
                     objectName: "deleteDisksCheck"
                     visible: row.confirming === "deleteVm"

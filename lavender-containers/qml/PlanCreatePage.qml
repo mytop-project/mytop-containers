@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import com.oniimediaworks.rainbow.ui as RUi
 
 // Create as a decision flow (tracker #1016 section 3). The questions, what each answer implies, which provider fits, the sizes and
 // every message come from the shared plan model; this page only shows them and collects answers. Simple asks one open question at
@@ -395,7 +396,7 @@ Rectangle {
                         readonly property var req: q ? flow.requirement(q.key) : undefined
                         spacing: 2
                         Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; color: LavenderPalette.textPrimary; text: row.q ? row.q.text : "" }
-                        PlainComboBox {
+                        RUi.ComboBox {
                             objectName: "questionBox_" + (row.q ? row.q.key : "")
                             visible: !!row.q && !row.q.multi
                             Layout.fillWidth: true
@@ -415,7 +416,7 @@ Rectangle {
                             Layout.fillWidth: true
                             Repeater {
                                 model: row.q && row.q.multi ? row.q.choices : []
-                                LavenderCheckBox {
+                                RUi.CheckBox {
                                     required property var modelData
                                     objectName: "deviceBox_" + modelData.id
                                     text: modelData.label
@@ -597,7 +598,7 @@ Rectangle {
                     }
 
                     // Advanced: the provider by hand, each with whether it works and why not.
-                    PlainComboBox {
+                    RUi.ComboBox {
                         id: providerBox
                         objectName: "providerBox"
                         visible: !flow.direct && flow.advanced
@@ -619,7 +620,7 @@ Rectangle {
                         text: flow.plan.isolation === "integrated" ? "Shares your home, devices and host network." : "Private files · Internet access"
                         color: LavenderPalette.textMuted
                     }
-                    PlainComboBox {
+                    RUi.ComboBox {
                         objectName: "directGuestOs"
                         visible: flow.direct && flow.isVm
                         Layout.fillWidth: true
@@ -636,7 +637,7 @@ Rectangle {
                         placeholderText: "For example: tools"
                     }
 
-                    LavenderCheckBox {
+                    RUi.CheckBox {
                         id: acceptImage
                         objectName: "acceptDistroboxImage"
                         visible: flow.plan.create === "distrobox-create" || flow.plan.create === "integrated-create"
@@ -727,14 +728,14 @@ Rectangle {
                                                  : "First-boot setup needs an ISO writer. Install xorriso and refresh host capabilities."
                         color: LavenderPalette.textMuted
                     }
-                    LavenderCheckBox {
+                    RUi.CheckBox {
                         id: initializeShares
                         Layout.fillWidth: true
                         visible: flow.linuxVm && flow.seedAvailable && (flow.requirement("files") || {}).value !== "none"
                         text: "Ask cloud-init to mount shared folders at first boot"
                         onVisibleChanged: if (!visible) checked = false
                     }
-                    LavenderCheckBox {
+                    RUi.CheckBox {
                         id: installAgent
                         Layout.fillWidth: true
                         visible: flow.linuxVm && flow.seedAvailable
@@ -843,7 +844,7 @@ Rectangle {
                         objectName: "sizeSliders"
                         visible: (flow.direct ? flow.directDetails : !flow.simple) && flow.plan.provider.length > 0
                         Layout.fillWidth: true
-                        LavenderCheckBox {
+                        RUi.CheckBox {
                             objectName: "linkSizes"
                             text: "Change all three together"
                             checked: flow.linked
@@ -1000,7 +1001,7 @@ Rectangle {
     }
     Component {
         id: multiChoice
-        LavenderCheckBox {
+        RUi.CheckBox {
             objectName: "choice_" + parent.choice.id
             text: parent.choice.label
             checked: flow.pendingDevices.indexOf(parent.choice.id) >= 0

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import com.oniimediaworks.rainbow.ui as RUi
 
 // Making a new environment, one decision at a time: start, provider, base, name, resources, network, storage, review, then the
 // build. A step the provider cannot do is left out, never shown disabled. The container and virtual machine forms stay the engine
@@ -400,13 +401,13 @@ Rectangle {
                                 color: LavenderPalette.textMuted
                                 text: "No image matches \u201c" + (flow.engine ? flow.engine.imageText.trim() : "") + "\u201d. It is used as the image address you typed."
                             }
-                            LavenderCheckBox {
+                            RUi.CheckBox {
                                 id: acceptBoxImage
                                 visible: !flow.isVm && flow.viaDistrobox
                                 onVisibleChanged: if (!flow.viaDistrobox) checked = false
                                 text: "Allow this image without a verified signature"
                             }
-                            LavenderCheckBox {
+                            RUi.CheckBox {
                                 objectName: "pullToggle"
                                 visible: !flow.isVm && !flow.viaDistrobox
                                 text: "Download the image if it is missing"
@@ -488,7 +489,7 @@ Rectangle {
                                 color: LavenderPalette.textMuted
                                 text: flow.isVm && flow.engine ? "Free space where the disk goes: " + flow.manager.freeDiskGiB(flow.engine.diskPath).toFixed(1) + " GiB." : ""
                             }
-                            LavenderCheckBox { objectName: "exactToggle"; text: "Set exact values"; checked: flow.exactValues; onToggled: flow.exactValues = checked }
+                            RUi.CheckBox { objectName: "exactToggle"; text: "Set exact values"; checked: flow.exactValues; onToggled: flow.exactValues = checked }
                             Column {
                                 width: parent.width
                                 visible: flow.exactValues
@@ -527,9 +528,9 @@ Rectangle {
                                 text: flow.engine ? flow.engine.foldersText : ""
                                 onTextChanged: if (flow.engine && flow.engine.foldersText !== text) flow.engine.foldersText = text
                             }
-                            LavenderCheckBox { objectName: "foldersWritable"; text: "Let it change files in those folders"; checked: !!flow.engine && flow.engine.writableChecked; onToggled: if (flow.engine) flow.engine.writableChecked = checked }
-                            LavenderCheckBox { objectName: "showWindows"; visible: !flow.isVm; text: "Show its windows on my display"; checked: !!flow.engine && !flow.isVm && flow.engine.displayChecked; onToggled: if (flow.engine && !flow.isVm) flow.engine.displayChecked = checked }
-                            LavenderCheckBox { objectName: "playSound"; text: "Play its sound"; checked: !!flow.engine && flow.engine.audioChecked; onToggled: if (flow.engine) flow.engine.audioChecked = checked }
+                            RUi.CheckBox { objectName: "foldersWritable"; text: "Let it change files in those folders"; checked: !!flow.engine && flow.engine.writableChecked; onToggled: if (flow.engine) flow.engine.writableChecked = checked }
+                            RUi.CheckBox { objectName: "showWindows"; visible: !flow.isVm; text: "Show its windows on my display"; checked: !!flow.engine && !flow.isVm && flow.engine.displayChecked; onToggled: if (flow.engine && !flow.isVm) flow.engine.displayChecked = checked }
+                            RUi.CheckBox { objectName: "playSound"; text: "Play its sound"; checked: !!flow.engine && flow.engine.audioChecked; onToggled: if (flow.engine) flow.engine.audioChecked = checked }
                         }
 
                         // review

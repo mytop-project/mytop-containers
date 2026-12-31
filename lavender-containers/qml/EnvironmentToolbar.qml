@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import com.oniimediaworks.rainbow.ui as RUi
 
 // The actions for the environment (or environments) selected in the navigator, shown under the selected-environment header
 // (virt-manager's and Qubes Manager's toolbar, kept to what applies now). The primary action is Start, Resume or Shut Down;
@@ -281,7 +282,7 @@ ColumnLayout {
                 text: "We recommend Cancel."
                 color: LavenderPalette.danger
             }
-            LavenderCheckBox {
+            RUi.CheckBox {
                 id: deleteDisks
                 objectName: "deleteDisksCheck"
                 visible: bar.confirming === "deleteVm"

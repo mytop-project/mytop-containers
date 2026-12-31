@@ -43,8 +43,6 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/CreateVmForm.qml
         qml/CreationStatus.qml
         qml/IsoPicker.qml
-        qml/PlainComboBox.qml
-        qml/LavenderCheckBox.qml
         qml/ManagerWindow.qml
         qml/ManagerNavBar.qml
         qml/ModeNote.qml

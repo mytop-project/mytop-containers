@@ -100,18 +100,24 @@ jobs:
   # The Lavender desktop client (applet and settings views) against a fake daemon, headless. See lavender-containers/README.md.
   desktop-ui:
     runs-on: ubuntu-24.04
+    # Fedora, for Qt 6.6+ and KF6 Kirigami, which the manager's QML needs through mytop-ui's Qt side (tracker #1034).
+    # Privileged only so the hand-started native box run below can use podman inside the container.
+    container:
+      image: registry.fedoraproject.org/fedora:45
+      options: --privileged
     steps:
+      - name: Install Qt 6
+        run: |
+          dnf install -y git cmake ninja-build gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtsvg kf6-kirigami \
+            dejavu-sans-fonts
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - name: Install Qt 6
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-declarative-dev \
-            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtquick-window \
-            qml6-module-qtquick-layouts qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qt-labs-platform
+      - name: Install mytop-ui's Qt side
+        run: lavender-containers/ci/install-rainbow-ui.sh
 
       - name: Build
         run: |
@@ -156,7 +162,7 @@ jobs:
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
           set -eo pipefail
-          sudo apt-get install -y podman
+          dnf install -y podman java-21-openjdk-devel
           (cd native-tools && ./install --prefix "$HOME/.local")
           export PATH="$HOME/.local/bin:$PATH"
           ./gradlew :container-agent:installDist
@@ -184,6 +190,9 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install mytop-ui's Qt side
+        run: lavender-containers/ci/install-rainbow-ui.sh
 
       - name: Build with the settings plugin
         run: |
@@ -313,6 +322,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The manager requires mytop-ui's Qt side (tracker #1034); build its RPM from the release CI tests against.
+          ui_ref="$(tr -d '[:space:]' < lavender-containers/ci/rainbow-ui.ref)"
+          git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$ui_ref" https://github.com/mytop-project/mytop-ui "$RUNNER_TEMP/mytop-ui"
           spec=packaging/lavender-containers/lavender-containers.spec
           host=settings/packaging/onii-lavender-settings.spec
           mapfile -t deps < <(sed -n 's/^BuildRequires:[[:space:]]*//p' "$spec" "$host" | sort -u)
@@ -327,8 +339,14 @@ jobs:
           for src in "$spec" "$host" "$renamed"; do
             rpmbuild -bb --define "_smp_ncpus_max 3" --define "_topdir $top" --define "build_release $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$src"
           done
-          cp "$top"/RPMS/*/{lavender-containers,onii-lavender-settings,rainbow-environment-manager}-[0-9]*.rpm out/
-          printf 'mytop-containers %s\nlavender-settings 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b\n' "$GITHUB_SHA" > out/revisions.txt
+          ui_spec="$RUNNER_TEMP/mytop-ui/qt/packaging/rainbow-ui.spec"
+          ui_version="$(sed -n 's/^lib\.version=//p' "$RUNNER_TEMP/mytop-ui/gradle.properties")"
+          mapfile -t ui_deps < <(sed -n 's/^BuildRequires:[[:space:]]*//p' "$ui_spec")
+          dnf -y install "${ui_deps[@]}"
+          git -C "$RUNNER_TEMP/mytop-ui" archive --prefix="mytop-ui-$ui_version/" -o "$top/SOURCES/mytop-ui-$ui_version.tar.gz" HEAD LICENSE gradle.properties qt
+          rpmbuild -bb --define "_smp_ncpus_max 3" --define "_topdir $top" --define "build_release $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$ui_spec"
+          cp "$top"/RPMS/*/{lavender-containers,onii-lavender-settings,rainbow-environment-manager,rainbow-ui}-[0-9]*.rpm out/
+          printf 'mytop-containers %s\nlavender-settings 8cf45bdb3aa67826cef7c8bde9a6c9c52e5a008b\nmytop-ui %s %s\n' "$GITHUB_SHA" "$ui_ref" "$(git -C "$RUNNER_TEMP/mytop-ui" rev-parse HEAD)" > out/revisions.txt
           rpm -qpR out/lavender-containers-*.rpm > out/requires.txt
           (cd out && sha256sum *.rpm revisions.txt requires.txt > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -393,7 +411,7 @@ jobs:
           )
           rpm -e "$published"
           sha256sum /usr/bin/mytop-containers /usr/share/applications/mytop-containers.desktop > proof/legacy.sha256
-          dnf -y install --setopt=install_weak_deps=False ./out/lavender-containers-*.rpm
+          dnf -y install --setopt=install_weak_deps=False ./out/lavender-containers-*.rpm ./out/rainbow-ui-[0-9]*.rpm
           # The rename (tracker #1016 step 5): upgrading replaces lavender-containers in one step, keeps every path the old
           # package installed, and leaves the manager's settings (the UI mode) as they were.
           settings="$HOME/.config/Onii Mediaworks/rainbow-environment-manager.conf"

@@ -139,11 +139,11 @@ private Q_SLOTS:
     {
         QQuickWindow window;
         QQmlEngine engine;
-        auto *view = create(engine, "import QtQuick\nimport QtQuick.Controls\nimport Lavender.Containers 1.0\n"
+        auto *view = create(engine, "import QtQuick\nimport QtQuick.Controls\nimport Lavender.Containers 1.0\nimport com.oniimediaworks.rainbow.ui as RUi\n"
                                     "Rectangle { color: LavenderPalette.surface; Column { spacing: 8; padding: 8;"
-                                    " LavenderCheckBox { objectName: \"on\"; text: \"Play the guest's sound on this desktop\"; checked: true }"
-                                    " LavenderCheckBox { objectName: \"off\"; text: \"Advanced\" }"
-                                    " LavenderCheckBox { objectName: \"disabled\"; text: \"Not offered\"; enabled: false } } }");
+                                    " RUi.CheckBox { objectName: \"on\"; text: \"Play the guest's sound on this desktop\"; checked: true }"
+                                    " RUi.CheckBox { objectName: \"off\"; text: \"Advanced\" }"
+                                    " RUi.CheckBox { objectName: \"disabled\"; text: \"Not offered\"; enabled: false } } }");
         QVERIFY(view);
         host(window, view, QSizeF(420, 160));
         int checked = 0;

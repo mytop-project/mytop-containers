@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import com.oniimediaworks.rainbow.ui as RUi
 
 // A separate computer. Every choice maps to a VmSpec field. Choices the host probe says are unavailable are disabled or refused
 // here, before anything is submitted, with the probe's own words as evidence.
@@ -189,7 +190,7 @@ Rectangle {
 
     // The model is set once, from the fixed names, so a change in what the host offers never resets the person's selection:
     // only the shown text and whether an entry can be picked follow `choices`.
-    component Choice: PlainComboBox {
+    component Choice: RUi.ComboBox {
         id: combo
         property var choices: []
         property int initialIndex: 0
@@ -233,7 +234,7 @@ Rectangle {
         spacing: LavenderPalette.spacing
 
         TextField { id: nameField; objectName: "vmNameField"; width: parent.width; placeholderText: "Name" }
-        PlainComboBox {
+        RUi.ComboBox {
             scroller: form.scroller
             id: guestBox; objectName: "guestBox"; width: parent.width
             model: ["Linux", "Windows 11 (UEFI and a software TPM)", "Android for a computer", "Other operating system"]
@@ -278,7 +279,7 @@ Rectangle {
             color: LavenderPalette.textMuted
             text: "IBM Z guests have no graphics, so the display is none; use the serial console."
         }
-        PlainComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
+        RUi.ComboBox { scroller: form.scroller; id: networkBox; objectName: "networkBox"; width: parent.width; model: ["Network through the host (user mode)", "No network", "Host bridge"] }
         TextField { id: bridgeField; objectName: "bridgeField"; width: parent.width; visible: networkBox.currentIndex === 2; placeholderText: "Bridge name, such as virbr0" }
         Row {
             width: parent.width
@@ -302,21 +303,21 @@ Rectangle {
             text: "Windows 11 needs 4096 MiB, 2 CPUs and a 64 GiB disk at least. The disk is attached as SATA and the display as QXL so the installer needs no drivers; add the virtio-win ISO to install them afterwards."
         }
         TextArea { id: foldersArea; objectName: "vmFoldersArea"; width: parent.width; placeholderText: "Folders to share with the guest, one absolute path per line (needs virtiofsd)"; implicitHeight: 56 }
-        LavenderCheckBox { id: writableCheck; objectName: "vmWritableCheck"; text: "Let the guest change files in those folders"; visible: form.folders.length > 0 }
-        LavenderCheckBox { id: audioCheck; objectName: "vmAudioCheck"; text: "Play the guest's sound on this desktop" }
-        LavenderCheckBox { id: advancedCheck; objectName: "advancedCheck"; text: "Advanced" }
+        RUi.CheckBox { id: writableCheck; objectName: "vmWritableCheck"; text: "Let the guest change files in those folders"; visible: form.folders.length > 0 }
+        RUi.CheckBox { id: audioCheck; objectName: "vmAudioCheck"; text: "Play the guest's sound on this desktop" }
+        RUi.CheckBox { id: advancedCheck; objectName: "advancedCheck"; text: "Advanced" }
         Column {
             width: parent.width
             spacing: LavenderPalette.spacing
             visible: advancedCheck.checked
-            PlainComboBox {
+            RUi.ComboBox {
                 scroller: form.scroller
                 id: machineBox; objectName: "machineBox"; width: parent.width
                 model: ["Default machine type"].concat(form.archInfo && form.archInfo.machines ? form.archInfo.machines : [])
             }
             TextField { id: pinningField; objectName: "pinningField"; width: parent.width; placeholderText: "Pin virtual CPUs to host CPUs, such as 2,3 (optional)" }
-            LavenderCheckBox { id: hugepagesCheck; objectName: "hugepagesCheck"; text: "Back memory with huge pages (fails to start if none are reserved)" }
-            LavenderCheckBox { id: iothreadsCheck; objectName: "iothreadsCheck"; text: "Run disk I/O in its own thread" }
+            RUi.CheckBox { id: hugepagesCheck; objectName: "hugepagesCheck"; text: "Back memory with huge pages (fails to start if none are reserved)" }
+            RUi.CheckBox { id: iothreadsCheck; objectName: "iothreadsCheck"; text: "Run disk I/O in its own thread" }
         }
         Label {
             objectName: "vmNoteLabel"

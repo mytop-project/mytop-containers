@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import com.oniimediaworks.rainbow.ui as RUi
 
 // A read-only view of the actual host checks. Optional components never block the chosen configuration.
 ColumnLayout {
@@ -39,7 +40,7 @@ ColumnLayout {
             onClicked: root.expanded = !root.expanded
         }
     }
-    LavenderCheckBox {
+    RUi.CheckBox {
         visible: root.expanded
         objectName: "showFullStack"
         text: "Show optional components for the full stack"
