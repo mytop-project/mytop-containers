@@ -1718,7 +1718,7 @@ esac
         wizard->setProperty("answers", screenshot);
         QVERIFY(item("conflictText"));
         // The actual providers: the session one is available, the system one says why it is not.
-        QVERIFY(waitFor([&] { const QString s = item("osProviderStatus")->property("text").toString(); return s.contains("libvirt (session) — Available") && s.contains("libvirt (system) — This environment service runs as you."); }));
+        QVERIFY(waitFor([&] { const QString s = item("osProviderStatus")->property("text").toString(); return s.contains("libvirt (session) — Available") && s.contains("libvirt (system) — Authorization failed: access denied by policy"); }));
         // This host has neither virtiofsd nor a bridge helper, and the reasons say exactly that instead of "cannot".
         QVERIFY(waitFor([&] { return item("blockerReason_files")->property("text").toString().contains("libvirt (session) needs virtiofsd"); }));
         QVERIFY(item("blockerReason_files")->property("text").toString().contains("to reach your home folder"));
