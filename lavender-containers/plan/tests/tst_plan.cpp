@@ -447,6 +447,28 @@ private Q_SLOTS:
         return vector;
     }
 
+    void firstBootAndDiscardReachTheVmRequest()
+    {
+        const Planner planner;
+        auto vector = systemVector("home-read", {}, true);
+        Request request = requestFor(vector);
+        request.answers.insert("persistence", "discard");
+        const Plan plan = planner.plan(request, capabilitiesFor(vector));
+        QVERIFY(plan.ready());
+        CreateInput input;
+        input.name = "test-vm";
+        input.diskPath = "/images/test-vm.qcow2";
+        input.initializeShares = true;
+        input.installGuestAgent = true;
+        QString error;
+        const auto spec = planner.createRequest(plan, input, &error).value("spec").toObject();
+        QVERIFY2(spec.value("discardDiskChanges").toBool(), qPrintable(error));
+        const auto seed = spec.value("provisioning").toObject();
+        QVERIFY(seed.value("mountHome").toBool());
+        QVERIFY(seed.value("installGuestAgent").toBool());
+        QCOMPARE(seed.value("seedIsoPath").toString(), input.diskPath + ".cidata.iso");
+    }
+
     QStringList reasonCodesOf(const Plan &plan, const QString &provider) const
     {
         QStringList out;

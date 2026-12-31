@@ -42,6 +42,8 @@ enum class HostCapability {
     QEMU_BRIDGE_HELPER,
     /** A DRM render node opens for the service user, for GL and Vulkan without a display server. */
     DRI_RENDER_NODE,
+    /** A local executable can build NoCloud cidata media. */
+    SEED_ISO,
 }
 
 @Serializable

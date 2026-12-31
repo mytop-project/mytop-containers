@@ -28,6 +28,8 @@ Rectangle {
                                  .map(p => ({ id: p.id, name: (manager.planProviders().find(d => d.id === p.id) || {}).name || p.name }))
     }
     readonly property var osProviders: manager.planProviders().filter(p => p.workloads.includes("operating-system"))
+    readonly property bool linuxVm: isVm && (requirement("os") || {}).value === "linux"
+    readonly property bool seedAvailable: ((manager.capabilities.host || {}).SEED_ISO || {}).status === "AVAILABLE"
     readonly property bool wholeOs: (requirement("workload") || {}).value === "operating-system"
     readonly property bool displayConflict: wholeOs && (requirement("display") || {}).value === "app-window"
         && osProviders.length > 0 && !osProviders.some(p => p.display.includes("app-window"))
@@ -127,7 +129,9 @@ Rectangle {
     function create() {
         const folders = foldersArea.text.split("\n").map(l => l.trim()).filter(l => l.length > 0)
             .map(p => ({ path: p, readOnly: (requirement("files") || {}).value !== "chosen-write" }))
-        createError = manager.createFromPlan(request, { name: nameField.text, image: imageField.text, installer: installerField.text, folders: folders, acceptUnverifiedImage: acceptImage.visible && acceptImage.checked })
+        createError = manager.createFromPlan(request, { name: nameField.text, image: imageField.text, installer: installerField.text, folders: folders,
+            initializeShares: initializeShares.visible && initializeShares.checked,
+            installGuestAgent: installAgent.visible && installAgent.checked, acceptUnverifiedImage: acceptImage.visible && acceptImage.checked })
         if (createError.length === 0) closed()
     }
 
@@ -540,7 +544,7 @@ Rectangle {
                     LavenderCheckBox {
                         id: acceptImage
                         objectName: "acceptDistroboxImage"
-                        visible: flow.plan.create === "distrobox-create"
+                        visible: flow.plan.create === "distrobox-create" || flow.plan.create === "integrated-create"
                         onVisibleChanged: if (!visible) checked = false
                         text: "Allow this image without a verified signature"
                         enabled: imageField.text.trim().length > 0
@@ -597,6 +601,7 @@ Rectangle {
                         Layout.fillWidth: true
                         TextField {
                             id: installerField
+                            onTextChanged: { initializeShares.checked = false; installAgent.checked = false }
                             objectName: "planInstaller"
                             Layout.fillWidth: true
                             placeholderText: "Choose an ISO or type its path"
@@ -612,6 +617,35 @@ Rectangle {
                         }
                     }
                     Loader { id: isoPicker; active: false }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: flow.isVm && (flow.requirement("persistence") || {}).value === "discard"
+                        text: "Powering off discards all guest disk writes, including an installation. Use live media. Changes to shared host folders persist."
+                        color: LavenderPalette.caution
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: flow.linuxVm
+                        text: flow.seedAvailable ? "First boot requires a Linux guest that reads NoCloud media. A standard installer may ignore these settings. Verify them inside the guest."
+                                                 : "First-boot setup needs an ISO writer. Install xorriso and refresh host capabilities."
+                        color: LavenderPalette.textMuted
+                    }
+                    LavenderCheckBox {
+                        id: initializeShares
+                        Layout.fillWidth: true
+                        visible: flow.linuxVm && flow.seedAvailable && (flow.requirement("files") || {}).value !== "none"
+                        text: "Ask cloud-init to mount shared folders at first boot"
+                        onVisibleChanged: if (!visible) checked = false
+                    }
+                    LavenderCheckBox {
+                        id: installAgent
+                        Layout.fillWidth: true
+                        visible: flow.linuxVm && flow.seedAvailable
+                        text: "Install and start the QEMU guest agent inside Linux. This lets the host manage the guest and may download packages."
+                        onVisibleChanged: if (!visible) checked = false
+                    }
                     // Whole home for a virtual machine: said plainly in the review, with what the guest still has to do.
                     Label {
                         objectName: "wholeHomeNote"
@@ -621,7 +655,7 @@ Rectangle {
                         color: LavenderPalette.textPrimary
                         text: "Your whole home folder is shared with the virtual machine, "
                               + ((flow.requirement("files") || {}).value === "home-read" ? "to read only" : "to read and change")
-                              + ". It is not mounted for you: after you install the system, mount it inside the guest. The command is shown when the machine is created. Windows needs the virtio-win virtiofs driver and WinFsp."
+                              + (initializeShares.checked ? ". Cloud-init will try to mount it at /mnt/host-home." : ". Mount it inside the guest. Windows needs the virtio-win virtiofs driver and WinFsp.")
                     }
                     Label {
                         visible: (flow.requirement("files") || {}).value === "chosen-read" || (flow.requirement("files") || {}).value === "chosen-write"

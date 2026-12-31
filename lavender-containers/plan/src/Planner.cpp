@@ -612,6 +612,10 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
     }
     const QString files = req("files").toString();
     const QString network = req("network").toString();
+    if (files.startsWith("chosen-") && input.folders.isEmpty()) {
+        *error = tr("Choose at least one folder to share.");
+        return {};
+    }
     if (plan.create == QLatin1String("integrated-create")) {
         QJsonArray folders;
         if (files.startsWith(QLatin1String("chosen-"))) {
@@ -622,7 +626,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         QJsonObject limits;
         if (plan.enforced.value(QStringLiteral("cpu"))) limits.insert(QStringLiteral("cpus"), double(plan.resources.cpu));
         if (plan.enforced.value(QStringLiteral("memory"))) limits.insert(QStringLiteral("memoryMiB"), plan.resources.memoryMiB);
-        const QJsonObject spec{
+        QJsonObject spec{
             {QStringLiteral("name"), input.name},
             {QStringLiteral("image"), image},
             {QStringLiteral("audio"), devices.contains(QStringLiteral("sound"))},
@@ -634,6 +638,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("HOST") : QStringLiteral("DEFAULT")},
             {QStringLiteral("pull"), QStringLiteral("MISSING")},
         };
+        if (input.acceptUnverifiedImage) spec.insert("acceptUnverifiedImage", true);
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
     if (plan.create == QLatin1String("vm")) {
@@ -695,6 +700,21 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("BRIDGE") : QStringLiteral("USER")},
             {QStringLiteral("disks"), disks},
         };
+        if (os == "android") spec.insert("guest", "ANDROID");
+        if (os == "other") spec.insert("guest", "OTHER");
+        if (req("persistence").toString() == "discard") spec.insert("discardDiskChanges", true);
+        if (input.initializeShares || input.installGuestAgent) {
+            if (os != "linux" || (input.initializeShares && files == "none")) {
+                *error = tr("First-boot setup needs Linux and any folders you asked to mount.");
+                return {};
+            }
+            spec.insert("provisioning", QJsonObject{
+                {"type", "dev.droidtop.shared.containers.engine.VmProvisioning.CloudInit"},
+                {"seedIsoPath", input.diskPath + ".cidata.iso"},
+                {"mountHome", input.initializeShares && files.startsWith("home")},
+                {"mountFolders", input.initializeShares && files.startsWith("chosen-")},
+                {"installGuestAgent", input.installGuestAgent}});
+        }
         if (system) spec.insert(QStringLiteral("connection"), QStringLiteral("SYSTEM"));
         if (network == QLatin1String("host")) spec.insert(QStringLiteral("bridge"), input.bridge);
         // The whole home folder is only an access level here: the service resolves the real directory of the user it runs as, so

@@ -194,12 +194,18 @@ class GuestHomeTest {
 
     @Test
     fun theSeedMountsByTagAtTheGuestPathAndReportsFailureOnTheConsole() {
-        val rw = homeMountUserData(readOnly = false)
-        assertTrue(rw, rw.startsWith("#cloud-config\n"))
-        assertTrue(rw, rw.contains("[ home, /mnt/host-home, virtiofs, \"rw,nofail\", \"0\", \"0\" ]"))
-        assertTrue(rw, rw.contains("> /dev/console"))
-        assertTrue(homeMountUserData(readOnly = true).contains("\"ro,nofail\""))
-        assertFalse(rw.contains(FAKE_HOME) || rw.contains("/home/"))
+        val seed = VmProvisioning.CloudInit("/v/seed.iso", mountHome = true, mountFolders = true, installGuestAgent = true)
+        val spec = linux(VmHomeAccess.READ_WRITE, seed, shares = listOf(VirtiofsShare("/private", "host1", true)))
+        val rw = guestSeedData(resolveHomeShare(spec, FAKE_HOME))
+        assertTrue(rw.startsWith("#cloud-config\n"))
+        assertTrue(rw.contains("'home', '/mnt/host-home', virtiofs, 'rw,nofail,nodev,nosuid'"))
+        assertTrue(rw.contains("'host1', '/mnt/host-folder-1', virtiofs, 'ro,nofail,nodev,nosuid'"))
+        assertTrue(rw.contains("qemu-guest-agent"))
+        assertTrue(rw.contains("> /dev/console"))
+        assertFalse(rw.contains(FAKE_HOME) || rw.contains("/private"))
+        val decoded = kotlinx.serialization.json.Json.decodeFromString(VmProvisioning.serializer(),
+            """{"type":"dev.droidtop.shared.containers.engine.VmProvisioning.CloudInit","seedIsoPath":"/v/seed.iso","mountHome":true}""")
+        assertFalse(guestSeedData(linux(provisioning = decoded)).contains("packages:"))
         assertTrue(homeMountMetaData("box").contains("instance-id: box-home"))
     }
 

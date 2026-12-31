@@ -132,7 +132,7 @@ Rectangle {
         if (windows && driversField.text.length > 0) disks.push({ path: driversField.text, cdrom: true, readOnly: true, bus: isoBus })
         const value = {
             name: nameField.text,
-            guest: windows ? "WINDOWS_11" : "LINUX",
+            guest: ["LINUX", "WINDOWS_11", "ANDROID", "OTHER"][guestBox.currentIndex],
             // VmSpec reads the enum NAME, not libvirt's architecture name (X86_64, not x86_64).
             arch: ["X86_64", "AARCH64", "RISCV64", "PPC64LE", "S390X"][archBox.currentIndex],
             cpus: parseInt(cpusField.text) || 0,
@@ -236,7 +236,7 @@ Rectangle {
         PlainComboBox {
             scroller: form.scroller
             id: guestBox; objectName: "guestBox"; width: parent.width
-            model: ["Linux", "Windows 11 (UEFI and a software TPM)"]
+            model: ["Linux", "Windows 11 (UEFI and a software TPM)", "Android for a computer", "Other operating system"]
             onCurrentIndexChanged: if (currentIndex === 1) { form.applyWindowsDefaults(); firmwareBox.currentIndex = 1; videoBox.currentIndex = 1 } else { videoBox.currentIndex = 0 }
         }
         Choice { id: archBox; objectName: "archBox"; choices: form.archChoices }

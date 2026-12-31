@@ -27,16 +27,42 @@ internal fun resolveHomeShare(spec: VmSpec, homeDir: String?): VmSpec {
     return spec.copy(shares = spec.shares + share)
 }
 
-/** The cloud-init `user-data` that mounts the home share in a Linux guest at boot and says so on the console if it cannot. */
-internal fun homeMountUserData(readOnly: Boolean): String {
-    val options = if (readOnly) "ro,nofail" else "rw,nofail"
-    return """
-        #cloud-config
-        mounts:
-          - [ ${VmSpec.HOME_SHARE_TAG}, $GUEST_HOME_MOUNT, virtiofs, "$options", "0", "0" ]
-        runcmd:
-          - [ sh, -c, "mountpoint -q $GUEST_HOME_MOUNT || echo 'rainbow: the home folder share did not mount at $GUEST_HOME_MOUNT' > /dev/console" ]
-    """.trimIndent() + "\n"
+/** Use only validated share tags in the guest. Never embed a host directory in seed data. */
+internal fun guestSeedData(spec: VmSpec): String {
+    val seed = spec.provisioning as VmProvisioning.CloudInit
+    val mounts = buildList {
+        if (seed.mountHome) add(Triple(VmSpec.HOME_SHARE_TAG, GUEST_HOME_MOUNT, spec.home == VmHomeAccess.READ_ONLY))
+        if (seed.mountFolders) spec.shares.filterNot { spec.home != VmHomeAccess.NONE && it.tag == VmSpec.HOME_SHARE_TAG }
+            .forEachIndexed { i, share -> add(Triple(share.tag, "/mnt/host-folder-${i + 1}", share.readOnly)) }
+    }
+    return buildString {
+        appendLine("#cloud-config")
+        if (seed.installGuestAgent) appendLine("packages: [qemu-guest-agent]")
+        if (mounts.isNotEmpty()) {
+            appendLine("mounts:")
+            for ((tag, path, ro) in mounts)
+                appendLine("  - [ '$tag', '$path', virtiofs, '${if (ro) "ro" else "rw"},nofail,nodev,nosuid', '0', '0' ]")
+        }
+        appendLine("runcmd:")
+        for ((_, path, _) in mounts) {
+            appendLine("  - [ mkdir, -p, $path ]")
+            appendLine("  - [ sh, -c, \"mountpoint -q $path || mount $path || echo 'rainbow: mount failed at $path' > /dev/console\" ]")
+        }
+        if (seed.installGuestAgent)
+            appendLine("  - [ sh, -c, \"systemctl enable --now qemu-guest-agent.service || echo 'rainbow: guest agent startup failed' > /dev/console\" ]")
+    }
+}
+
+internal fun initializationNotes(spec: VmSpec): List<String> = buildList {
+    val seed = spec.provisioning as? VmProvisioning.CloudInit
+    if (seed?.installGuestAgent == true)
+        add("The NoCloud seed requests qemu-guest-agent on first boot. Check its status in the guest.")
+    spec.shares.filterNot { spec.home != VmHomeAccess.NONE && it.tag == VmSpec.HOME_SHARE_TAG }
+        .forEachIndexed { i, share ->
+            val mode = if (share.readOnly) "read-only" else "read and write"
+            val target = if (seed?.mountFolders == true) "Cloud-init will try /mnt/host-folder-${i + 1}." else "Mount it in the guest."
+            add("Virtiofs share ${share.tag} ($mode). $target")
+        }
 }
 
 internal fun homeMountMetaData(vmName: String): String = "instance-id: $vmName-home\nlocal-hostname: $vmName\n"
@@ -87,7 +113,7 @@ internal fun buildHomeSeed(
         return "Could not make a working folder for the cloud-init seed: ${error.message}"
     }
     try {
-        Files.writeString(dir.resolve("user-data"), homeMountUserData(spec.home == VmHomeAccess.READ_ONLY))
+        Files.writeString(dir.resolve("user-data"), guestSeedData(spec))
         Files.writeString(dir.resolve("meta-data"), homeMountMetaData(spec.name))
         val command = seedIsoCommand(isoPath, dir.toString(), exists)
             ?: return "Cannot write the cloud-init seed: none of ${SEED_ISO_TOOLS.joinToString()} is installed"

@@ -221,6 +221,9 @@ struct CreateInput {
     QString image; // containers; empty takes the catalog's default for the OS
     struct Folder { QString path; bool readOnly = true; };
     QList<Folder> folders;
+    bool initializeShares = false;
+    bool installGuestAgent = false;
+    bool acceptUnverifiedImage = false;
     QString installer; // VMs: installer image path
     QString diskPath; // VMs: the new disk's path
     QString runtimeDir; // VMs: the PipeWire runtime directory, for sound

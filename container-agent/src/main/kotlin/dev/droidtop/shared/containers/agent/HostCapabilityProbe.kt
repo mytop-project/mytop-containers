@@ -105,6 +105,9 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
             probeNvidiaCdi(host),
             probeNvidiaNodes(host),
             probeRenderNode(host),
+            SEED_ISO_TOOLS.firstOrNull(host::trustedExecutable)?.let {
+                evidence(HostCapability.SEED_ISO, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $it")
+            } ?: evidence(HostCapability.SEED_ISO, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "Install xorriso to create NoCloud media"),
             probeBridgeHelper(host, bridges),
         ),
     )

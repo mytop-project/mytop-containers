@@ -161,6 +161,11 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     RainbowPlan::CreateInput in;
     in.name = r.name;
     in.image = input.value(QStringLiteral("image")).toString().trimmed();
+    in.initializeShares = input.value("initializeShares").toBool();
+    in.installGuestAgent = input.value("installGuestAgent").toBool();
+    in.acceptUnverifiedImage = input.value("acceptUnverifiedImage").toBool();
+    if ((in.initializeShares || in.installGuestAgent) && !planCapabilities(m_providers, m_capabilities, QDir::homePath()).evidence.contains("SEED_ISO"))
+        return QStringLiteral("Install xorriso and refresh host capabilities to build first-boot media.");
     in.installer = input.value(QStringLiteral("installer")).toString().trimmed();
     for (const QVariant &v : input.value(QStringLiteral("folders")).toList()) {
         const QVariantMap f = v.toMap();

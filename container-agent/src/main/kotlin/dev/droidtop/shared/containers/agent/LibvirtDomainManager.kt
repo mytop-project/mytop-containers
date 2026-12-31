@@ -217,6 +217,8 @@ internal class VmProvisioner(
         val identity = if (spec.connection == LibvirtConnection.SYSTEM && usesHostFolders(spec)) serviceIdentity() else null
         val version = (libvirt as? LibvirtCapabilityReply.Report)?.report?.libvirtVersion
         val unmet = requiredHostCapabilities(spec).filterNot(host::usable).toSet()
+        if (spec.discardDiskChanges && (version ?: 0L) < 6_009_000L)
+            reasons += "Discarding disk changes needs libvirt 6.9 or newer on the selected connection."
         reasons += systemShareProblems(spec, host, version, identity, unmet)
         val sharing = systemSharing(host, version, identity)
         when (libvirt) {
@@ -243,7 +245,7 @@ internal class VmProvisioner(
             created += path
         }
         // The home mount's seed is ours to write, so a failure to write it is a failure to create, never a quiet skip.
-        (spec.provisioning as? VmProvisioning.CloudInit)?.takeIf { it.mountHome }?.let { seed ->
+        (spec.provisioning as? VmProvisioning.CloudInit)?.takeIf { it.generated }?.let { seed ->
             val problem = writeSeed(spec, seed.seedIsoPath)
             if (problem != null) {
                 created.forEach(files::delete)
@@ -252,8 +254,9 @@ internal class VmProvisioner(
             created += seed.seedIsoPath
         }
         return when (val result = manager.define(xml)) {
-            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + systemShareNotes(spec, sharing) +
+            is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + initializationNotes(spec) + systemShareNotes(spec, sharing) +
                 listOfNotNull("SPICE sound plays on this computer while a SPICE viewer is connected.".takeIf { spec.spiceAudio }) +
+                listOfNotNull("Guest disk changes are discarded at power off. Writes to shared host folders persist.".takeIf { spec.discardDiskChanges }) +
                 systemImageNotes(spec, homeDir()))
             is DomainResult.Failed -> {
                 created.forEach(files::delete)
@@ -275,7 +278,7 @@ internal class VmProvisioner(
         }
         when (val provisioning = spec.provisioning) {
             is VmProvisioning.CloudInit ->
-                if (provisioning.mountHome) {
+                if (provisioning.generated) {
                     // The agent writes this seed, and never over a file that is already there.
                     val folder = provisioning.seedIsoPath.substringBeforeLast('/', "").ifEmpty { "/" }
                     if (files.exists(provisioning.seedIsoPath)) add("${provisioning.seedIsoPath}: already exists; refusing to overwrite it")

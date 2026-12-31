@@ -708,6 +708,8 @@ esac
                 {QStringLiteral("advancedCheck"), QStringLiteral("checked"), true}, {QStringLiteral("machineBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmFoldersArea"), QStringLiteral("text"), QStringLiteral("/srv/data")},
                 {QStringLiteral("vmWritableCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmAudioCheck"), QStringLiteral("checked"), true}, {QStringLiteral("pinningField"), QStringLiteral("text"), QStringLiteral("0,1")},
                 {QStringLiteral("hugepagesCheck"), QStringLiteral("checked"), true}, {QStringLiteral("iothreadsCheck"), QStringLiteral("checked"), true}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/x.iso")}}},
+            {"android-x86_64", {{name, "text", "t"}, {"guestBox", "currentIndex", 2}}},
+            {"other-x86_64", {{name, "text", "t"}, {"guestBox", "currentIndex", 3}}},
             {QStringLiteral("windows-11"), {{name, QStringLiteral("text"), QStringLiteral("w")}, {QStringLiteral("guestBox"), QStringLiteral("currentIndex"), 1}, {QStringLiteral("vmMediaField"), QStringLiteral("text"), QStringLiteral("/iso/win.iso")},
                 {QStringLiteral("vmDriversField"), QStringLiteral("text"), QStringLiteral("/iso/virtio-win.iso")}}},
         };

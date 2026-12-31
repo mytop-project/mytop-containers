@@ -412,6 +412,48 @@
       "tpm": false,
       "video": "VIRTIO"
     },
+    "android-x86_64": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "ANDROID",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "other-x86_64": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "OTHER",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
     "windows-11": {
       "acceleration": "KVM",
       "arch": "X86_64",

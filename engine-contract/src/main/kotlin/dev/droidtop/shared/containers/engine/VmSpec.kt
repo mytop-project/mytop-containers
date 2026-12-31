@@ -47,6 +47,8 @@ data class VmSpec(
     val iothreads: Boolean = false,
     /** Route sound through the private SPICE display connection rather than the host's PipeWire socket. */
     val spiceAudio: Boolean = false,
+    /** Discard writes to writable guest disks at power off, never to shared host paths. */
+    val discardDiskChanges: Boolean = false,
 ) {
     init {
         require((network == VmNetwork.BRIDGE) == (bridge != null)) { "Name a bridge when, and only when, the network is BRIDGE" }
@@ -61,6 +63,9 @@ data class VmSpec(
             "Use up to 16 shares with distinct tags"
         }
         (provisioning as? VmProvisioning.CloudInit)?.let {
+            require(!it.generated || guest == VmGuest.LINUX) { "Generated NoCloud seeds require Linux" }
+            require(!it.mountFolders || shares.isNotEmpty()) { "Mounting folders requires at least one share" }
+            require(disks.none { disk -> disk.path == it.seedIsoPath }) { "The seed must have a separate path" }
             require(!it.mountHome || (home != VmHomeAccess.NONE && guest == VmGuest.LINUX)) {
                 "Mounting the home folder in the guest needs a Linux guest and home access"
             }
@@ -97,7 +102,7 @@ data class VmSpec(
 }
 
 @Serializable
-enum class VmGuest { LINUX, WINDOWS_11 }
+enum class VmGuest { LINUX, WINDOWS_11, ANDROID, OTHER }
 
 /**
  * A guest architecture and what its usual machine can and cannot carry. A guest whose architecture differs from the
@@ -175,7 +180,13 @@ sealed interface VmProvisioning {
      * by tag at boot; without it the seed is existing media the caller made.
      */
     @Serializable
-    data class CloudInit(val seedIsoPath: String, val mountHome: Boolean = false) : VmProvisioning {
+    data class CloudInit(
+        val seedIsoPath: String,
+        val mountHome: Boolean = false,
+        val mountFolders: Boolean = false,
+        val installGuestAgent: Boolean = false,
+    ) : VmProvisioning {
+        val generated: Boolean get() = mountHome || mountFolders || installGuestAgent
         init { requireAbsolutePath(seedIsoPath, "Seed ISO path") }
     }
 

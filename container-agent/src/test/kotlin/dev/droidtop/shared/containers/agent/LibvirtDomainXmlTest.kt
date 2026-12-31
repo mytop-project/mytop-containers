@@ -79,6 +79,16 @@ class LibvirtDomainXmlTest {
     }
 
     @Test
+    fun ephemeralWritesApplyOnlyToWritableGuestDisks() {
+        val spec = linux().copy(discardDiskChanges = true, disks = listOf(
+            VmDisk("/v/guest.qcow2"), VmDisk("/v/live.iso", bus = VmBus.SATA, cdrom = true, readOnly = true)))
+        val xml = parse(renderDomainXml(spec))
+        assertEquals(1, xml.count("/domain/devices/disk/transient"))
+        assertEquals(0, xml.count("/domain/devices/disk[@device='cdrom']/transient"))
+        assertEquals(0, parse(renderDomainXml(spec.copy(discardDiskChanges = false))).count("/domain/devices/disk/transient"))
+    }
+
+    @Test
     fun serialConsoleIsAlwaysPresentForThePreviewPath() {
         val doc = parse(renderDomainXml(linux(display = VmDisplay.NONE)))
         assertEquals(1, doc.count("/domain/devices/serial[@type='pty']"))

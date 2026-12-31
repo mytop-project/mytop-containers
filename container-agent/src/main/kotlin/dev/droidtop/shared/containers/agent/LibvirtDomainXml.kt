@@ -138,6 +138,7 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
             node("target", "dev" to dev, "bus" to disk.bus.name.lowercase()),
         )
         if (disk.readOnly || disk.cdrom) children += node("readonly")
+        if (spec.discardDiskChanges && !disk.readOnly && !disk.cdrom) children += node("transient")
         disk.bootOrder?.let { children += node("boot", "order" to it.toString()) }
         devices += node("disk", "type" to "file", "device" to if (disk.cdrom) "cdrom" else "disk", children = children)
     }

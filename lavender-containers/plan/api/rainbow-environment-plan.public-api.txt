@@ -178,6 +178,9 @@ QString path;
 bool readOnly = true;
 }
 QList<Folder> folders;
+bool initializeShares = false;
+bool installGuestAgent = false;
+bool acceptUnverifiedImage = false;
 QString installer;
 QString diskPath;
 QString runtimeDir;
