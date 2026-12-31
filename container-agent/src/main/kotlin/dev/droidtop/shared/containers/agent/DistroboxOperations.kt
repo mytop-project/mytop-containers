@@ -51,7 +51,7 @@ internal fun distroboxOperation(
     if (compartment.runtime.backend != CompartmentBackend.INTEGRATED_CONTAINER ||
         distrobox == null || engine.manager != "podman" || !engine.rootless) return unavailable("This workload is not managed by rootless Distrobox here.")
     val needsApp = operation in setOf("export-app", "unexport-app")
-    if (operation !in setOf("upgrade", "list-apps", "export-app", "unexport-app") ||
+    if (operation !in setOf("check", "upgrade", "list-apps", "export-app", "unexport-app") ||
         (needsApp && (app == null || !validDistroboxDesktopPath(app))) ||
         (!needsApp && app != null)) return unavailable("Choose a supported Distrobox operation and, for export or removal, an exact guest desktop file.")
     val facts = inspectBox(expectedId, run)
@@ -62,6 +62,7 @@ internal fun distroboxOperation(
         run(localPodmanCommand(listOf("inspect", "--format", "{{.Id}}", "--", facts.name)).command())
     } catch (_: IOException) { return unavailable("Could not verify the current Distrobox identity.") }
     if (identity.exitCode != 0 || identity.stdout.trim() != expectedId) return unavailable("The Distrobox name no longer identifies the selected runtime. Refresh the list.")
+    if (operation == "check") return CompartmentDistroboxReply.Completed(operation)
     if (operation == "unexport-app") {
         val home = host.env("HOME")?.takeIf { it.startsWith("/") }?.trimEnd('/')
             ?: return unavailable("Cannot verify the host applications folder.")

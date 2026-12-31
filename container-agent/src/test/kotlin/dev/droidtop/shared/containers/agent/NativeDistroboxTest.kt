@@ -35,7 +35,8 @@ class NativeDistroboxTest {
         check(enter.via == "distrobox")
         val path = "/tmp/$name.desktop"
         val desktop = "[Desktop Entry]\nName=Rainbow Test\nType=Application\nExec=/usr/bin/true\n"
-        check(runProvider(enter.argv + listOf("--no-tty", "--", "sh", "-c", "cat > $path"), desktop, 600).exitCode == 0)
+        check(runQuietly(enter.argv + listOf("--no-tty", "--", "true"), 600) == 0)
+        check(runProvider(localPodmanCommand(listOf("exec", "-i", id, "sh", "-c", "cat > $path")).command(), desktop).exitCode == 0)
         fun action(op: String, file: String? = null) = distroboxOperation(box, id, op, file, tool, engine, RealHost, ::query)
         fun exported() = (action("list-apps") as CompartmentDistroboxReply.Apps).apps.any { it.desktopId == "$name.desktop" }
         check(action("export-app", path) is CompartmentDistroboxReply.Completed)

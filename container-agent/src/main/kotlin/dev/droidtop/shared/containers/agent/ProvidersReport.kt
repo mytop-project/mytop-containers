@@ -98,10 +98,14 @@ internal fun distroboxRecord(
         )
     }
     evidence += "distrobox version: ${version ?: versionLine ?: "not reported"}"
-    evidence += if (boxes == null) "Podman could not list Distrobox boxes" else "${boxes.size} boxes found, $enrolled in the list"
+    if (boxes == null) return base.copy(
+        status = ProviderStatus.UNREACHABLE, backing = "podman", evidence = evidence,
+        reason = "Podman could not list Distrobox boxes. Check rootless Podman and refresh providers.",
+    )
+    evidence += "${boxes.size} boxes found, $enrolled in the list"
     return base.copy(
         version = version, backing = "podman", evidence = evidence,
-        capabilities = listOf("Create", "Delete", "Start and stop", "Terminal", "Apps added to the host menu"),
+        capabilities = listOf("Create", "Delete", "Start and stop", "Terminal", "Upgrade", "Export and remove menu applications"),
     )
 }
 

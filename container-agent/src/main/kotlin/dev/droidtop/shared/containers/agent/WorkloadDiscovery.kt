@@ -32,15 +32,23 @@ internal data class DiscoveredWorkload(
 internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Compartment>): WorkloadDiscovery {
     val process = when (backend) {
         CompartmentBackend.ROOTLESS_PODMAN, CompartmentBackend.INTEGRATED_CONTAINER -> localPodmanCommand(
-            // Emit only the recognized value. Arbitrary label text can contain newlines.
+            // Podman versions disagree on the type of .Labels and support for .Label.
             listOf(
                 "ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format",
-                """{{.ID}} {{.Names}}{{if eq (.Label "manager") "distrobox"}} distrobox{{end}}""",
+                "{{.ID}} {{.Names}}",
             ),
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
     }
-    return parseWorkloads(backend, inventory, readWorkloadProviderOutput(process, backend))
+    val discovery = parseWorkloads(backend, inventory, readWorkloadProviderOutput(process, backend))
+    if (!backend.isPodmanFamily || discovery.workloads.isEmpty()) return discovery
+    // Ask Podman to filter labels. Never interpolate arbitrary label text into a line-based record.
+    val boxes = checkNotNull(distroboxContainerIds { argv ->
+        runProvider(argv, seconds = 5, maxBytes = MAX_PROVIDER_BYTES, removeEnvironment = listOf("CONTAINER_HOST", "CONTAINER_CONNECTION"))
+    }) { "Podman could not identify Distrobox containers. Refresh the list." }
+    return discovery.copy(workloads = discovery.workloads.map {
+        it.copy(manager = if (it.instanceId in boxes) "distrobox" else null)
+    })
 }
 
 internal fun parseWorkloads(

@@ -68,7 +68,11 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           distrobox version
           podman info
-          ./gradlew :container-agent:test --tests '*NativeDistroboxTest' --rerun-tasks
+          ./gradlew :container-agent:test --tests '*NativeDistroboxTest' --rerun-tasks || {
+            cat container-agent/build/test-results/test/*NativeDistroboxTest.xml
+            podman ps -a
+            exit 1
+          }
           grep -E 'tests="1" skipped="0"' container-agent/build/test-results/test/*NativeDistroboxTest.xml
 
   installed-launcher:
