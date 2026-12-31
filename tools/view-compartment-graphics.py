@@ -10,10 +10,18 @@ import stat
 import sys
 
 SPICE_OPEN_REQUEST = b"open"
-# Main, display, cursor and playback. Never connect input, microphone/record, USB,
-# smartcard, port, web-dav or tunnel channels.
+# Main, display, cursor and playback. Never connect input, USB, smartcard, port, web-dav or
+# tunnel channels.
 SPICE_ALLOWED_CHANNEL_TYPES = frozenset({1, 2, 4, 5})
+# The record channel carries this computer's microphone to the guest. It is allowed only when
+# the parent started this viewer with --microphone, which it does only for a VM that was
+# created with the microphone selected (a duplex sound codec on SPICE audio).
+SPICE_RECORD_CHANNEL_TYPE = 6
 SPICE_REPLY_TIMEOUT = 20
+
+
+def allowed_channel_types(microphone):
+    return SPICE_ALLOWED_CHANNEL_TYPES | ({SPICE_RECORD_CHANNEL_TYPE} if microphone else frozenset())
 
 
 def check_stream_fd(fd, kind=socket.SOCK_STREAM):
@@ -129,7 +137,7 @@ def view(fd, label):
         raise RuntimeError("the graphics stream closed before sending an image")
 
 
-def view_spice(control_fd, label):
+def view_spice(control_fd, label, microphone=False):
     os.environ["GDK_BACKEND"] = "wayland"
     import gi
 
@@ -150,15 +158,20 @@ def view_spice(control_fd, label):
     gtk_session = SpiceClientGtk.GtkSession.get(session)
     gtk_session.set_property("auto-clipboard", False)
     gtk_session.set_property("auto-usbredir", False)
-    # Attach the standard SPICE playback helper. The broker never grants a record
-    # channel, so this cannot capture the host microphone.
+    # Attach the standard SPICE audio helper: playback always, and recording only when a record
+    # channel is both allowed below and opened by the guest. Without --microphone the channel is
+    # never connected, so the host microphone is never captured.
     audio = SpiceClientGLib.Audio.get(session, None)
     if audio is None:
-        print("SPICE audio output is unavailable", file=sys.stderr)
+        print("SPICE audio is unavailable" + (": the microphone cannot be shared" if microphone else ""), file=sys.stderr)
+        if microphone:
+            raise RuntimeError("the SPICE audio helper is unavailable, so the microphone you selected cannot be shared")
     if not session.get_property("read-only") or gtk_session.get_property("auto-clipboard"):
         raise RuntimeError("could not make the SPICE session view only")
+    allowed = allowed_channel_types(microphone)
 
-    window = Gtk.Window(title=f"{label} · VM display · View only")
+    # Say it in the title, so a person looking at the window knows the guest may be listening.
+    window = Gtk.Window(title=f"{label} · VM display · View only" + (" · Microphone shared" if microphone else ""))
     window.set_decorated(False)
     window.set_default_size(880, 560)
     failure = None
@@ -171,7 +184,7 @@ def view_spice(control_fd, label):
         Gtk.main_quit()
 
     def open_channel_fd(channel, _with_tls):
-        if int(channel.get_property("channel-type")) not in SPICE_ALLOWED_CHANNEL_TYPES:
+        if int(channel.get_property("channel-type")) not in allowed:
             return
         try:
             provide_channel_fd(control, channel.open_fd)
@@ -272,13 +285,16 @@ def main():
     mode.add_argument("--serial", action="store_true")
     mode.add_argument("--spice-control-fd", type=int)
     parser.add_argument("--label", default="Compartment")
+    parser.add_argument("--microphone", action="store_true", help="allow the SPICE record channel (the VM was created with the microphone selected)")
     args = parser.parse_args()
+    if args.microphone and args.spice_control_fd is None:
+        parser.error("--microphone applies to a SPICE display only")
     try:
         if args.serial:
             view_serial(args.label)
         elif args.spice_control_fd is not None:
             check_stream_fd(args.spice_control_fd, socket.SOCK_SEQPACKET)
-            view_spice(args.spice_control_fd, args.label)
+            view_spice(args.spice_control_fd, args.label, args.microphone)
         else:
             check_graphics_fd(args.graphics_fd)
             view(args.graphics_fd, args.label)

@@ -114,7 +114,7 @@ remapping is off by default.
 | Storage pools and volumes | missing | needed for disk creation by pool; `qemu-img` commands in `diskCreationCommands` are the interim |
 | Networks (nat, bridge, isolated, macvtap) | missing | `session` has only usermode networking unless a bridge helper is set up; `system` can do all four |
 | Network filters, nwfilter | missing | `system` only |
-| nodedev and hostdev passthrough | missing | USB redirect works in session; PCI needs `system` and VFIO |
+| nodedev and hostdev passthrough | partial | One chosen USB node as `<hostdev type='usb'>` on both connections (see `device-selection.md`); no nodedev enumeration, no hot-plug, no PCI or VFIO |
 | Secrets | missing | disk encryption and auth |
 | Snapshots, checkpoints, backups | missing | libvirt snapshot and backup APIs; qcow2 only |
 | Live migration | missing | defer; no second host |

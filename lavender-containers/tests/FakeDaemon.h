@@ -38,6 +38,11 @@ public:
     /// Whether the host has virtiofsd (shared folders and the whole home folder) and a QEMU bridge helper (host services networking).
     bool virtiofsAvailable = false;
     bool bridgeHelperAvailable = false;
+    /// Camera and USB device nodes the fake probe lists as openable; empty lists add no device evidence at all.
+    QStringList videoNodes;
+    QStringList usbNodes;
+    /// What the probe says each camera node belongs to ({videoNode, usbNode?, product?, alsoCarries?, reason?}), as the real report's `cameras`.
+    QJsonArray cameras;
     /// Whether this daemon knows `compartment-enter` and `providers` (tracker #994 3.1 and 3.2); false is an older one.
     bool enterSupported = true;
     bool providersSupported = true;

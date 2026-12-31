@@ -532,43 +532,342 @@ private Q_SLOTS:
         QCOMPARE(automatic.provider, QStringLiteral("libvirt-system"));
     }
 
-    // The VM spec carries sound only: microphone, camera, GPU and USB are refused by both libvirt providers with the generic
-    // "cannot" reason, alone or combined, and the answers are kept.
-    void vmProvidersRefuseDevicesTheVmSpecDoesNotCarry()
+    // A VM vector asking for [devices] on [provider], with [evidence] added to what the host reports.
+    QJsonObject deviceVector(const QString &provider, const QStringList &devices, const QStringList &evidence,
+                             const QString &display = QStringLiteral("full-desktop"), const QString &os = QStringLiteral("linux")) const
+    {
+        QJsonObject vector = systemVector(QStringLiteral("none"), devices, provider == QLatin1String("libvirt-system"));
+        QJsonArray list = vector.value(QStringLiteral("evidence")).toArray();
+        for (const QString &id : evidence) list.append(id);
+        vector.insert(QStringLiteral("evidence"), list);
+        QJsonObject request = vector.value(QStringLiteral("request")).toObject();
+        request.insert(QStringLiteral("provider"), provider);
+        QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
+        answers.insert(QStringLiteral("display"), display);
+        answers.insert(QStringLiteral("os"), os);
+        request.insert(QStringLiteral("answers"), answers);
+        vector.insert(QStringLiteral("request"), request);
+        return vector;
+    }
+
+    QStringList withoutId(QStringList list, const QString &id) const
+    {
+        list.removeAll(id);
+        return list;
+    }
+
+    // What each libvirt provider really carries: only the graphics card needs the session connection; the microphone (PipeWire on
+    // the session, the SPICE record channel on the system connection), a USB camera (as its whole USB device) and USB work on
+    // both. Every answer is kept, and each refusal says why, never a quiet drop.
+    void vmProvidersOfferOnlyTheDevicesLibvirtCanCarry()
     {
         const Planner planner;
-        const QStringList unsupported{QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
-        QList<QStringList> asks;
-        for (const QString &device : unsupported) asks.append({device});
-        asks.append({QStringLiteral("microphone"), QStringLiteral("camera")});
-        asks.append({QStringLiteral("sound"), QStringLiteral("gpu"), QStringLiteral("usb")});
-        asks.append(unsupported);
-        for (const QString &provider : {QStringLiteral("libvirt-session"), QStringLiteral("libvirt-system")}) {
-            for (const QStringList &ask : asks) {
-                QJsonObject vector = systemVector(QStringLiteral("none"), ask, true);
-                QJsonObject request = vector.value(QStringLiteral("request")).toObject();
-                request.insert(QStringLiteral("provider"), provider);
-                vector.insert(QStringLiteral("request"), request);
-                const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
-                const QString what = provider + QLatin1Char(' ') + ask.join(QLatin1Char(','));
-                QCOMPARE(plan.status, QStringLiteral("invalid"));
-                QStringList expected;
-                for (const QString &device : ask)
-                    if (device != QLatin1String("sound")) expected.append(QStringLiteral("PLAN_PROVIDER_CANNOT"));
-                QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), expected);
-                QCOMPARE(plan.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray::fromStringList(ask));
-                QVERIFY2(!plan.errors.isEmpty(), qPrintable(what));
-            }
+        const QStringList all{QStringLiteral("PIPEWIRE_SOCKET"), QStringLiteral("USB_DEVICE"), QStringLiteral("VIDEO_DEVICE"), QStringLiteral("DRI_RENDER_NODE"), QStringLiteral("VIRTIO_GL")};
+        const QList<QPair<QString, QStringList>> refused = {
+            {QStringLiteral("libvirt-system"), {QStringLiteral("gpu")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("microphone"), QStringLiteral("gpu"), QStringLiteral("camera")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("sound"), QStringLiteral("usb"), QStringLiteral("gpu")}},
+        };
+        for (const auto &ask : refused) {
+            const QJsonObject vector = deviceVector(ask.first, ask.second, all);
+            const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+            const QString what = ask.first + QLatin1Char(' ') + ask.second.join(QLatin1Char(','));
+            QCOMPARE(plan.status, QStringLiteral("invalid"));
+            QStringList expected;
+            const QStringList offered = ask.first == QLatin1String("libvirt-system") ? QStringList{QStringLiteral("sound"), QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("usb")}
+                                                                                      : QStringList{QStringLiteral("sound"), QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
+            for (const QString &device : ask.second)
+                if (!offered.contains(device)) expected.append(QStringLiteral("PLAN_PROVIDER_CANNOT"));
+            QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), expected);
+            QCOMPARE(plan.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray::fromStringList(ask.second));
+            QVERIFY2(!plan.errors.isEmpty(), qPrintable(what));
         }
 
-        // Sound alone still plans on the session provider.
+        // What each provider does carry plans, with all of its evidence...
+        const QList<QPair<QString, QStringList>> carried = {
+            {QStringLiteral("libvirt-session"), {QStringLiteral("sound")}},
+            {QStringLiteral("libvirt-session"), {QStringLiteral("microphone")}},
+            {QStringLiteral("libvirt-session"), {QStringLiteral("gpu")}},
+            {QStringLiteral("libvirt-session"), {QStringLiteral("usb")}},
+            {QStringLiteral("libvirt-session"), {QStringLiteral("camera")}},
+            {QStringLiteral("libvirt-session"), {QStringLiteral("sound"), QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("usb")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("camera")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("microphone")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("sound"), QStringLiteral("usb")}},
+            {QStringLiteral("libvirt-system"), {QStringLiteral("sound"), QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("usb")}},
+        };
+        for (const auto &ask : carried) {
+            const QJsonObject vector = deviceVector(ask.first, ask.second, all);
+            const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+            QVERIFY2(plan.ready(), qPrintable(ask.first + QLatin1Char(' ') + ask.second.join(QLatin1Char(',')) + QLatin1Char(' ') + plan.status));
+        }
+        // ...and never when the host did not observe what it rests on: each answer needs its own evidence.
+        // Each row is: provider, device, the evidence taken away.
+        const QList<QStringList> needs = {
+            {QStringLiteral("libvirt-session"), QStringLiteral("microphone"), QStringLiteral("PIPEWIRE_SOCKET")},
+            {QStringLiteral("libvirt-session"), QStringLiteral("gpu"), QStringLiteral("DRI_RENDER_NODE")},
+            {QStringLiteral("libvirt-session"), QStringLiteral("gpu"), QStringLiteral("VIRTIO_GL")},
+            {QStringLiteral("libvirt-session"), QStringLiteral("usb"), QStringLiteral("USB_DEVICE")},
+            {QStringLiteral("libvirt-system"), QStringLiteral("usb"), QStringLiteral("USB_DEVICE")},
+            // A camera reaches a VM as a USB device, so it needs both the video node and the USB device.
+            {QStringLiteral("libvirt-session"), QStringLiteral("camera"), QStringLiteral("VIDEO_DEVICE")},
+            {QStringLiteral("libvirt-session"), QStringLiteral("camera"), QStringLiteral("USB_DEVICE")},
+            {QStringLiteral("libvirt-system"), QStringLiteral("camera"), QStringLiteral("VIDEO_DEVICE")},
+            {QStringLiteral("libvirt-system"), QStringLiteral("camera"), QStringLiteral("USB_DEVICE")},
+        };
+        for (const QStringList &need : needs) {
+            const QJsonObject vector = deviceVector(need.at(0), {need.at(1)}, withoutId(all, need.at(2)));
+            const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+            const QString what = need.at(0) + QLatin1Char(' ') + need.at(1) + QLatin1String(" without ") + need.at(2);
+            QVERIFY2(!plan.ready(), qPrintable(what));
+            QVERIFY2(reasonCodesOf(plan, need.at(0)).contains(QStringLiteral("PLAN_MISSING_EVIDENCE")), qPrintable(what));
+        }
+
+        // The graphics card is virtio GPU through SPICE, and Windows has no driver for it: both limits are said, never dropped.
+        const QJsonObject headless = deviceVector(QStringLiteral("libvirt-session"), {QStringLiteral("gpu")}, all, QStringLiteral("none"));
+        QVERIFY(reasonCodesOf(planner.plan(requestFor(headless), capabilitiesFor(headless)), QStringLiteral("libvirt-session")).contains(QStringLiteral("PLAN_VM_GPU_NEEDS_DISPLAY")));
+        const QJsonObject windows = deviceVector(QStringLiteral("libvirt-session"), {QStringLiteral("gpu")}, all, QStringLiteral("full-desktop"), QStringLiteral("windows"));
+        const Plan windowsPlan = planner.plan(requestFor(windows), capabilitiesFor(windows));
+        QVERIFY(!windowsPlan.ready());
+        QVERIFY(reasonCodesOf(windowsPlan, QStringLiteral("libvirt-session")).contains(QStringLiteral("PLAN_VM_GPU_WINDOWS")));
+
+        // A microphone alone comes with a sound device, and the plan says so; asked with sound, nothing extra is granted.
+        const QJsonObject micOnly = deviceVector(QStringLiteral("libvirt-session"), {QStringLiteral("microphone")}, all);
+        QVERIFY(codes(planner.plan(requestFor(micOnly), capabilitiesFor(micOnly)).toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_VM_MICROPHONE_WITH_SOUND")));
+        const QJsonObject micAndSound = deviceVector(QStringLiteral("libvirt-session"), {QStringLiteral("sound"), QStringLiteral("microphone")}, all);
+        QVERIFY(!codes(planner.plan(requestFor(micAndSound), capabilitiesFor(micAndSound)).toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_VM_MICROPHONE_WITH_SOUND")));
+
+        // The microphone on the system connection travels through SPICE, so it needs a full desktop and says what that means;
+        // a camera for any VM says it is handed over as the whole USB device.
+        const QJsonObject systemMic = deviceVector(QStringLiteral("libvirt-system"), {QStringLiteral("microphone")}, all);
+        const Plan systemMicPlan = planner.plan(requestFor(systemMic), capabilitiesFor(systemMic));
+        QVERIFY2(systemMicPlan.ready(), qPrintable(systemMicPlan.status));
+        QVERIFY(codes(systemMicPlan.toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_SYSTEM_SPICE_MICROPHONE")));
+        const QJsonObject systemMicHeadless = deviceVector(QStringLiteral("libvirt-system"), {QStringLiteral("microphone")}, all, QStringLiteral("none"));
+        const Plan systemMicHeadlessPlan = planner.plan(requestFor(systemMicHeadless), capabilitiesFor(systemMicHeadless));
+        QVERIFY(!systemMicHeadlessPlan.ready());
+        QVERIFY(reasonCodesOf(systemMicHeadlessPlan, QStringLiteral("libvirt-system")).contains(QStringLiteral("PLAN_SYSTEM_MICROPHONE_REFUSED")));
+        for (const QString &provider : {QStringLiteral("libvirt-session"), QStringLiteral("libvirt-system")}) {
+            const QJsonObject withCamera = deviceVector(provider, {QStringLiteral("camera")}, all);
+            QVERIFY(codes(planner.plan(requestFor(withCamera), capabilitiesFor(withCamera)).toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_VM_CAMERA_WHOLE_USB")));
+        }
+
+        // Sound alone still plans on the session provider when nothing is chosen by hand.
         QJsonObject vector = systemVector(QStringLiteral("none"), {QStringLiteral("sound")}, false);
         const Plan sound = planner.plan(requestFor(vector), capabilitiesFor(vector));
         QVERIFY2(sound.ready(), qPrintable(sound.status));
         QCOMPARE(sound.provider, QStringLiteral("libvirt-session"));
     }
 
-    // A plan edited by hand to carry a device the VM spec cannot express builds no request, never one that drops it.
+    // The VM request carries exactly the devices that were asked for and chosen, in the shape the daemon decodes.
+    void aVmRequestCarriesTheChosenDevicesAndNothingElse()
+    {
+        const Planner planner;
+        const QJsonObject fixtures = readObject(QStringLiteral(SPEC_FIXTURES)).value(QStringLiteral("vmPlan")).toObject();
+        const QStringList all{QStringLiteral("PIPEWIRE_SOCKET"), QStringLiteral("USB_DEVICE"), QStringLiteral("VIDEO_DEVICE"), QStringLiteral("DRI_RENDER_NODE"), QStringLiteral("VIRTIO_GL")};
+        const auto built = [&](const QStringList &ask, const CreateInput &input, QString *error) {
+            const QJsonObject vector = deviceVector(QStringLiteral("libvirt-session"), ask, all);
+            const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+            return plan.ready() ? planner.createRequest(plan, input, error) : QJsonObject();
+        };
+        CreateInput input;
+        input.name = QStringLiteral("devices");
+        input.diskPath = QStringLiteral("/home/u/devices.qcow2");
+        input.runtimeDir = QStringLiteral("/run/user/1000");
+        QString error;
+
+        // Nothing is attached unless asked: no device key, no microphone, the plain virtio card.
+        QJsonObject spec = built({QStringLiteral("sound")}, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(!spec.contains(QStringLiteral("usbDevices")) && !spec.contains(QStringLiteral("microphone")));
+        QCOMPARE(spec.value(QStringLiteral("video")).toString(), QStringLiteral("VIRTIO"));
+
+        // Microphone, graphics card and one chosen USB device, with the sound device they ride on.
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/002");
+        spec = built({QStringLiteral("microphone"), QStringLiteral("gpu"), QStringLiteral("usb")}, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(spec.value(QStringLiteral("microphone")).toBool());
+        QCOMPARE(spec.value(QStringLiteral("pipewireRuntimeDir")).toString(), QStringLiteral("/run/user/1000"));
+        QCOMPARE(spec.value(QStringLiteral("usbDevices")).toArray(), QJsonArray{QStringLiteral("/dev/bus/usb/001/002")});
+        QCOMPARE(spec.value(QStringLiteral("video")).toString(), QStringLiteral("VIRTIO_3D"));
+        QCOMPARE(spec.value(QStringLiteral("display")).toString(), QStringLiteral("SPICE"));
+        QSet<QString> shape;
+        for (const QString &key : fixtures.value(QStringLiteral("linux-home-read-only-microphone-usb")).toObject().keys()) shape.insert(key);
+        for (const QString &key : fixtures.value(QStringLiteral("linux-home-read-only-gpu")).toObject().keys()) shape.insert(key);
+        for (const QString &key : spec.keys()) QVERIFY2(shape.contains(key) || key == QLatin1String("pipewireRuntimeDir"), qPrintable(key));
+
+        // Asked for with no choice, chosen without being asked, or not a listed node: no request at all.
+        input.usbNode.clear();
+        QVERIFY(built({QStringLiteral("usb")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("Choose which USB device")), qPrintable(error));
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/002");
+        QVERIFY(built({QStringLiteral("sound")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("not asked for")), qPrintable(error));
+        for (const QString &bad : {QStringLiteral("/dev/sda"), QStringLiteral("/dev/bus/usb/1/2"), QStringLiteral("/dev/bus/usb/001/002/003"), QStringLiteral("usb")}) {
+            input.usbNode = bad;
+            QVERIFY2(built({QStringLiteral("usb")}, input, &error).isEmpty(), qPrintable(bad));
+            QVERIFY2(error.contains(QStringLiteral("this computer lists")), qPrintable(error));
+        }
+        // A camera is attached to a VM only as the USB device the probe mapped it to. Chosen without being asked, asked with no
+        // choice, or with no USB route (a built-in camera): no request, and the reason names the camera.
+        input.usbNode.clear();
+        input.videoNode = QStringLiteral("/dev/video0");
+        QVERIFY(built({QStringLiteral("sound")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("not asked for")), qPrintable(error));
+        QVERIFY(built({QStringLiteral("camera")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("not a USB camera")) && error.contains(QStringLiteral("/dev/video0")), qPrintable(error));
+        input.videoNode.clear();
+        QVERIFY(built({QStringLiteral("camera")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("Choose which camera")), qPrintable(error));
+        input.videoNode = QStringLiteral("/dev/video0");
+        input.videoUsbNode = QStringLiteral("/dev/bus/usb/001/005");
+        spec = built({QStringLiteral("camera")}, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(spec.value(QStringLiteral("cameras")).toArray(),
+                 QJsonArray{QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video0")}, {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/005")}}});
+        // Nothing but the camera was added: no microphone, no sound, no raw USB device.
+        QVERIFY(!spec.contains(QStringLiteral("usbDevices")) && !spec.contains(QStringLiteral("microphone")) && !spec.contains(QStringLiteral("pipewireRuntimeDir")));
+        // The same USB device chosen as a camera and as a USB device is one grant said twice: refused, not merged.
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/005");
+        QVERIFY(built({QStringLiteral("camera"), QStringLiteral("usb")}, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("same device")), qPrintable(error));
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/006");
+        spec = built({QStringLiteral("camera"), QStringLiteral("usb")}, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(spec.value(QStringLiteral("usbDevices")).toArray().size(), 1);
+        QCOMPARE(spec.value(QStringLiteral("cameras")).toArray().size(), 1);
+        input.usbNode.clear();
+        input.videoNode.clear();
+        input.videoUsbNode.clear();
+
+        // The last guard, for a plan edited by hand: no request for what the connection or guest cannot carry.
+        const QJsonObject vector = deviceVector(QStringLiteral("libvirt-session"), {QStringLiteral("sound")}, all);
+        Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+        QVERIFY(plan.ready());
+        const auto handEdited = [&](const QStringList &ask, const QString &display, const QString &os) {
+            plan.requirements[QStringLiteral("devices")].value = QJsonArray::fromStringList(ask);
+            plan.requirements[QStringLiteral("display")].value = display;
+            plan.requirements[QStringLiteral("os")].value = os;
+            error.clear();
+            return planner.createRequest(plan, input, &error).isEmpty();
+        };
+        // A camera asked for by hand with no choice builds nothing; it is never attached by guessing.
+        QVERIFY(handEdited({QStringLiteral("camera")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("Choose which camera")), qPrintable(error));
+        // A device no provider carries (the plan is edited to ask for one) is still refused by name.
+        QVERIFY(handEdited({QStringLiteral("scanner")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("libvirt (session)")), qPrintable(error));
+        QVERIFY(handEdited({QStringLiteral("gpu")}, QStringLiteral("none"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("SPICE")), qPrintable(error));
+        QVERIFY(handEdited({QStringLiteral("gpu")}, QStringLiteral("full-desktop"), QStringLiteral("windows")));
+        QVERIFY2(error.contains(QStringLiteral("Windows")), qPrintable(error));
+        input.hostArch = QStringLiteral("AARCH64");
+        QVERIFY(handEdited({QStringLiteral("microphone")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("x86-64")), qPrintable(error));
+        input.hostArch = QStringLiteral("S390X");
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/002");
+        QVERIFY(handEdited({QStringLiteral("usb")}, QStringLiteral("none"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("no USB bus")), qPrintable(error));
+        input.hostArch = QStringLiteral("X86_64");
+        plan.provider = QStringLiteral("libvirt-system");
+        // The system connection records through SPICE, so a headless guest has no viewer to record through.
+        QVERIFY(handEdited({QStringLiteral("microphone")}, QStringLiteral("none"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("libvirt (system)")), qPrintable(error));
+        QVERIFY(handEdited({QStringLiteral("gpu")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        QVERIFY2(error.contains(QStringLiteral("libvirt (system)")), qPrintable(error));
+        // USB on the system connection carries the device and routes sound through SPICE, with no PipeWire runtime directory.
+        QVERIFY(!handEdited({QStringLiteral("sound"), QStringLiteral("usb")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        spec = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(spec.value(QStringLiteral("usbDevices")).toArray().size(), 1);
+        QVERIFY(spec.value(QStringLiteral("spiceAudio")).toBool() && !spec.contains(QStringLiteral("pipewireRuntimeDir")) && !spec.contains(QStringLiteral("microphone")));
+        // The system microphone is SPICE sound with the duplex codec asked for: spiceAudio and microphone, no PipeWire directory.
+        input.usbNode.clear();
+        QVERIFY(!handEdited({QStringLiteral("microphone")}, QStringLiteral("full-desktop"), QStringLiteral("linux")));
+        spec = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(spec.value(QStringLiteral("spiceAudio")).toBool() && spec.value(QStringLiteral("microphone")).toBool() && !spec.contains(QStringLiteral("pipewireRuntimeDir")));
+        QCOMPARE(spec.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
+    }
+
+    // A container gets a camera or USB node only when asked for and chosen, microphone and sound share the one PipeWire socket,
+    // and the plan says so. A stale or unchosen node never reaches the spec.
+    void aContainerRequestCarriesTheChosenDevicesAndNothingElse()
+    {
+        const Planner planner;
+        const QJsonObject fixtures = readObject(QStringLiteral(SPEC_FIXTURES));
+        QJsonObject vector = vectors().at(0).toObject();
+        const auto planFor = [&](const QStringList &ask) {
+            QJsonObject v = vector;
+            QJsonObject request = v.value(QStringLiteral("request")).toObject();
+            QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
+            answers.insert(QStringLiteral("devices"), QJsonArray::fromStringList(ask));
+            request.insert(QStringLiteral("answers"), answers);
+            v.insert(QStringLiteral("request"), request);
+            QJsonArray evidence = v.value(QStringLiteral("evidence")).toArray();
+            for (const QString &id : {QStringLiteral("VIDEO_DEVICE"), QStringLiteral("USB_DEVICE"), QStringLiteral("PIPEWIRE_SOCKET"), QStringLiteral("DRI_RENDER_NODE")}) evidence.append(id);
+            v.insert(QStringLiteral("evidence"), evidence);
+            return planner.plan(requestFor(v), capabilitiesFor(v));
+        };
+        const QStringList everything{QStringLiteral("sound"), QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
+        const Plan plan = planFor(everything);
+        QVERIFY2(plan.ready(), qPrintable(plan.status));
+        QCOMPARE(plan.provider, QStringLiteral("podman-user"));
+        QVERIFY(codes(plan.toJson().value(QStringLiteral("warnings")).toArray()).contains(QStringLiteral("PLAN_PIPEWIRE_SOUND_AND_MICROPHONE")));
+
+        CreateInput input;
+        input.name = QStringLiteral("box");
+        input.videoNode = QStringLiteral("/dev/video0");
+        input.usbNode = QStringLiteral("/dev/bus/usb/001/002");
+        QString error;
+        const QJsonObject spec = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(spec.value(QStringLiteral("audio")).toBool());
+        QCOMPARE(spec.value(QStringLiteral("gpu")).toString(), QStringLiteral("DRI"));
+        QCOMPARE(spec.value(QStringLiteral("devices")).toArray(), (QJsonArray{QStringLiteral("/dev/video0"), QStringLiteral("/dev/bus/usb/001/002")}));
+        const QJsonObject shape = fixtures.value(QStringLiteral("containerPlan")).toObject().value(QStringLiteral("camera-usb-microphone-gpu")).toObject();
+        QCOMPARE(QStringList(spec.keys()), QStringList(shape.keys()));
+
+        // A microphone alone is the same socket; no device nodes are added for it.
+        const Plan micOnly = planFor({QStringLiteral("microphone")});
+        QVERIFY(micOnly.ready());
+        CreateInput bare;
+        bare.name = QStringLiteral("box");
+        const QJsonObject micSpec = planner.createRequest(micOnly, bare, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(micSpec.value(QStringLiteral("audio")).toBool() && !micSpec.contains(QStringLiteral("devices")));
+
+        // Asked for and not chosen, chosen and not asked for, and look-alike nodes: no request, never a guess.
+        CreateInput unchosen = bare;
+        unchosen.usbNode = QStringLiteral("/dev/bus/usb/001/002");
+        QVERIFY(planner.createRequest(plan, unchosen, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("Choose which camera")), qPrintable(error));
+        unchosen = bare;
+        unchosen.videoNode = QStringLiteral("/dev/video0");
+        QVERIFY(planner.createRequest(plan, unchosen, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("Choose which USB device")), qPrintable(error));
+        QVERIFY(planner.createRequest(micOnly, unchosen, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("not asked for")), qPrintable(error));
+        for (const QString &bad : {QStringLiteral("/dev/video"), QStringLiteral("/dev/video0x"), QStringLiteral("/dev/null"), QStringLiteral("/dev/video0/../sda")}) {
+            CreateInput lookAlike = input;
+            lookAlike.videoNode = bad;
+            QVERIFY2(planner.createRequest(plan, lookAlike, &error).isEmpty(), qPrintable(bad));
+            QVERIFY2(error.contains(QStringLiteral("this computer lists")), qPrintable(error));
+        }
+        // Without the host's evidence the plan is not ready, so no request can be made for it.
+        QJsonObject noCamera = vector;
+        QJsonObject request = noCamera.value(QStringLiteral("request")).toObject();
+        QJsonObject answers = request.value(QStringLiteral("answers")).toObject();
+        answers.insert(QStringLiteral("devices"), QJsonArray{QStringLiteral("camera")});
+        request.insert(QStringLiteral("answers"), answers);
+        noCamera.insert(QStringLiteral("request"), request);
+        const Plan blocked = planner.plan(requestFor(noCamera), capabilitiesFor(noCamera));
+        QVERIFY(!blocked.ready() || blocked.provider != QLatin1String("podman-user"));
+    }
+
+    // A plan edited by hand to carry a device no libvirt route exists for builds no request, never one that drops it. A camera
+    // is carried (as a USB device), but a plan that asks for one without the probe's USB mapping builds nothing either.
     void createRequestNeverDropsAVmDevice()
     {
         const Planner planner;
@@ -580,16 +879,21 @@ private Q_SLOTS:
         input.name = QStringLiteral("whole-os");
         input.diskPath = QStringLiteral("/home/u/whole-os.qcow2");
         input.runtimeDir = QStringLiteral("/run/user/1000");
-        for (const QString &device : {QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")}) {
+        for (const QString &device : {QStringLiteral("scanner")}) {
             plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound"), device};
             QString error;
             QVERIFY2(planner.createRequest(plan, input, &error).isEmpty(), qPrintable(device));
             QVERIFY2(error.contains(QStringLiteral("libvirt (session)")), qPrintable(error));
         }
-        plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("microphone"), QStringLiteral("camera"), QStringLiteral("gpu"), QStringLiteral("usb")};
+        plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("camera"), QStringLiteral("sound")};
         QString error;
         QVERIFY(planner.createRequest(plan, input, &error).isEmpty());
-        QVERIFY(!error.isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("Choose which camera")), qPrintable(error));
+        input.videoNode = QStringLiteral("/dev/video0");
+        error.clear();
+        QVERIFY(planner.createRequest(plan, input, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("not a USB camera")), qPrintable(error));
+        input.videoNode.clear();
         plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound")};
         error.clear();
         QVERIFY2(!planner.createRequest(plan, input, &error).isEmpty(), qPrintable(error));

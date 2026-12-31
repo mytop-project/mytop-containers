@@ -1055,6 +1055,67 @@ private Q_SLOTS:
         QCOMPARE(caps.value(QStringLiteral("arches")).toMap().value(QStringLiteral("x86_64")).toMap().value(QStringLiteral("execution")).toString(), QStringLiteral("EMULATED_TCG"));
     }
 
+    // Cameras and USB devices are offered only from what the probe listed, and a choice is judged against the list as it is when
+    // Create is pressed: an unplugged, renumbered or never-permitted node is refused and nothing is sent.
+    void aCameraOrUsbChoiceIsRefusedWhenTheProbeNoLongerListsIt()
+    {
+        FakeDaemon daemon;
+        daemon.videoNodes = {QStringLiteral("/dev/video0")};
+        daemon.usbNodes = {QStringLiteral("/dev/bus/usb/001/002")};
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        QSignalSpy spy(&controller, &ContainersController::capabilitiesChanged);
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return spy.count() == 1; }));
+        const QVariantMap caps = controller.capabilities();
+        QCOMPARE(caps.value(QStringLiteral("videoNodes")).toStringList(), QStringList{QStringLiteral("/dev/video0")});
+        QCOMPARE(caps.value(QStringLiteral("usbNodes")).toStringList(), QStringList{QStringLiteral("/dev/bus/usb/001/002")});
+        QCOMPARE(caps.value(QStringLiteral("host")).toMap().value(QStringLiteral("VIDEO_DEVICE")).toMap().value(QStringLiteral("status")).toString(), QStringLiteral("AVAILABLE"));
+
+        const QString changed = QStringLiteral("The selected device changed");
+        const int before = daemon.requests.size();
+        QVERIFY(controller.createFromPlan({}, {{QStringLiteral("name"), QStringLiteral("box")}, {QStringLiteral("videoNode"), QStringLiteral("/dev/video7")}}).contains(changed));
+        QVERIFY(controller.createFromPlan({}, {{QStringLiteral("name"), QStringLiteral("box")}, {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/003")}}).contains(changed));
+        // A listed node passes this check (the empty plan is then refused for being incomplete, which is a different reason).
+        QVERIFY(!controller.createFromPlan({}, {{QStringLiteral("name"), QStringLiteral("box")}, {QStringLiteral("videoNode"), QStringLiteral("/dev/video0")}}).contains(changed));
+
+        // The camera is unplugged: the next probe lists nothing, so the same choice is now stale.
+        daemon.videoNodes.clear();
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return spy.count() == 2; }));
+        QVERIFY(controller.capabilities().value(QStringLiteral("videoNodes")).toStringList().isEmpty());
+        QVERIFY(controller.createFromPlan({}, {{QStringLiteral("name"), QStringLiteral("box")}, {QStringLiteral("videoNode"), QStringLiteral("/dev/video0")}}).contains(changed));
+        // Nothing was created by any of these.
+        for (int i = before; i < daemon.requests.size(); ++i) QVERIFY2(!daemon.requests.at(i).contains(QStringLiteral("create")), qPrintable(daemon.requests.at(i)));
+    }
+
+    // A camera's USB route is read from the probe report, kept only for nodes the probe still lists, and carries the reason a
+    // non-USB camera cannot go to a VM; the page never invents or edits it.
+    void cameraRoutesComeFromTheProbeAndOnlyForListedNodes()
+    {
+        FakeDaemon daemon;
+        daemon.videoNodes = {QStringLiteral("/dev/video0"), QStringLiteral("/dev/video1")};
+        daemon.usbNodes = {QStringLiteral("/dev/bus/usb/001/002")};
+        daemon.cameras = QJsonArray{
+            QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video0")}, {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/002")},
+                        {QStringLiteral("product"), QStringLiteral("Desk Cam")}, {QStringLiteral("alsoCarries"), QJsonArray{QStringLiteral("audio, such as a microphone")}}},
+            QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video1")}, {QStringLiteral("reason"), QStringLiteral("/dev/video1 is not a USB camera (built-in, PCI or virtual), and a virtual machine can be given a USB device only.")}},
+            // A route for a node the probe did not list is dropped, never offered.
+            QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video9")}, {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/002")}}};
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        QSignalSpy spy(&controller, &ContainersController::capabilitiesChanged);
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return spy.count() == 1; }));
+        const QVariantList routes = controller.capabilities().value(QStringLiteral("cameraRoutes")).toList();
+        QCOMPARE(routes.size(), 2);
+        QCOMPARE(routes.at(0).toMap().value(QStringLiteral("usbNode")).toString(), QStringLiteral("/dev/bus/usb/001/002"));
+        QCOMPARE(routes.at(0).toMap().value(QStringLiteral("product")).toString(), QStringLiteral("Desk Cam"));
+        QCOMPARE(routes.at(0).toMap().value(QStringLiteral("alsoCarries")).toStringList(), QStringList{QStringLiteral("audio, such as a microphone")});
+        QVERIFY(routes.at(1).toMap().value(QStringLiteral("usbNode")).toString().isEmpty());
+        QVERIFY(routes.at(1).toMap().value(QStringLiteral("reason")).toString().contains(QStringLiteral("not a USB camera")));
+    }
+
     void deletingAContainerNeedsItsTypedNameAndNeverAppliesToAVm()
     {
         VmRig rig;

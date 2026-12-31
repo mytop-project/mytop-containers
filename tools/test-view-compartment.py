@@ -475,10 +475,49 @@ class SuperviseTests(unittest.TestCase):
 
 
 class SpiceChannelPolicyTests(unittest.TestCase):
-    def test_only_display_cursor_main_and_playback_are_allowed(self):
+    def test_only_display_cursor_main_and_playback_are_allowed_by_default(self):
         self.assertEqual(graphics.SPICE_ALLOWED_CHANNEL_TYPES, frozenset({1, 2, 4, 5}))
         self.assertNotIn(3, graphics.SPICE_ALLOWED_CHANNEL_TYPES)  # input
         self.assertNotIn(6, graphics.SPICE_ALLOWED_CHANNEL_TYPES)  # microphone
+        self.assertEqual(graphics.allowed_channel_types(False), frozenset({1, 2, 4, 5}))
+
+    def test_the_record_channel_is_added_only_for_the_microphone_grant(self):
+        allowed = graphics.allowed_channel_types(True)
+        self.assertEqual(allowed, frozenset({1, 2, 4, 5, 6}))
+        self.assertNotIn(3, allowed)  # input stays refused
+
+
+DUPLEX_SPICE_XML = (
+    "<domain><devices><graphics type='spice'/><audio id='1' type='spice'/>"
+    "<sound model='ich9'><codec type='duplex'/><audio id='1'/></sound></devices></domain>"
+)
+
+
+class SpiceMicrophoneTests(unittest.TestCase):
+    def test_only_a_duplex_codec_on_spice_audio_grants_the_microphone(self):
+        self.assertTrue(viewer.spice_microphone(DUPLEX_SPICE_XML))
+        refused = [
+            SPICE_XML,
+            DUPLEX_SPICE_XML.replace("duplex", "output"),
+            DUPLEX_SPICE_XML.replace("type='spice'/><sound", "type='pipewire'/><sound"),
+            DUPLEX_SPICE_XML.replace("<audio id='1'/></sound>", "<audio id='2'/></sound>"),
+            "<domain/>",
+        ]
+        for xml in refused:
+            with self.subTest(xml=xml):
+                self.assertFalse(viewer.spice_microphone(xml))
+
+    def test_a_grant_is_refused_when_the_microphone_setting_changed(self):
+        domain = FakeDomain(xml=DUPLEX_SPICE_XML)
+        with mock.patch.object(viewer, "verify_lease"):
+            broker = viewer.SpiceBroker(domain, UUID, 0, ("vm-one", UUID, EXECUTION), microphone=True)
+            broker.grant().close()
+            domain.xml = DUPLEX_SPICE_XML.replace("duplex", "output")
+            with self.assertRaises(RuntimeError):
+                broker.grant()
+            silent = viewer.SpiceBroker(FakeDomain(xml=DUPLEX_SPICE_XML), UUID, 0, ("vm-one", UUID, EXECUTION))
+            with self.assertRaises(RuntimeError):
+                silent.grant()
 
 
 if __name__ == "__main__":

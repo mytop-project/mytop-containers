@@ -161,6 +161,24 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     RainbowPlan::CreateInput in;
     in.name = r.name;
     in.image = input.value(QStringLiteral("image")).toString().trimmed();
+    in.videoNode = input.value("videoNode").toString();
+    in.usbNode = input.value("usbNode").toString();
+    if ((!in.videoNode.isEmpty() && !m_capabilities.value("videoNodes").toStringList().contains(in.videoNode))
+        || (!in.usbNode.isEmpty() && !m_capabilities.value("usbNodes").toStringList().contains(in.usbNode)))
+        return QStringLiteral("The selected device changed. Refresh and select it again.");
+    if (!in.videoNode.isEmpty() && plan.family == QLatin1String("vm")) {
+        // A VM gets a camera only as the USB device the service mapped this node to; the page never supplies that device.
+        QVariantMap route;
+        for (const QVariant &candidate : m_capabilities.value(QStringLiteral("cameraRoutes")).toList()) {
+            if (candidate.toMap().value(QStringLiteral("videoNode")).toString() == in.videoNode) route = candidate.toMap();
+        }
+        in.videoUsbNode = route.value(QStringLiteral("usbNode")).toString();
+        if (in.videoUsbNode.isEmpty() || !m_capabilities.value("usbNodes").toStringList().contains(in.videoUsbNode)) {
+            const QString reason = route.value(QStringLiteral("reason")).toString();
+            return reason.isEmpty() ? QStringLiteral("%1 is not a USB camera this computer can give to a virtual machine. Nothing is attached.").arg(in.videoNode)
+                                    : reason + QStringLiteral(" Nothing is attached.");
+        }
+    }
     in.initializeShares = input.value("initializeShares").toBool();
     in.installGuestAgent = input.value("installGuestAgent").toBool();
     in.acceptUnverifiedImage = input.value("acceptUnverifiedImage").toBool();
@@ -1582,7 +1600,8 @@ void ContainersController::loadCapabilities()
     m_libvirtCaps.clear();
     m_client.request(QStringLiteral("host-capabilities"), [this](const QJsonObject &reply, const QString &error) {
         QVariantMap host;
-        QStringList bridges;
+        QStringList bridges, videoNodes, usbNodes;
+        QVariantList cameraRoutes;
         QString problem = error;
         if (error.isEmpty()) {
             if (reply.value(QStringLiteral("type")).toString() == QLatin1String("report")) {
@@ -1593,6 +1612,20 @@ void ContainersController::loadCapabilities()
                                 QVariantMap{{QStringLiteral("status"), item.value(QStringLiteral("status")).toString()},
                                             {QStringLiteral("detail"), item.value(QStringLiteral("detail")).toString()}});
                 }
+                videoNodes = report.value("videoNodes").toVariant().toStringList();
+                usbNodes = report.value("usbNodes").toVariant().toStringList();
+                // Which USB device (if any) the service's own probe says each camera node belongs to, and what else that device
+                // carries. Only nodes the probe listed are kept, so a route never outlives its node.
+                for (const QJsonValue &value : report.value(QStringLiteral("cameras")).toArray()) {
+                    const QJsonObject item = value.toObject();
+                    const QString node = item.value(QStringLiteral("videoNode")).toString();
+                    if (!videoNodes.contains(node)) continue;
+                    cameraRoutes.append(QVariantMap{{QStringLiteral("videoNode"), node},
+                                                    {QStringLiteral("usbNode"), item.value(QStringLiteral("usbNode")).toString()},
+                                                    {QStringLiteral("product"), item.value(QStringLiteral("product")).toString()},
+                                                    {QStringLiteral("alsoCarries"), item.value(QStringLiteral("alsoCarries")).toVariant().toStringList()},
+                                                    {QStringLiteral("reason"), item.value(QStringLiteral("reason")).toString()}});
+                }
                 for (const QJsonValue &value : report.value(QStringLiteral("bridges")).toArray()) {
                     bridges << value.toString();
                 }
@@ -1600,7 +1633,7 @@ void ContainersController::loadCapabilities()
                 problem = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The host probe is unavailable."));
             }
         }
-        m_hostCaps = QVariantMap{{QStringLiteral("host"), host}, {QStringLiteral("bridges"), bridges}, {QStringLiteral("error"), problem}};
+        m_hostCaps = QVariantMap{{"videoNodes", videoNodes}, {"usbNodes", usbNodes}, {QStringLiteral("cameraRoutes"), cameraRoutes}, {QStringLiteral("host"), host}, {QStringLiteral("bridges"), bridges}, {QStringLiteral("error"), problem}};
         --m_capsPending;
         finishCapabilities();
     }, 8000);
@@ -1655,6 +1688,9 @@ void ContainersController::finishCapabilities()
     m_capabilities = QVariantMap{
         {QStringLiteral("loaded"), true},
         {QStringLiteral("host"), m_hostCaps.value(QStringLiteral("host"))},
+        {"videoNodes", m_hostCaps.value("videoNodes")},
+        {"usbNodes", m_hostCaps.value("usbNodes")},
+        {QStringLiteral("cameraRoutes"), m_hostCaps.value(QStringLiteral("cameraRoutes"))},
         {QStringLiteral("bridges"), m_hostCaps.value(QStringLiteral("bridges"))},
         {QStringLiteral("hostError"), m_hostCaps.value(QStringLiteral("error"))},
         {QStringLiteral("arches"), m_libvirtCaps.value(QStringLiteral("arches"))},

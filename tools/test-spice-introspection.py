@@ -22,6 +22,8 @@ def main():
     assert callable(SpiceClientGLib.Session.open_fd) and callable(SpiceClientGLib.Channel.open_fd)
     assert callable(SpiceClientGtk.Display.new) and callable(SpiceClientGLib.Audio.get)
     assert callable(SpiceClientGtk.GtkSession.get)
+    # The opt-in microphone route: the record channel type the viewer allows must be the library's own value (6).
+    assert int(SpiceClientGLib.ChannelType.RECORD) == 6 and int(SpiceClientGLib.ChannelType.PLAYBACK) == 5
     assert SpiceClientGLib.ChannelEvent.OPENED != SpiceClientGLib.ChannelEvent.ERROR_AUTH
     session = SpiceClientGLib.Session()
     session.set_property("read-only", True)

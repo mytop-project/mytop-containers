@@ -103,6 +103,28 @@ class SpecFixturesTest {
     }
 
     @Test
+    fun theDeviceSpecsThePlannerBuildsAreDecodedByTheRealClasses() {
+        val planned = root.getValue("vmPlan").jsonObject.mapValues { (_, element) -> strict.decodeFromString(VmSpec.serializer(), element.toString()) }
+        val recording = planned.getValue("linux-home-read-only-microphone-usb")
+        assertTrue(recording.microphone && recording.pipewireRuntimeDir != null)
+        assertEquals(listOf("/dev/bus/usb/001/002"), recording.usbDevices)
+        // The system connection's microphone is SPICE sound with the duplex codec, and a camera is its mapped USB device.
+        val system = planned.getValue("linux-system-spice-microphone")
+        assertTrue(system.microphone && system.spiceAudio && system.pipewireRuntimeDir == null)
+        assertEquals(dev.droidtop.shared.containers.engine.LibvirtConnection.SYSTEM, system.connection)
+        assertEquals(
+            listOf(dev.droidtop.shared.containers.engine.VmUsbCamera("/dev/video0", "/dev/bus/usb/001/005")),
+            planned.getValue("linux-usb-camera").cameras,
+        )
+        assertEquals(VmVideo.VIRTIO_3D, planned.getValue("linux-home-read-only-gpu").video)
+        val container = root.getValue("containerPlan").jsonObject.getValue("camera-usb-microphone-gpu")
+        val spec = strict.decodeFromString(IntegratedSpec.serializer(), container.toString())
+        assertEquals(listOf("/dev/video0", "/dev/bus/usb/001/002"), spec.devices)
+        assertTrue(spec.audio)
+        assertEquals(IntegratedGpu.DRI, spec.gpu)
+    }
+
+    @Test
     fun theLibvirtSpellingOfAnArchitectureIsNotAnEnumNameAndIsRefused() {
         // The regression this file exists for: the form once sent libvirt's name for the architecture.
         val base = root.getValue("vm").jsonObject.getValue("linux-x86_64-kvm-uefi-spice-user").jsonObject

@@ -100,6 +100,41 @@
     "text": "Sound on %1 travels through the SPICE viewer and plays here while that viewer is connected."
   },
   {
+    "code": "PLAN_SYSTEM_MICROPHONE_REFUSED",
+    "key": "plan.system-microphone-refused",
+    "text": "%1 records the microphone through a connected SPICE viewer, so a microphone needs a full desktop. Choose a full desktop, or use libvirt (session) for direct PipeWire sound and microphone."
+  },
+  {
+    "code": "PLAN_SYSTEM_SPICE_MICROPHONE",
+    "key": "plan.system-spice-microphone",
+    "text": "The microphone on %1 reaches the guest only while its SPICE viewer window is open; that window says \"Microphone shared\" in its title. With no viewer the guest hears silence."
+  },
+  {
+    "code": "PLAN_VM_CAMERA_WHOLE_USB",
+    "key": "plan.vm-camera-whole-usb",
+    "text": "%1 gives the guest the camera as its whole USB device. This computer cannot use it while the VM runs, and anything else that device carries, such as a microphone or buttons, goes to the guest too. Only a USB camera can be offered; a built-in or non-USB camera is refused with a reason."
+  },
+  {
+    "code": "PLAN_VM_GPU_NEEDS_DISPLAY",
+    "key": "plan.vm-gpu-needs-display",
+    "text": "%1 draws the graphics card's output through a SPICE window, so it needs a full desktop to use the graphics card."
+  },
+  {
+    "code": "PLAN_VM_GPU_WINDOWS",
+    "key": "plan.vm-gpu-windows",
+    "text": "Windows has no built-in driver for the virtual graphics card that %1 shares, so the graphics card is not offered to a Windows guest."
+  },
+  {
+    "code": "PLAN_VM_MICROPHONE_WITH_SOUND",
+    "key": "plan.vm-microphone-with-sound",
+    "text": "On %1 the microphone comes with a sound device, so the guest can also play sound on this desktop."
+  },
+  {
+    "code": "PLAN_PIPEWIRE_SOUND_AND_MICROPHONE",
+    "key": "plan.pipewire-sound-and-microphone",
+    "text": "On %1 sound and microphone share one PipeWire connection, so what can play sound here can also record from the microphone."
+  },
+  {
     "code": "PLAN_TIE",
     "key": "plan.tie",
     "text": "%1 and %2 give the same isolation; %3 was picked first by name."

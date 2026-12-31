@@ -1,4 +1,9 @@
 [
+  { "id": "VIDEO_DEVICE", "label": "a video device accessible to this account" },
+  { "id": "USB_DEVICE", "label": "a USB device accessible to this account" },
+  { "id": "DRI_RENDER_NODE", "label": "an accessible graphics render node" },
+  { "id": "VIRTIO_GL", "label": "QEMU virtio GPU OpenGL support" },
+  { "id": "PIPEWIRE_SOCKET", "label": "a PipeWire connection to this desktop" },
   { "id": "SPICE", "label": "SPICE display and sound support" },
   { "id": "KVM_DEVICE", "label": "hardware virtualization" },
   { "id": "VIRTIOFS", "label": "virtiofsd, for sharing folders with a virtual machine" },

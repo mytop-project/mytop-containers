@@ -238,15 +238,55 @@ Planner::Evaluation Planner::evaluate(const ProviderDescriptor &p, const QMap<QS
         else checkEvidence(value.toString());
     }
     if (p.id == QLatin1String("libvirt-system") && reqs.contains(QStringLiteral("devices"))) {
-        bool sound = false;
-        for (const QJsonValue &v : reqs.value(QStringLiteral("devices")).value.toArray()) if (v.toString() == QLatin1String("sound")) sound = true;
+        bool sound = false, microphone = false;
+        for (const QJsonValue &v : reqs.value(QStringLiteral("devices")).value.toArray()) {
+            if (v.toString() == QLatin1String("sound")) sound = true;
+            if (v.toString() == QLatin1String("microphone")) microphone = true;
+        }
+        const QString display = reqs.value(QStringLiteral("display")).value.toString();
+        // Both ride the SPICE viewer, so both need a SPICE display. Each is refused or warned on its own, never merged.
         if (sound) {
-            const QString display = reqs.value(QStringLiteral("display")).value.toString();
             if (display == QLatin1String("none")) {
                 e.reasons.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED"), {p.name}, QStringLiteral("devices")));
                 e.failingKeys.append(QStringLiteral("devices"));
             } else
                 e.warnings.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SPICE_SOUND"), {p.name}, QStringLiteral("devices")));
+        }
+        if (microphone) {
+            if (display == QLatin1String("none")) {
+                e.reasons.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_MICROPHONE_REFUSED"), {p.name}, QStringLiteral("devices")));
+                e.failingKeys.append(QStringLiteral("devices"));
+            } else
+                e.warnings.append(m_contract.message(QStringLiteral("PLAN_SYSTEM_SPICE_MICROPHONE"), {p.name}, QStringLiteral("devices")));
+        }
+    }
+    if (reqs.contains(QStringLiteral("devices"))) {
+        QStringList asked;
+        for (const QJsonValue &v : reqs.value(QStringLiteral("devices")).value.toArray()) asked.append(v.toString());
+        const QString display = reqs.contains(QStringLiteral("display")) ? reqs.value(QStringLiteral("display")).value.toString() : QString();
+        const QString os = reqs.contains(QStringLiteral("os")) ? reqs.value(QStringLiteral("os")).value.toString() : QString();
+        if (p.family == QLatin1String("vm")) {
+            // The graphics card reaches a VM as virtio GPU with OpenGL through the SPICE display, and only a guest with a
+            // driver for it can use it. Each limit is said, and the answer is kept, never dropped.
+            if (asked.contains(QStringLiteral("gpu")) && p.devices.contains(QStringLiteral("gpu"))) {
+                if (display == QLatin1String("none")) {
+                    e.reasons.append(m_contract.message(QStringLiteral("PLAN_VM_GPU_NEEDS_DISPLAY"), {p.name}, QStringLiteral("devices")));
+                    e.failingKeys.append(QStringLiteral("devices"));
+                }
+                if (os == QLatin1String("windows")) {
+                    e.reasons.append(m_contract.message(QStringLiteral("PLAN_VM_GPU_WINDOWS"), {p.name}, QStringLiteral("devices")));
+                    e.failingKeys.append(QStringLiteral("devices"));
+                }
+            }
+            // A microphone is part of the guest's sound device, so asking for it alone also gives the guest playback.
+            if (asked.contains(QStringLiteral("microphone")) && !asked.contains(QStringLiteral("sound")) && p.devices.contains(QStringLiteral("microphone")))
+                e.warnings.append(m_contract.message(QStringLiteral("PLAN_VM_MICROPHONE_WITH_SOUND"), {p.name}, QStringLiteral("devices")));
+            // A VM has no route for a video node, only for a USB device, so a camera is handed over as the whole device.
+            if (asked.contains(QStringLiteral("camera")) && p.devices.contains(QStringLiteral("camera")))
+                e.warnings.append(m_contract.message(QStringLiteral("PLAN_VM_CAMERA_WHOLE_USB"), {p.name}, QStringLiteral("devices")));
+        } else if (p.id == QLatin1String("podman-user") && (asked.contains(QStringLiteral("sound")) || asked.contains(QStringLiteral("microphone")))) {
+            // The container is given the PipeWire socket; PipeWire does not split playback from recording on it.
+            e.warnings.append(m_contract.message(QStringLiteral("PLAN_PIPEWIRE_SOUND_AND_MICROPHONE"), {p.name}, QStringLiteral("devices")));
         }
     }
     if (p.id == QLatin1String("libvirt-system") && reqs.contains(QStringLiteral("files")) &&
@@ -616,7 +656,27 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         *error = tr("Choose at least one folder to share.");
         return {};
     }
+    // A camera or USB device is attached only when it was asked for and one listed device was chosen for it. A chosen device
+    // that was not asked for, an ask with no choice, or a path that is not a listed node builds no request: nothing is attached
+    // by guessing, and nothing chosen is dropped.
+    const auto nodeProblem = [&](const char *device, const QString &label, const QString &node, const QString &shape) -> QString {
+        const bool asked = devices.contains(QLatin1String(device));
+        if (!asked && !node.isEmpty()) return tr("A %1 was chosen but was not asked for, so nothing is attached. Clear the choice or ask for it.").arg(label);
+        if (asked && node.isEmpty()) return tr("Choose which %1 to use.").arg(label);
+        if (!node.isEmpty() && !QRegularExpression(shape).match(node).hasMatch()) return tr("%1 is not a %2 this computer lists.").arg(node, label);
+        return {};
+    };
+    const QString videoShape = QStringLiteral("^/dev/video[0-9]+$");
+    const QString usbShape = QStringLiteral("^/dev/bus/usb/[0-9]{3}/[0-9]{3}$");
     if (plan.create == QLatin1String("integrated-create")) {
+        for (const QString &problem : {nodeProblem("camera", tr("camera"), input.videoNode, videoShape), nodeProblem("usb", tr("USB device"), input.usbNode, usbShape)}) {
+            if (problem.isEmpty()) continue;
+            *error = problem;
+            return {};
+        }
+        QJsonArray nodes;
+        if (!input.videoNode.isEmpty()) nodes.append(input.videoNode);
+        if (!input.usbNode.isEmpty()) nodes.append(input.usbNode);
         QJsonArray folders;
         if (files.startsWith(QLatin1String("chosen-"))) {
             for (const CreateInput::Folder &f : input.folders)
@@ -629,7 +689,8 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         QJsonObject spec{
             {QStringLiteral("name"), input.name},
             {QStringLiteral("image"), image},
-            {QStringLiteral("audio"), devices.contains(QStringLiteral("sound"))},
+            // PipeWire has one socket for playing and recording, so a microphone asks for the same connection as sound.
+            {QStringLiteral("audio"), devices.contains(QStringLiteral("sound")) || devices.contains(QStringLiteral("microphone"))},
             {QStringLiteral("display"), req("display").toString() == QLatin1String("app-window")},
             {QStringLiteral("folders"), folders},
             {QStringLiteral("gpu"), devices.contains(QStringLiteral("gpu")) ? QStringLiteral("DRI") : QStringLiteral("NONE")},
@@ -638,6 +699,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("HOST") : QStringLiteral("DEFAULT")},
             {QStringLiteral("pull"), QStringLiteral("MISSING")},
         };
+        if (!nodes.isEmpty()) spec.insert(QStringLiteral("devices"), nodes);
         if (input.acceptUnverifiedImage) spec.insert("acceptUnverifiedImage", true);
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
@@ -654,6 +716,10 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                 *error = m_contract.message(QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED"), {descriptor ? descriptor->name : plan.provider}).text;
                 return {};
             }
+            if (devices.contains(QStringLiteral("microphone")) && req("display").toString() != QLatin1String("full-desktop")) {
+                *error = m_contract.message(QStringLiteral("PLAN_SYSTEM_MICROPHONE_REFUSED"), {descriptor ? descriptor->name : plan.provider}).text;
+                return {};
+            }
             for (const QString &asked : QStringList{QStringLiteral("files:") + files}) {
                 const bool isFiles = asked.startsWith(QLatin1String("files:"));
                 if (!isFiles && !devices.contains(QStringLiteral("sound"))) continue;
@@ -663,15 +729,51 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                 return {};
             }
         }
-        // The VM spec carries sound only. A plan edited by hand to ask for any other device builds no request, so a selection
-        // is never silently dropped.
+        // A VM carries what its provider offers: sound, and where libvirt and the host support them, a microphone, the
+        // graphics card (virtio GPU through SPICE), a chosen USB device, and a chosen USB camera (as its whole USB device). A plan
+        // edited by hand to ask for anything else builds no request, so a selection is never silently dropped.
+        const ProviderDescriptor *vmProvider = m_contract.provider(plan.provider);
         for (const QString &device : devices) {
-            if (device == QLatin1String("sound")) continue;
-            const ProviderDescriptor *descriptor = m_contract.provider(plan.provider);
-            *error = m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {descriptor ? descriptor->name : plan.provider, needText(QStringLiteral("devices"), device)}).text;
+            if (vmProvider && vmProvider->devices.contains(device)) continue;
+            *error = m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {vmProvider ? vmProvider->name : plan.provider, needText(QStringLiteral("devices"), device)}).text;
             return {};
         }
-        if (devices.contains(QStringLiteral("sound")) && !system) {
+        const bool wantsGpu = devices.contains(QStringLiteral("gpu"));
+        const bool wantsMicrophone = devices.contains(QStringLiteral("microphone"));
+        if (wantsGpu && req("display").toString() != QLatin1String("full-desktop")) {
+            *error = m_contract.message(QStringLiteral("PLAN_VM_GPU_NEEDS_DISPLAY"), {vmProvider ? vmProvider->name : plan.provider}).text;
+            return {};
+        }
+        if (wantsGpu && os == QLatin1String("windows")) {
+            *error = m_contract.message(QStringLiteral("PLAN_VM_GPU_WINDOWS"), {vmProvider ? vmProvider->name : plan.provider}).text;
+            return {};
+        }
+        // A camera reaches a VM only as the USB device the probe mapped its video node to. The mapping comes from the probe
+        // report (videoUsbNode), never from a second choice; without one, or without the node, nothing is built.
+        for (const QString &problem : {nodeProblem("camera", tr("camera"), input.videoNode, videoShape), nodeProblem("usb", tr("USB device"), input.usbNode, usbShape)}) {
+            if (problem.isEmpty()) continue;
+            *error = problem;
+            return {};
+        }
+        if (!input.videoNode.isEmpty()) {
+            if (!QRegularExpression(usbShape).match(input.videoUsbNode).hasMatch()) {
+                *error = tr("%1 is not a USB camera this computer can hand to a virtual machine, so nothing is attached.").arg(input.videoNode);
+                return {};
+            }
+            if (input.videoUsbNode == input.usbNode) {
+                *error = tr("The camera and the USB device chosen are the same device. Choose the camera or the USB device, not both.");
+                return {};
+            }
+        }
+        if (wantsMicrophone && input.hostArch != QLatin1String("X86_64")) {
+            *error = tr("The microphone is offered to x86-64 virtual machines only, so nothing is attached.");
+            return {};
+        }
+        if ((!input.usbNode.isEmpty() || !input.videoNode.isEmpty()) && input.hostArch == QLatin1String("S390X")) {
+            *error = tr("An IBM Z virtual machine has no USB bus, so the USB device or camera cannot be attached.");
+            return {};
+        }
+        if ((devices.contains(QStringLiteral("sound")) || wantsMicrophone) && !system) {
             if (input.runtimeDir.isEmpty()) {
                 *error = tr("Sound was asked for, but this desktop's sound runtime folder (XDG_RUNTIME_DIR) is not known, so the VM cannot be connected to it. Turn sound off or start the desktop session normally.");
                 return {};
@@ -695,7 +797,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
             {QStringLiteral("acceleration"), emulated ? QStringLiteral("TCG") : QStringLiteral("KVM")},
             {QStringLiteral("firmware"), QStringLiteral("UEFI")},
             {QStringLiteral("tpm"), windows},
-            {QStringLiteral("video"), windows ? QStringLiteral("QXL") : QStringLiteral("VIRTIO")},
+            {QStringLiteral("video"), windows ? QStringLiteral("QXL") : wantsGpu ? QStringLiteral("VIRTIO_3D") : QStringLiteral("VIRTIO")},
             {QStringLiteral("display"), req("display").toString() == QLatin1String("full-desktop") ? QStringLiteral("SPICE") : QStringLiteral("NONE")},
             {QStringLiteral("network"), network == QLatin1String("none") ? QStringLiteral("NONE") : network == QLatin1String("host") ? QStringLiteral("BRIDGE") : QStringLiteral("USER")},
             {QStringLiteral("disks"), disks},
@@ -729,10 +831,14 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
                                           {QStringLiteral("readOnly"), files == QLatin1String("chosen-read") || f.readOnly}});
             if (!shares.isEmpty()) spec.insert(QStringLiteral("shares"), shares);
         }
-        if (devices.contains(QStringLiteral("sound"))) {
+        if (devices.contains(QStringLiteral("sound")) || wantsMicrophone) {
             if (system) spec.insert(QStringLiteral("spiceAudio"), true);
             else spec.insert(QStringLiteral("pipewireRuntimeDir"), input.runtimeDir);
         }
+        if (wantsMicrophone) spec.insert(QStringLiteral("microphone"), true);
+        if (!input.usbNode.isEmpty()) spec.insert(QStringLiteral("usbDevices"), QJsonArray{input.usbNode});
+        if (!input.videoNode.isEmpty())
+            spec.insert(QStringLiteral("cameras"), QJsonArray{QJsonObject{{QStringLiteral("videoNode"), input.videoNode}, {QStringLiteral("usbNode"), input.videoUsbNode}}});
         return {{QStringLiteral("op"), plan.create}, {QStringLiteral("name"), input.name}, {QStringLiteral("spec"), spec}};
     }
     *error = tr("No create operation is known for %1.").arg(plan.create);

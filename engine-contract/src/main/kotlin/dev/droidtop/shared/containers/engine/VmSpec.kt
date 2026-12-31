@@ -49,6 +49,24 @@ data class VmSpec(
     val spiceAudio: Boolean = false,
     /** Discard writes to writable guest disks at power off, never to shared host paths. */
     val discardDiskChanges: Boolean = false,
+    /**
+     * Let the guest record from this desktop's microphone. Sound alone is playback only: the guest's sound codec is
+     * output-only unless this is true. Needs an x86_64 guest (the HDA duplex codec) and one route: direct PipeWire sound on a
+     * session VM, or [spiceAudio], where the guest's recording travels over the SPICE record channel and reaches this
+     * desktop's microphone only while the VM viewer is open and the person's viewer was started with the microphone granted.
+     */
+    val microphone: Boolean = false,
+    /**
+     * Host USB device nodes (`/dev/bus/usb/BBB/DDD`) handed to the guest, each chosen by the person. A node names a bus
+     * position, not a device identity, so the agent re-checks every one against a fresh probe before it attaches it.
+     */
+    val usbDevices: List<String> = emptyList(),
+    /**
+     * USB cameras handed to the guest, each chosen by the person as the `/dev/videoN` node they saw and the USB device the
+     * probe mapped it to. The guest receives the whole USB device, so anything else it carries (a microphone, buttons) goes
+     * too. The agent re-maps every camera against a fresh probe and refuses a changed or missing one.
+     */
+    val cameras: List<VmUsbCamera> = emptyList(),
 ) {
     init {
         require((network == VmNetwork.BRIDGE) == (bridge != null)) { "Name a bridge when, and only when, the network is BRIDGE" }
@@ -77,6 +95,17 @@ data class VmSpec(
         require(!spiceAudio || (display == VmDisplay.SPICE && pipewireRuntimeDir == null)) {
             "SPICE sound needs a SPICE display and cannot be combined with a PipeWire runtime directory"
         }
+        require(!microphone || pipewireRuntimeDir != null || spiceAudio) {
+            "A microphone needs sound: PipeWire sound on a session VM, or SPICE sound with a SPICE display"
+        }
+        require(!microphone || arch == GuestArch.X86_64) { "A microphone is offered to x86_64 guests only" }
+        val usbNodes = usbDevices + cameras.map(VmUsbCamera::usbNode)
+        require(usbNodes.size <= 8 && usbNodes.toSet().size == usbNodes.size) {
+            "Attach up to 8 different USB devices; a camera is one of them and cannot also be listed as a USB device"
+        }
+        require(cameras.map(VmUsbCamera::videoNode).toSet().size == cameras.size) { "Choose each camera once" }
+        require(usbDevices.all { USB_NODE.matches(it) }) { "Name USB devices as /dev/bus/usb/BBB/DDD" }
+        require(usbNodes.isEmpty() || arch.hasUsb) { "This machine has no USB bus" }
         require(cpuPinning.isEmpty() || cpuPinning.size == cpus) { "Pin every virtual CPU or none: ${cpuPinning.size} given for $cpus" }
         require(cpuPinning.toSet().size == cpuPinning.size) { "Pin each virtual CPU to a different host CPU" }
         require((cpuPinning + emulatorCpus).all { it in 0..4095 }) { "Use host CPU numbers from 0 to 4095" }
@@ -96,8 +125,21 @@ data class VmSpec(
         /** The virtiofs tag of the home share; the guest mounts it by this name. */
         const val HOME_SHARE_TAG = "home"
         private val NAME = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+        private val USB_NODE = Regex("/dev/bus/usb/[0-9]{3}/[0-9]{3}")
         private val BRIDGE_NAME = Regex("[A-Za-z][A-Za-z0-9_.-]{0,14}")
         private val MACHINE = Regex("[a-z0-9][a-z0-9._-]{0,63}")
+    }
+}
+
+/**
+ * One camera the person chose for a VM: the video node they were shown and the USB device the agent's probe mapped it to.
+ * Both are kept so a node that later maps to another device, or none, is refused instead of attaching something else.
+ */
+@Serializable
+data class VmUsbCamera(val videoNode: String, val usbNode: String) {
+    init {
+        require(Regex("/dev/video[0-9]+").matches(videoNode)) { "Name a camera as /dev/videoN" }
+        require(Regex("/dev/bus/usb/[0-9]{3}/[0-9]{3}").matches(usbNode)) { "Name the camera's USB device as /dev/bus/usb/BBB/DDD" }
     }
 }
 

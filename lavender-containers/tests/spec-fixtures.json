@@ -22,6 +22,108 @@
       "tpm": false,
       "video": "VIRTIO"
     },
+    "linux-home-read-only-gpu": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_ONLY",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO_3D"
+    },
+    "linux-home-read-only-microphone-usb": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_ONLY",
+      "memoryMiB": 4096,
+      "microphone": true,
+      "name": "t",
+      "network": "USER",
+      "pipewireRuntimeDir": "/run/user/1000",
+      "tpm": false,
+      "usbDevices": [
+        "/dev/bus/usb/001/002"
+      ],
+      "video": "VIRTIO"
+    },
+    "linux-system-spice-microphone": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "connection": "SYSTEM",
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_ONLY",
+      "memoryMiB": 4096,
+      "microphone": true,
+      "name": "t",
+      "network": "USER",
+      "spiceAudio": true,
+      "tpm": false,
+      "video": "VIRTIO"
+    },
+    "linux-usb-camera": {
+      "acceleration": "KVM",
+      "arch": "X86_64",
+      "cameras": [
+        {
+          "usbNode": "/dev/bus/usb/001/005",
+          "videoNode": "/dev/video0"
+        }
+      ],
+      "cpus": 2,
+      "disks": [
+        {
+          "bus": "VIRTIO",
+          "createSizeGiB": 32,
+          "format": "QCOW2",
+          "path": "/data/lavender-containers/disks/t.qcow2"
+        }
+      ],
+      "display": "SPICE",
+      "firmware": "UEFI",
+      "guest": "LINUX",
+      "home": "READ_ONLY",
+      "memoryMiB": 4096,
+      "name": "t",
+      "network": "USER",
+      "tpm": false,
+      "video": "VIRTIO"
+    },
     "linux-home-read-write-bridge": {
       "acceleration": "KVM",
       "arch": "X86_64",
@@ -44,6 +146,27 @@
       "network": "BRIDGE",
       "tpm": false,
       "video": "VIRTIO"
+    }
+  },
+  "containerPlan": {
+    "camera-usb-microphone-gpu": {
+      "audio": true,
+      "devices": [
+        "/dev/video0",
+        "/dev/bus/usb/001/002"
+      ],
+      "display": false,
+      "folders": [],
+      "gpu": "DRI",
+      "home": "NONE",
+      "image": "registry.fedoraproject.org/fedora-toolbox:44",
+      "limits": {
+        "cpus": 2,
+        "memoryMiB": 2048
+      },
+      "name": "box",
+      "network": "DEFAULT",
+      "pull": "MISSING"
     }
   },
   "container": {

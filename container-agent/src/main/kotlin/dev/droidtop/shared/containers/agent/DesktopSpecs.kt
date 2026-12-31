@@ -3,6 +3,7 @@ package dev.droidtop.shared.containers.agent
 import dev.droidtop.shared.containers.engine.LibvirtCapabilityReply
 import dev.droidtop.shared.containers.engine.LibvirtConnection
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import dev.droidtop.shared.containers.engine.IntegratedGpu
 import dev.droidtop.shared.containers.engine.IntegratedSpec
 import dev.droidtop.shared.containers.engine.VmSpec
 import java.nio.file.Files
@@ -52,8 +53,13 @@ internal fun validateSpec(
             DesktopValidateReply(unmet.isEmpty(), unmet)
         }
         "container" -> {
-            desktopJson.decodeFromString(IntegratedSpec.serializer(), text)
-            DesktopValidateReply(true, emptyList())
+            val spec = desktopJson.decodeFromString(IntegratedSpec.serializer(), text)
+            // Devices and sound are judged by the same fresh probe creation uses, so a stale or never-granted node is
+            // reported here instead of after the person presses Create.
+            // A spec that asks for no device or sound needs no probe at all.
+            val usesDevices = spec.audio || spec.devices.isNotEmpty() || spec.gpu != IntegratedGpu.NONE
+            val unmet = if (usesDevices) integratedDeviceProblems(host(), spec) else emptyList()
+            DesktopValidateReply(unmet.isEmpty(), unmet)
         }
         else -> DesktopValidateReply(false, listOf("Unknown spec kind"))
     }

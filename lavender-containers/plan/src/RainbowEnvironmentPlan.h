@@ -221,6 +221,11 @@ struct CreateInput {
     QString image; // containers; empty takes the catalog's default for the OS
     struct Folder { QString path; bool readOnly = true; };
     QList<Folder> folders;
+    QString videoNode;
+    // VMs: the USB device the service's own probe mapped the chosen video node to. It is filled from the probe report,
+    // never typed or chosen separately, so a camera is attached only as the device it was observed to be.
+    QString videoUsbNode;
+    QString usbNode;
     bool initializeShares = false;
     bool installGuestAgent = false;
     bool acceptUnverifiedImage = false;

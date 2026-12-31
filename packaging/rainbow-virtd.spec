@@ -29,11 +29,18 @@ Requires:       python3
 Requires:       python3-libvirt
 Requires:       libvirt-client
 Requires:       (libvirt-daemon-kvm or libvirt-daemon-qemu)
-Recommends:     gtk3
+# The private viewer (mytop-view-compartment) is a GTK 3 program written against GObject Introspection, and the planner's
+# default display is SPICE, so these are needed with weak dependencies off (dnf --setopt=install_weak_deps=False):
+# spice-gtk3 ships the SpiceClientGtk 3.0 typelib and pulls spice-glib for SpiceClientGLib 2.0, which the viewer's
+# SPICE audio (playback, and the opt-in microphone record channel) also goes through.
+Requires:       gtk3
+Requires:       python3-gobject
+Requires:       spice-gtk3
+# Shared folders and the home share are virtiofs; the agent looks for the daemon at /usr/libexec/virtiofsd and refuses a VM
+# that asks for a share without it.
+Requires:       virtiofsd
+# VNC displays are the alternative a person must pick; viewing them needs gtk-vnc2, which is not needed for SPICE.
 Recommends:     gtk-vnc2
-# SPICE displays (the planner's default); VNC viewing works without it.
-Recommends:     spice-gtk3
-Recommends:     python3-gobject
 
 %description vm
 Pulls in the local libvirt QEMU providers and virsh for managing virtual

@@ -231,7 +231,12 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("VIRTIOFS_TRANSLATE_IDS"), virtiofsAvailable, QStringLiteral("virtiofsd ID translation"));
         add(QStringLiteral("VIRTIOFS_READONLY"), virtiofsAvailable, QStringLiteral("virtiofsd read-only"));
         add(QStringLiteral("QEMU_BRIDGE_HELPER"), bridgeHelperAvailable, bridgeHelperAvailable ? QStringLiteral("virbr0 is allowed") : QStringLiteral("qemu-bridge-helper is not installed"));
-        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}}}}};
+        if (!videoNodes.isEmpty()) add(QStringLiteral("VIDEO_DEVICE"), true, QStringLiteral("%1 accessible video nodes").arg(videoNodes.size()));
+        if (!usbNodes.isEmpty()) add(QStringLiteral("USB_DEVICE"), true, QStringLiteral("%1 accessible USB device nodes").arg(usbNodes.size()));
+        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}},
+                                                                                                          {QStringLiteral("videoNodes"), QJsonArray::fromStringList(videoNodes)},
+                                                                                                          {QStringLiteral("usbNodes"), QJsonArray::fromStringList(usbNodes)},
+                                                                                                          {QStringLiteral("cameras"), cameras}}}};
     } else if (words.at(1) == QLatin1String("libvirt-capabilities-system") && systemStatus != QLatin1String("AVAILABLE")) {
         reply = {{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), systemDenied}};
     } else if (words.at(1) == QLatin1String("libvirt-capabilities") || words.at(1) == QLatin1String("libvirt-capabilities-system")) {

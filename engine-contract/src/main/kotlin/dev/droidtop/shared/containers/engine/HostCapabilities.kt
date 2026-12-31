@@ -44,6 +44,10 @@ enum class HostCapability {
     DRI_RENDER_NODE,
     /** A local executable can build NoCloud cidata media. */
     SEED_ISO,
+    VIDEO_DEVICE,
+    USB_DEVICE,
+    PIPEWIRE_SOCKET,
+    VIRTIO_GL,
 }
 
 @Serializable
@@ -69,6 +73,22 @@ data class CapabilityEvidence(
 @Serializable
 data class VirtiofsdFacts(val path: String, val translateIds: Boolean, val readOnly: Boolean)
 
+/**
+ * What the probe observed about one `/dev/videoN` node and whether a VM could be given it. A VM has no libvirt route for a
+ * video node, only for a USB device, so a camera is offered to a VM when its node is read from sysfs as belonging to one USB
+ * device the service can open. [usbNode] is that device, or null when the camera is not USB (built-in MIPI, PCI, virtual) or the
+ * USB device is not one the service may open; [reason] then says which. [alsoCarries] names the other functions of the same
+ * USB device (such as audio or a button), because the guest receives the whole device, not only its video.
+ */
+@Serializable
+data class CameraRoute(
+    val videoNode: String,
+    val usbNode: String? = null,
+    val product: String? = null,
+    val alsoCarries: List<String> = emptyList(),
+    val reason: String? = null,
+)
+
 /** A point-in-time probe. It reports facilities only; it does not grant a workload any guarantee. */
 @Serializable
 data class HostCapabilityReport(
@@ -77,6 +97,10 @@ data class HostCapabilityReport(
     val bridges: List<String> = emptyList(),
     /** The trusted `virtiofsd` the probe verified, or null when none was. Never filled from a spec. */
     val virtiofsd: VirtiofsdFacts? = null,
+    val videoNodes: List<String> = emptyList(),
+    val usbNodes: List<String> = emptyList(),
+    /** One entry per node in [videoNodes], saying which USB device (if any) it belongs to. */
+    val cameras: List<CameraRoute> = emptyList(),
 ) {
     fun status(capability: HostCapability): CapabilityStatus =
         evidence.firstOrNull { it.capability == capability }?.status ?: CapabilityStatus.UNKNOWN

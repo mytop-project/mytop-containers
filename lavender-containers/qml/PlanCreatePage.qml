@@ -30,6 +30,18 @@ Rectangle {
     readonly property var osProviders: manager.planProviders().filter(p => p.workloads.includes("operating-system"))
     readonly property bool linuxVm: isVm && (requirement("os") || {}).value === "linux"
     readonly property bool seedAvailable: ((manager.capabilities.host || {}).SEED_ISO || {}).status === "AVAILABLE"
+    /// A camera or USB device is attached only when asked for and chosen here from the nodes the service listed just now.
+    readonly property var askedDevices: (requirement("devices") || {}).value || []
+    readonly property bool asksCamera: askedDevices.indexOf("camera") >= 0
+    readonly property bool asksUsb: askedDevices.indexOf("usb") >= 0
+    readonly property var videoNodes: manager.capabilities.videoNodes || []
+    readonly property var usbNodes: manager.capabilities.usbNodes || []
+    /// A virtual machine can be given a camera only as the USB device the service mapped its video node to; the others are
+    /// listed with the service's reason and cannot be chosen, so nothing is offered that creation would then refuse.
+    readonly property var cameraRoutes: manager.capabilities.cameraRoutes || []
+    readonly property var cameraNodes: isVm ? cameraRoutes.filter(r => r.usbNode).map(r => r.videoNode) : videoNodes
+    readonly property var unusableCameras: isVm ? cameraRoutes.filter(r => !r.usbNode) : []
+    function cameraRoute(node) { return cameraRoutes.find(r => r.videoNode === node) || {} }
     readonly property bool wholeOs: (requirement("workload") || {}).value === "operating-system"
     readonly property bool displayConflict: wholeOs && (requirement("display") || {}).value === "app-window"
         && osProviders.length > 0 && !osProviders.some(p => p.display.includes("app-window"))
@@ -129,7 +141,10 @@ Rectangle {
     function create() {
         const folders = foldersArea.text.split("\n").map(l => l.trim()).filter(l => l.length > 0)
             .map(p => ({ path: p, readOnly: (requirement("files") || {}).value !== "chosen-write" }))
+        // Only the video node is sent: the service's own probe, not this page, says which USB device it belongs to.
         createError = manager.createFromPlan(request, { name: nameField.text, image: imageField.text, installer: installerField.text, folders: folders,
+            videoNode: asksCamera && cameraChoice.currentIndex > 0 ? cameraChoice.currentText : "",
+            usbNode: asksUsb && usbChoice.currentIndex > 0 ? usbChoice.currentText : "",
             initializeShares: initializeShares.visible && initializeShares.checked,
             installGuestAgent: installAgent.visible && installAgent.checked, acceptUnverifiedImage: acceptImage.visible && acceptImage.checked })
         if (createError.length === 0) closed()
@@ -645,6 +660,45 @@ Rectangle {
                         visible: flow.linuxVm && flow.seedAvailable
                         text: "Install and start the QEMU guest agent inside Linux. This lets the host manage the guest and may download packages."
                         onVisibleChanged: if (!visible) checked = false
+                    }
+                    // Hardware is never attached by default: each asked-for device is chosen from what this computer lists now.
+                    Label { visible: flow.asksCamera; color: LavenderPalette.textPrimary; text: "Camera to share" }
+                    ComboBox {
+                        id: cameraChoice
+                        objectName: "planCameraChoice"
+                        visible: flow.asksCamera
+                        Layout.fillWidth: true
+                        model: ["Choose a camera"].concat(flow.cameraNodes)
+                    }
+                    // What choosing a camera for a virtual machine really hands over, said before Create, never after.
+                    Label {
+                        objectName: "cameraVmNote"
+                        visible: flow.asksCamera && flow.isVm
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: LavenderPalette.textPrimary
+                        readonly property var route: cameraChoice.currentIndex > 0 ? flow.cameraRoute(cameraChoice.currentText) : ({})
+                        text: "A virtual machine gets the camera as its whole USB device. This computer cannot use it while the VM runs."
+                              + (route.usbNode ? " " + (route.product || route.videoNode) + " is USB device " + route.usbNode
+                                                 + ((route.alsoCarries || []).length > 0 ? ", and the guest also gets what else it carries: " + route.alsoCarries.join("; ") + "." : ".") : "")
+                              + (flow.cameraNodes.length === 0 ? " No USB camera is available to give to a virtual machine." : "")
+                              + flow.unusableCameras.map(r => " " + r.reason).join("")
+                    }
+                    Label { visible: flow.asksUsb; color: LavenderPalette.textPrimary; text: "USB device to share" }
+                    ComboBox {
+                        id: usbChoice
+                        objectName: "planUsbChoice"
+                        visible: flow.asksUsb
+                        Layout.fillWidth: true
+                        model: ["Choose a USB device"].concat(flow.usbNodes)
+                    }
+                    Label {
+                        objectName: "deviceChoiceNote"
+                        visible: flow.asksCamera || flow.asksUsb
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: LavenderPalette.textMuted
+                        text: "The list is what this account can open right now. If a device is unplugged or renumbered before Create, creation is refused and you choose again."
                     }
                     // Whole home for a virtual machine: said plainly in the review, with what the guest still has to do.
                     Label {

@@ -17,6 +17,7 @@ import dev.droidtop.shared.containers.engine.VmHomeAccess
 import dev.droidtop.shared.containers.engine.VmNetwork
 import dev.droidtop.shared.containers.engine.VmProvisioning
 import dev.droidtop.shared.containers.engine.VmSpec
+import dev.droidtop.shared.containers.engine.VmUsbCamera
 import dev.droidtop.shared.containers.engine.VmVideo
 
 /** A minimal XML tree so every attribute and text value goes through one escaper. */
@@ -221,7 +222,21 @@ internal fun renderDomainXml(spec: VmSpec, toolchain: QemuToolchain = SystemQemu
     if (spec.spiceAudio || spec.pipewireRuntimeDir != null) {
         devices += if (spec.spiceAudio) node("audio", "id" to "1", "type" to "spice")
         else node("audio", "id" to "1", "type" to "pipewire", "runtimeDir" to requireNotNull(spec.pipewireRuntimeDir))
-        devices += node("sound", "model" to if (x86) "ich9" else "usb", children = listOf(node("audio", "id" to "1")))
+        // libvirt gives an HDA controller a duplex codec when none is named, which can record. Name the output-only codec
+        // so playback never carries a microphone the person did not choose; the usb-audio model on other machines plays only.
+        // With SPICE sound a duplex codec lets the guest open the SPICE record channel; the host microphone is reached only
+        // if a viewer then accepts that channel, which the viewer does only when the broker started it with the grant.
+        val codec = if (x86) listOf(node("codec", "type" to if (spec.microphone) "duplex" else "output")) else emptyList()
+        devices += node("sound", "model" to if (x86) "ich9" else "usb", children = codec + node("audio", "id" to "1"))
+    }
+    // Each USB device is one the person chose, directly or as the device behind a chosen camera; libvirt addresses it by the
+    // bus and device numbers in its node path. The spec guarantees no device is listed twice.
+    for (usbNode in spec.usbDevices + spec.cameras.map { it.usbNode }) {
+        val (bus, device) = usbNode.removePrefix("/dev/bus/usb/").split('/').map(String::toInt)
+        devices += node(
+            "hostdev", "mode" to "subsystem", "type" to "usb", "managed" to "no",
+            children = listOf(node("source", children = listOf(node("address", "bus" to bus.toString(), "device" to device.toString())))),
+        )
     }
     devices += node("rng", "model" to "virtio", children = listOf(node("backend", "model" to "random", text = "/dev/urandom")))
     devices += node("memballoon", "model" to "virtio")
@@ -296,6 +311,15 @@ internal fun requiredHostCapabilities(spec: VmSpec): Set<HostCapability> = build
     if (spec.firmware != VmFirmware.BIOS) add(HostCapability.OVMF_UEFI)
     if (spec.firmware == VmFirmware.UEFI_SECURE_BOOT) add(HostCapability.OVMF_SECURE_BOOT)
     if (spec.tpm) add(HostCapability.SWTPM)
+    if (spec.video == VmVideo.VIRTIO_3D) {
+        add(HostCapability.DRI_RENDER_NODE)
+        add(HostCapability.VIRTIO_GL)
+    }
+    if (spec.usbDevices.isNotEmpty() || spec.cameras.isNotEmpty()) add(HostCapability.USB_DEVICE)
+    if (spec.cameras.isNotEmpty()) add(HostCapability.VIDEO_DEVICE)
+    // Direct PipeWire sound with a microphone reads this desktop's PipeWire; the probe must have seen that socket. SPICE
+    // sound records through the viewer instead, so it needs the SPICE display (below) and no PipeWire socket.
+    if (spec.microphone && spec.pipewireRuntimeDir != null) add(HostCapability.PIPEWIRE_SOCKET)
     if (usesHostFolders(spec)) add(HostCapability.VIRTIOFS)
     if (spec.connection == LibvirtConnection.SYSTEM && usesHostFolders(spec)) {
         add(HostCapability.VIRTIOFS_TRANSLATE_IDS)
@@ -326,9 +350,45 @@ internal fun unmetHostRequirements(spec: VmSpec, report: HostCapabilityReport, g
         val acceptable = evidence?.status == CapabilityStatus.AVAILABLE ||
             (capability == HostCapability.LIBVIRT_SESSION && evidence?.status == CapabilityStatus.UNKNOWN)
         if (acceptable) null else "$capability: ${evidence?.detail ?: "not probed"}"
-    } + listOfNotNull(
+    } + spec.usbDevices.filter { it !in report.usbNodes }.map { "USB device is not among the devices this computer lets the service use right now (unplugged, renumbered or not permitted): $it" } +
+    spec.cameras.mapNotNull { cameraProblem(it, report) } +
+    listOfNotNull(
         spec.bridge?.takeIf { spec.connection == LibvirtConnection.SESSION && !bridgeAllowed(it, report.bridges) }?.let { "Bridge $it is not allowed by QEMU's bridge helper policy (allowed: ${report.bridges.joinToString().ifEmpty { "none" }})" },
     )
+
+/**
+ * Why a chosen camera cannot be attached now, judged against a fresh probe: the video node must still be listed, still map to a
+ * USB device, that device must still be the one chosen, and it must still be one the service can open. Null means attachable.
+ */
+internal fun cameraProblem(camera: VmUsbCamera, report: HostCapabilityReport): String? {
+    val route = report.cameras.firstOrNull { it.videoNode == camera.videoNode && camera.videoNode in report.videoNodes }
+        ?: return "Camera is no longer accessible: ${camera.videoNode}"
+    val now = route.usbNode ?: return "${route.reason ?: "${camera.videoNode} is not a USB camera."} Nothing is attached."
+    if (now != camera.usbNode)
+        return "Camera ${camera.videoNode} now belongs to USB device $now, not ${camera.usbNode} that was chosen; choose it again."
+    return if (now in report.usbNodes) null else "The USB device of ${camera.videoNode} ($now) is not one this computer lets the service use right now"
+}
+
+/** What the person must be told about the devices [spec] hands to the guest, said at creation and never left implicit. */
+internal fun deviceNotes(spec: VmSpec, report: HostCapabilityReport): List<String> = buildList {
+    if (spec.microphone && spec.spiceAudio) {
+        add(
+            "The microphone reaches the guest through the SPICE record channel. It records from this computer's microphone only " +
+                "while the VM viewer is open, and the viewer says so in its title. With no viewer the guest hears silence.",
+        )
+    } else if (spec.microphone) {
+        add("The guest can record from this desktop's microphone through PipeWire while the VM runs.")
+    }
+    for (camera in spec.cameras) {
+        val route = report.cameras.firstOrNull { it.videoNode == camera.videoNode }
+        val name = route?.product?.let { "$it (${camera.videoNode})" } ?: camera.videoNode
+        val extra = route?.alsoCarries.orEmpty()
+        add(
+            "Camera $name is passed to the guest as its whole USB device ${camera.usbNode}. This computer cannot use it while the VM " +
+                "runs" + if (extra.isEmpty()) "." else ", and the guest also gets what else it carries: ${extra.joinToString("; ")}.",
+        )
+    }
+}
 
 /** `qemu-img create` arguments for each disk that does not exist yet. */
 internal fun diskCreationCommands(spec: VmSpec, toolchain: QemuToolchain = SystemQemuToolchain): List<List<String>> =

@@ -99,6 +99,24 @@ def select_graphics(xml_text):
     return viewable[0]
 
 
+def spice_microphone(xml_text):
+    """True only when the guest has a duplex sound codec wired to SPICE audio, so it can open the SPICE record channel.
+
+    This is read from the domain itself, never from the viewer, so the person's choice made at creation (the duplex codec
+    exists only when the microphone was selected) is the single source of the grant.
+    """
+    devices = ElementTree.fromstring(xml_text).find("./devices")
+    if devices is None:
+        return False
+    spice_ids = {entry.get("id") for entry in devices.findall("audio") if entry.get("type") == "spice"}
+    for sound in devices.findall("sound"):
+        if not any(codec.get("type") == "duplex" for codec in sound.findall("codec")):
+            continue
+        if any(audio.get("id") in spice_ids for audio in sound.findall("audio")):
+            return True
+    return False
+
+
 def confirm_domain(domain, instance):
     if domain.UUIDString() != instance or not domain.isActive() or domain.ID() <= 0:
         raise RuntimeError("libvirt did not confirm the selected active VM")
@@ -125,12 +143,14 @@ class SpiceBroker:
     grant re-checks the same execution lease, VM UUID and graphics index chosen at start.
     """
 
-    def __init__(self, domain, instance, index, selection, limit=MAX_SPICE_CHANNELS):
+    def __init__(self, domain, instance, index, selection, limit=MAX_SPICE_CHANNELS, microphone=False):
         self.domain = domain
         self.instance = instance
         self.index = index
         self.selection = selection
         self.limit = limit
+        # What the viewer was started with. A grant is refused if the VM no longer agrees.
+        self.microphone = microphone
         self.granted = 0
 
     def grant(self):
@@ -138,8 +158,11 @@ class SpiceBroker:
             raise RuntimeError("the SPICE viewer asked for too many channel connections")
         verify_lease(*self.selection)
         confirm_domain(self.domain, self.instance)
-        if select_graphics(self.domain.XMLDesc(0)) != (self.index, "spice"):
+        xml = self.domain.XMLDesc(0)
+        if select_graphics(xml) != (self.index, "spice"):
             raise RuntimeError("the selected VM display changed")
+        if spice_microphone(xml) != self.microphone:
+            raise RuntimeError("the VM's microphone setting changed")
         channel = open_graphics_socket(self.domain, self.index, self.selection)
         self.granted += 1
         return channel
@@ -278,8 +301,14 @@ def view_spice(args, domain, index, selection):
     parent_end, viewer_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     with parent_end, viewer_end:
         control_fd = viewer_end.fileno()
-        broker = SpiceBroker(domain, args.instance, index, selection)
-        viewer = start_viewer(args.compartment, ["--spice-control-fd", str(control_fd)], inherit=[control_fd])
+        # The record channel is offered only to a VM created with the microphone selected (a duplex codec on SPICE audio).
+        microphone = spice_microphone(domain.XMLDesc(0))
+        broker = SpiceBroker(domain, args.instance, index, selection, microphone=microphone)
+        viewer = start_viewer(
+            args.compartment,
+            ["--spice-control-fd", str(control_fd)] + (["--microphone"] if microphone else []),
+            inherit=[control_fd],
+        )
         viewer_end.close()
         try:
             return supervise_spice(viewer, parent_end, broker, selection)

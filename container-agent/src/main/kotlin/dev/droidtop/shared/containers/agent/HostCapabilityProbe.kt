@@ -1,5 +1,6 @@
 package dev.droidtop.shared.containers.agent
 
+import dev.droidtop.shared.containers.engine.CameraRoute
 import dev.droidtop.shared.containers.engine.CapabilityEvidence
 import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.EvidenceBasis
@@ -32,6 +33,8 @@ internal interface HostView {
     fun trustedExecutable(path: String): Boolean = false
     /** The `--help` text of the executable at [path], bounded in time and size, or null if it did not answer cleanly. */
     fun helpText(path: String): String? = null
+    /** [path] with every symlink resolved, or null when it cannot be (or a fake host does not model links). */
+    fun realPath(path: String): String? = null
 }
 
 internal object RealHost : HostView {
@@ -69,6 +72,60 @@ internal object RealHost : HostView {
     } catch (_: IOException) {
         null
     }
+    override fun realPath(path: String): String? = try {
+        Path.of(path).toRealPath().toString()
+    } catch (_: IOException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
+private val USB_DEVICE_DIR_FILES = listOf("busnum", "devnum")
+
+/** What an interface class code of a USB device says its function is, for the person told the guest gets all of them. */
+private fun usbFunctionName(classCode: String): String? = when (classCode.trim().lowercase()) {
+    "0e" -> null
+    "01" -> "audio, such as a microphone"
+    "03" -> "input, such as buttons"
+    "08" -> "storage"
+    "ff" -> "a vendor-specific function"
+    "" -> "a function the probe could not read"
+    else -> "another function (USB class ${classCode.trim().lowercase()})"
+}
+
+/**
+ * Maps each probed video node to the one USB device sysfs says carries it. `/sys/class/video4linux/videoN/device` is the
+ * USB interface; its ancestor with `busnum` and `devnum` is the device, and `/dev/bus/usb/BBB/DDD` is built from those two
+ * numbers. A node that does not resolve that way is reported with a reason and no USB node, so a camera that is not USB
+ * is never given a USB route it does not have. The USB node must also be one the service can open ([usb]).
+ */
+internal fun cameraRoutes(host: HostView, videos: List<String>, usb: List<String>): List<CameraRoute> = videos.map { node ->
+    val name = node.substringAfterLast('/')
+    fun none(reason: String) = CameraRoute(node, reason = reason)
+    val link = host.realPath("/sys/class/video4linux/$name/device")
+        ?: return@map none("This computer does not say which device $node belongs to, so it cannot be given to a virtual machine.")
+    var dir: String? = link
+    var depth = 0
+    while (dir != null && dir.startsWith("/sys/") && depth++ < 8 && !USB_DEVICE_DIR_FILES.all { host.exists("$dir/$it") }) {
+        dir = dir.substringBeforeLast('/', "").takeIf { it.isNotEmpty() }
+    }
+    if (dir == null || !dir.startsWith("/sys/") || !USB_DEVICE_DIR_FILES.all { host.exists("$dir/$it") })
+        return@map none("$node is not a USB camera (built-in, PCI or virtual), and a virtual machine can be given a USB device only.")
+    val bus = host.readText("$dir/busnum")?.trim()?.toIntOrNull()
+    val device = host.readText("$dir/devnum")?.trim()?.toIntOrNull()
+    if (bus == null || device == null || bus !in 0..999 || device !in 0..999)
+        return@map none("The USB bus position of $node could not be read.")
+    val usbNode = "/dev/bus/usb/%03d/%03d".format(bus, device)
+    if (usbNode !in usb)
+        return@map none("The USB device of $node ($usbNode) is not one this computer lets the service use.")
+    val deviceName = dir.substringAfterLast('/')
+    val carries = host.list(dir)
+        .filter { Regex("${Regex.escape(deviceName)}:[0-9]+\\.[0-9]+").matches(it.substringAfterLast('/')) }
+        .mapNotNull { usbFunctionName(host.readText("$it/bInterfaceClass").orEmpty()) }
+        .distinct()
+    val product = host.readText("$dir/product")?.trim()?.takeIf { it.isNotEmpty() && it.length <= 128 && it.none(Char::isISOControl) }
+    CameraRoute(node, usbNode, product, carries)
 }
 
 private val QEMU_MODULE_DIRS = listOf("/usr/lib64/qemu-kvm", "/usr/lib/qemu", "/usr/lib64/qemu", "/usr/lib/x86_64-linux-gnu/qemu")
@@ -81,8 +138,17 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
     val firmware = firmwareFacts(host)
     val bridges = allowedBridges(host)
     val daemon = probeVirtiofsd(host)
+    val videos = host.list("/dev").filter { Regex("/dev/video[0-9]+").matches(it) && host.accessible(it, true) }.take(64)
+    val usb = host.list("/dev/bus/usb").filter { Regex("/dev/bus/usb/[0-9]{3}").matches(it) }
+        .flatMap(host::list).filter { Regex("/dev/bus/usb/[0-9]{3}/[0-9]{3}").matches(it) && host.accessible(it, true) }.take(128)
+    val pipewire = host.env("XDG_RUNTIME_DIR")?.let { host.accessible("$it/pipewire-0", true) } == true
+    fun observed(cap: HostCapability, available: Boolean, detail: String) = evidence(cap,
+        if (available) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, detail)
     return HostCapabilityReport(
         bridges = bridges.names,
+        videoNodes = videos,
+        usbNodes = usb,
+        cameras = cameraRoutes(host, videos, usb),
         virtiofsd = daemon.facts,
         evidence = listOf(
             probeKvm(host),
@@ -105,6 +171,10 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
             probeNvidiaCdi(host),
             probeNvidiaNodes(host),
             probeRenderNode(host),
+            observed(HostCapability.VIDEO_DEVICE, videos.isNotEmpty(), "${videos.size} accessible video nodes"),
+            observed(HostCapability.USB_DEVICE, usb.isNotEmpty(), "${usb.size} accessible USB device nodes"),
+            observed(HostCapability.PIPEWIRE_SOCKET, pipewire, if (pipewire) "PipeWire socket accessible" else "No accessible PipeWire socket"),
+            probeModule(host, HostCapability.VIRTIO_GL, "hw-display-virtio-gpu-gl.so", "virtio GPU OpenGL module"),
             SEED_ISO_TOOLS.firstOrNull(host::trustedExecutable)?.let {
                 evidence(HostCapability.SEED_ISO, CapabilityStatus.AVAILABLE, EvidenceBasis.OBSERVED, "Found $it")
             } ?: evidence(HostCapability.SEED_ISO, CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, "Install xorriso to create NoCloud media"),

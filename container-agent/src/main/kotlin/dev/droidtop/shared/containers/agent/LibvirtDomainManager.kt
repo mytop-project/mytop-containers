@@ -256,6 +256,7 @@ internal class VmProvisioner(
         return when (val result = manager.define(xml)) {
             is DomainResult.Done -> VmDefineReply.Defined(result.uuid, created, homeGuestNotes(spec) + initializationNotes(spec) + systemShareNotes(spec, sharing) +
                 listOfNotNull("SPICE sound plays on this computer while a SPICE viewer is connected.".takeIf { spec.spiceAudio }) +
+                deviceNotes(spec, host) +
                 listOfNotNull("Guest disk changes are discarded at power off. Writes to shared host folders persist.".takeIf { spec.discardDiskChanges }) +
                 systemImageNotes(spec, homeDir()))
             is DomainResult.Failed -> {

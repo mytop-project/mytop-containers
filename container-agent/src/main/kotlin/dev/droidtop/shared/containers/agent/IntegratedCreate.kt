@@ -2,7 +2,10 @@ package dev.droidtop.shared.containers.agent
 
 import dev.droidtop.shared.containers.engine.Compartment
 import dev.droidtop.shared.containers.engine.CompartmentBackend
+import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
+import dev.droidtop.shared.containers.engine.HostCapability
+import dev.droidtop.shared.containers.engine.HostCapabilityReport
 import dev.droidtop.shared.containers.engine.HomeSharing
 import dev.droidtop.shared.containers.engine.ImagePull
 import dev.droidtop.shared.containers.engine.IntegratedGpu
@@ -143,14 +146,35 @@ internal fun integratedHostRequirements(
                 add("Image ${spec.image}: ${trust.detail}. Set acceptUnverifiedImage to fetch it anyway, or pull a signed image first.")
             }
         }
-        fun need(capability: dev.droidtop.shared.containers.engine.HostCapability) {
-            val e = report.evidence.firstOrNull { it.capability == capability }
-            if (e?.status != dev.droidtop.shared.containers.engine.CapabilityStatus.AVAILABLE) add("$capability: ${e?.detail ?: "not probed"}")
+        addAll(integratedDeviceProblems(report, spec))
+    }
+}
+
+private val VIDEO_NODE = Regex("/dev/video[0-9]+")
+private val USB_NODE = Regex("/dev/bus/usb/[0-9]{3}/[0-9]{3}")
+
+/**
+ * What stops the devices [spec] names from being attached now, judged against a fresh probe. A camera or USB node must be
+ * one the probe saw open for the service user; a stale or never-granted node is refused, never dropped. Sound and
+ * graphics need their own evidence. Creates nothing, so validation and creation share it.
+ */
+internal fun integratedDeviceProblems(report: HostCapabilityReport, spec: IntegratedSpec): List<String> = buildList {
+    fun need(capability: HostCapability) {
+        val e = report.evidence.firstOrNull { it.capability == capability }
+        if (e?.status != CapabilityStatus.AVAILABLE) add("$capability: ${e?.detail ?: "not probed"}")
+    }
+    for (path in spec.devices) {
+        when {
+            VIDEO_NODE.matches(path) -> if (path !in report.videoNodes) add("Video device no longer accessible: $path")
+            USB_NODE.matches(path) -> if (path !in report.usbNodes) add("USB device no longer accessible: $path")
+            // Nodes that look like a camera or USB device but are not the exact observed forms are never passed through.
+            path.startsWith("/dev/video") || path.startsWith("/dev/bus/usb") -> add("Device is not an observed camera or USB node: $path")
         }
-        if (spec.gpu == IntegratedGpu.DRI || spec.gpu == IntegratedGpu.DRI_AND_NVIDIA_CDI) need(dev.droidtop.shared.containers.engine.HostCapability.DRI_RENDER_NODE)
-        if (spec.gpu == IntegratedGpu.NVIDIA_CDI || spec.gpu == IntegratedGpu.DRI_AND_NVIDIA_CDI) {
-            need(dev.droidtop.shared.containers.engine.HostCapability.NVIDIA_CDI)
-            need(dev.droidtop.shared.containers.engine.HostCapability.NVIDIA_DEVICE_NODES)
-        }
+    }
+    if (spec.audio) need(HostCapability.PIPEWIRE_SOCKET)
+    if (spec.gpu == IntegratedGpu.DRI || spec.gpu == IntegratedGpu.DRI_AND_NVIDIA_CDI) need(HostCapability.DRI_RENDER_NODE)
+    if (spec.gpu == IntegratedGpu.NVIDIA_CDI || spec.gpu == IntegratedGpu.DRI_AND_NVIDIA_CDI) {
+        need(HostCapability.NVIDIA_CDI)
+        need(HostCapability.NVIDIA_DEVICE_NODES)
     }
 }

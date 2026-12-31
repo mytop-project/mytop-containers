@@ -68,5 +68,9 @@ internal fun unmetGuestRequirements(
         problems += "${spec.arch.libvirtName}: libvirt reports no UEFI firmware for it" +
             if (descriptors != null) " (the host lists firmware descriptors, which libvirt did not use)" else ""
     }
+    // USB passthrough is checked only against an answer libvirt gave; no answer says nothing, and the host probe decides the rest.
+    if ((spec.usbDevices.isNotEmpty() || spec.cameras.isNotEmpty()) && guest.domainCapabilitiesKnown && "usb" !in guest.hostdevSubsystems) {
+        problems += "${spec.arch.libvirtName}: libvirt does not offer USB host devices on this connection"
+    }
     return problems
 }
