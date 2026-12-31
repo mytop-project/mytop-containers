@@ -35,7 +35,7 @@ Requires:       (qt6-qtdeclarative >= 6.12 with qt6-qtdeclarative < 6.13)
 Requires:       qt6-qtsvg
 Requires:       kf6-kcmutils
 # mytop-ui's Qt side (com.oniimediaworks.rainbow.ui, tracker #1034): check boxes, combo boxes, tone colours, measures.
-Requires:       (rainbow-ui >= 0.7.2 with rainbow-ui < 0.8)
+Requires:       (rainbow-ui >= 0.7.3 with rainbow-ui < 0.8)
 
 %description
 The Rainbow Environment Manager: the native manager window, panel applet, Settings module and Qt client for managing workloads

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install mytop-ui's Qt side (the QML module com.oniimediaworks.rainbow.ui, tracker #1034) into /usr for the CI jobs that
-# build or run the manager's QML. The manager's package requires a range (rainbow-ui >= 0.7.2, < 0.8); CI tests against the
+# build or run the manager's QML. The manager's package requires a range (rainbow-ui >= 0.7.3, < 0.8); CI tests against the
 # lowest version in it, named in ci/rainbow-ui.ref, so a newer release in the range can only add. Fedora with Qt 6.6 or
 # newer and KF6 Kirigami; run as root (the job containers are).
 set -euo pipefail
