@@ -77,7 +77,7 @@ QVariantList ContainersController::planProviders() const
     for (const RainbowPlan::ProviderDescriptor &p : contract.providers())
         list.append(QVariantMap{{QStringLiteral("id"), p.id}, {QStringLiteral("name"), p.name}, {QStringLiteral("family"), p.family},
                                 {QStringLiteral("isolation"), p.isolation}, {QStringLiteral("isolationLabel"), contract.isolationLabel(p.isolation)},
-                                {QStringLiteral("os"), p.os}});
+                                {QStringLiteral("os"), p.os}, {QStringLiteral("workloads"), p.workloads}, {QStringLiteral("display"), p.display}});
     return list;
 }
 
@@ -177,7 +177,7 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     if (nameTaken(r.name)) return QStringLiteral("An environment called %1 already exists.").arg(r.name);
     const QString op = made.value(QStringLiteral("op")).toString();
     const QString spec = QString::fromUtf8(QJsonDocument(made.value(QStringLiteral("spec")).toObject()).toJson(QJsonDocument::Compact));
-    if (op == QLatin1String("distrobox-create")) createDistrobox(r.name, made.value(QStringLiteral("image")).toString());
+    if (op == QLatin1String("distrobox-create")) createDistrobox(r.name, made.value(QStringLiteral("image")).toString(), input.value(QStringLiteral("acceptUnverifiedImage")).toBool());
     else if (op == QLatin1String("vm")) createVm(r.name, spec);
     else createContainer(r.name, spec);
     return QString();
@@ -306,6 +306,35 @@ void ContainersController::setApplicationDirs(const QStringList &dirs)
         m_applicationDirs = dirs;
         Q_EMIT applicationDirsChanged();
     }
+}
+
+void ContainersController::boxAction(const QString &id, const QString &instance, const QString &operation, const QString &file)
+{
+    const auto item = m_model.workload(id);
+    const bool needsFile = operation == "export-app" || operation == "unexport-app";
+    static const QRegularExpression path(QStringLiteral(R"(^/[A-Za-z0-9_./-]+\.desktop\z)"));
+    if (instance.isEmpty() || item.value("instanceId").toString() != instance || item.value("kind").toString() != "INTEGRATED_CONTAINER"
+        || (needsFile ? !path.match(file).hasMatch() : !file.isEmpty() || (operation != "upgrade" && operation != "list-apps" && operation != "check"))) {
+        Q_EMIT boxResult(id, instance, operation, QStringLiteral("Check the selected box and enter an absolute .desktop file path from inside it."), {});
+        return;
+    }
+    QString command = QStringLiteral("compartment-distrobox %1 %2 %3").arg(id, instance, operation);
+    if (needsFile) command += QLatin1Char(' ') + file;
+    m_client.request(command, [this, id, instance, operation](const QJsonObject &reply, const QString &error) {
+        if (m_model.workload(id).value("instanceId").toString() != instance) return;
+        const auto type = reply.value("type").toString();
+        QString failure = error;
+        if (error.isEmpty() && type == "command" && operation == "upgrade") {
+            const auto args = reply.value("argv").toArray();
+            if (args.size() == 3 && args.at(1).toString() == "upgrade" && args.first().toString().endsWith("/distrobox")) {
+                launchInTerminal(m_model.workload(id).value("name").toString(), {args.first().toString(), operation, args.last().toString()});
+            } else failure = QStringLiteral("Invalid upgrade command.");
+        } else if (error.isEmpty() && !(type == "apps" && operation == "list-apps" && reply.value("apps").isArray())
+                   && !(type == "completed" && reply.value("operation").toString() == operation && operation != "upgrade" && operation != "list-apps")) {
+            failure = reply.value("reason").toString(QStringLiteral("The service did not confirm this Distrobox action."));
+        }
+        Q_EMIT boxResult(id, instance, operation, failure, reply.value("apps").toArray().toVariantList());
+    }, 70000);
 }
 
 void ContainersController::openTerminal(const QString &id)
@@ -1280,7 +1309,7 @@ void ContainersController::createContainer(const QString &name, const QString &s
     });
 }
 
-void ContainersController::createDistrobox(const QString &name, const QString &image)
+void ContainersController::createDistrobox(const QString &name, const QString &image, bool acceptUnverified)
 {
     if (m_creating) {
         return;
@@ -1303,7 +1332,9 @@ void ContainersController::createDistrobox(const QString &name, const QString &i
         return;
     }
     file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    file.write(QJsonDocument(QJsonObject{{QStringLiteral("name"), name}, {QStringLiteral("image"), image.trimmed()}}).toJson(QJsonDocument::Compact));
+    QJsonObject spec{{QStringLiteral("name"), name}, {QStringLiteral("image"), image.trimmed()}};
+    if (acceptUnverified) spec.insert(QStringLiteral("acceptUnverifiedImage"), true);
+    file.write(QJsonDocument(spec).toJson(QJsonDocument::Compact));
     file.close();
 
     m_creating = true;

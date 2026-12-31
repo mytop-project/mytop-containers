@@ -41,7 +41,7 @@ Rectangle {
         { key: "network", title: "Network" },
         { key: "storage", title: "Storage and folders" },
         { key: "review", title: "Review" }
-    ]
+    ].filter(step => !viaDistrobox || !["resources", "network", "storage"].includes(step.key))
     /// What the person wants to run. Each recommends a kind and sets the defaults that fit; the kind can still be chosen
     /// directly below, and everything stays editable in the later steps.
     readonly property var intents: [
@@ -145,13 +145,13 @@ Rectangle {
         submittedName = spec.name
         mode = "progress"
         if (isVm) manager.createVm(spec.name, JSON.stringify(spec))
-        else if (viaDistrobox) manager.createDistrobox(spec.name, spec.image)
+        else if (viaDistrobox) manager.createDistrobox(spec.name, spec.image, acceptBoxImage.checked)
         else manager.createContainer(spec.name, JSON.stringify(spec))
     }
 
     function reachLine() {
         if (!engine) return ""
-        if (viaDistrobox && !isVm) return "Can reach: your home folder, this desktop's display and sound, and the network, as Distrobox sets it up. Distrobox uses only the name and image chosen here."
+        if (viaDistrobox && !isVm) return "Can reach: your home folder, this desktop's display and sound, and the network, as Distrobox sets it up. Distrobox configures sharing automatically."
         const items = []
         if (isVm) {
             const folders = engine.foldersText.split("\n").map(l => l.trim()).filter(l => l.length > 0)
@@ -176,6 +176,12 @@ Rectangle {
             lines.push(["Network", engine.networkIndex === 1 ? "No network" : "Internet only"])
         } else {
             lines.push(["Starts from", engine.imageText])
+            if (viaDistrobox) {
+                lines.push(["Provider", "Distrobox"])
+                lines.push(["Network", "Same as this computer"])
+                lines.push(["Image signature", acceptBoxImage.checked ? "Unverified image allowed" : "Required"])
+                return lines
+            }
             const hasLimits = engine.memoryText.length > 0 || engine.cpusText.length > 0
             lines.push(["Size", hasLimits ? ((engine.cpusText || "no") + " CPUs, " + (engine.memoryText || "no limit on") + " MiB memory") : "No limit"])
             lines.push(["Network", ["Internet only", "Same as this computer", "No network"][engine.networkIndex]])
@@ -365,6 +371,7 @@ Rectangle {
                             Label { width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textPrimary; text: flow.isVm ? "Which operating system, and from what installer?" : "Which image should it start from?" }
                             TextField {
                                 objectName: "imageField"
+                                onTextChanged: acceptBoxImage.checked = false
                                 width: parent.width
                                 visible: !flow.isVm
                                 placeholderText: "Search the list, or type any image reference"
@@ -394,13 +401,19 @@ Rectangle {
                                 text: "No image matches \u201c" + (flow.engine ? flow.engine.imageText.trim() : "") + "\u201d. It is used as the image address you typed."
                             }
                             LavenderCheckBox {
+                                id: acceptBoxImage
+                                visible: !flow.isVm && flow.viaDistrobox
+                                onVisibleChanged: if (!flow.viaDistrobox) checked = false
+                                text: "Allow this image without a verified signature"
+                            }
+                            LavenderCheckBox {
                                 objectName: "pullToggle"
-                                visible: !flow.isVm
+                                visible: !flow.isVm && !flow.viaDistrobox
                                 text: "Download the image if it is missing"
                                 checked: flow.engine && !flow.isVm ? flow.engine.pullChecked : false
                                 onToggled: if (flow.engine && !flow.isVm) flow.engine.pullChecked = checked
                             }
-                            Label { visible: !flow.isVm; width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; text: "An image that is not signed is refused unless your container policy accepts it; the review step says so before anything is made." }
+                            Label { visible: !flow.isVm; width: parent.width; wrapMode: Text.Wrap; color: LavenderPalette.textMuted; font.pixelSize: LavenderPalette.fontSizeSmall; text: "Only allow an unverified image if you trust its source. Your container policy can still reject it." }
                             Row {
                                 visible: flow.isVm
                                 spacing: LavenderPalette.spacing
@@ -563,7 +576,7 @@ Rectangle {
                                     enabled: !!flow.engine && flow.engine.valid && !flow.manager.creating
                                     onClicked: flow.engine.submitted(flow.engine.spec)
                                 }
-                                Button { objectName: "customize"; text: "Customize"; onClicked: flow.mode = "custom" }
+                                Button { objectName: "customize"; visible: !flow.viaDistrobox; text: "Customize"; onClicked: flow.mode = "custom" }
                             }
                         }
                     }

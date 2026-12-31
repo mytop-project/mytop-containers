@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import threading
 import time
 
@@ -76,6 +77,14 @@ assert "Legacy" in app.list_actions()
 print(app.get_filename(), app.get_commandline(), flush=True)
 assert app.launch([], None)
 assert initial.wait(15), "The installed entry did not request the inventory"
+if "--published" in sys.argv:
+    capture("published-inventory")
+    wizard = subprocess.Popen([app.get_executable(), "--create"])
+    time.sleep(2)
+    assert wizard.poll() is None, "Published manager did not open the creation flow"
+    capture("published-create")
+    wizard.terminate()
+    sys.exit(0)
 capture("01-empty")
 window = xdo("search", "--onlyvisible", "--name", "^Environments$").splitlines()[0]
 pid = xdo("getwindowpid", window)

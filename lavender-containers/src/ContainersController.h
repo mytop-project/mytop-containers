@@ -117,6 +117,7 @@ public:
     QStringList applicationDirs() const { return m_applicationDirs; }
     void setApplicationDirs(const QStringList &dirs);
     /// Open a shell in a running container, in a terminal window of its own.
+    Q_INVOKABLE void boxAction(const QString &id, const QString &instance, const QString &operation, const QString &file);
     Q_INVOKABLE void openTerminal(const QString &id);
     /// Applications `distrobox-export` put in the desktop menu for this container: a list of {name, file}.
     Q_INVOKABLE QVariantList exportedAppsFor(const QString &id) const;
@@ -164,7 +165,7 @@ public:
     Q_INVOKABLE void loadProviders();
     /// Creates a Distrobox box with Distrobox itself through the service (`distrobox-create`, tracker #994 3.4) and enrols it.
     /// It shares the person's home folder, as Distrobox does.
-    Q_INVOKABLE void createDistrobox(const QString &name, const QString &image);
+    Q_INVOKABLE void createDistrobox(const QString &name, const QString &image, bool acceptUnverified = false);
     /// Opens the Environment Manager window with these arguments (`--page`, `--environment`, ...); an open one takes them over.
     Q_INVOKABLE void openManager(const QStringList &arguments);
     /// The manager program to run; empty means `rainbow-environment-manager` from PATH. Settable for tests.
@@ -206,6 +207,7 @@ public:
     Q_INVOKABLE bool validateSpec(const QString &kind, const QString &name, const QString &specJson);
 
 Q_SIGNALS:
+    void boxResult(const QString &id, const QString &instance, const QString &operation, const QString &error, const QVariantList &apps);
     void localImagesChanged();
     void imageCommandChanged();
     void enrollmentChanged();

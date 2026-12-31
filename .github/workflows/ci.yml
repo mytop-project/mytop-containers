@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -305,7 +305,8 @@ jobs:
           python3 -I - > proof/baseline.sha256 <<'PY'
           import re
           x = open("proof/primary.xml").read()
-          want = {"rainbow-environment-tools", "rainbow-virtd"}
+          manager = "rainbow-environment-manager" if "<name>rainbow-environment-manager</name>" in x else "lavender-containers"
+          want = {"rainbow-environment-tools", "rainbow-virtd", manager}
           for m in re.finditer(r'<package type="rpm">(.*?)</package>', x, re.S):
               b = m.group(1)
               n = re.search(r"<name>(.*?)</name>", b).group(1)
@@ -320,7 +321,17 @@ jobs:
           done < proof/baseline.sha256
           sha256sum -c proof/baseline.sha256
           if rpm -q systemd-standalone-tmpfiles; then dnf -y swap systemd-standalone-tmpfiles systemd; fi
-          dnf -y install --setopt=install_weak_deps=False ./rainbow-*.rpm
+          dnf -y install --setopt=install_weak_deps=False ./*.rpm
+          dnf -y install xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon xdotool python3-gobject python3-pillow dejavu-sans-fonts
+          published=$(rpm -qf --qf '%{NAME}' /usr/bin/rainbow-environment-manager)
+          rpm -q "$published" | tee proof/published.txt
+          (
+            export XDG_RUNTIME_DIR="$(mktemp -d)" HOME="$(mktemp -d)"
+            export XDG_DATA_DIRS=/usr/lib/lavender/share:/usr/local/share:/usr/share
+            export QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic LANG=C.UTF-8
+            timeout 60 dbus-run-session -- xvfb-run -a python3 lavender-containers/tests/installed-manager.py --published
+          )
+          rpm -e "$published"
           sha256sum /usr/bin/mytop-containers /usr/share/applications/mytop-containers.desktop > proof/legacy.sha256
           dnf -y install --setopt=install_weak_deps=False ./out/lavender-containers-*.rpm
           # The rename (tracker #1016 step 5): upgrading replaces lavender-containers in one step, keeps every path the old
@@ -337,7 +348,6 @@ jobs:
           grep -qx 'mode=advanced' "$settings"
           rpm -qa | sort > proof/runtime.txt
           sha256sum -c proof/legacy.sha256
-          dnf -y install xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon xdotool python3-gobject python3-pillow dejavu-sans-fonts
       - name: Resolve and drive the installed desktop ID on the Lavender search path
         shell: bash
         run: |

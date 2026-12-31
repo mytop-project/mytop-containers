@@ -23,6 +23,44 @@ Rectangle {
     /// The row as the list holds it, kept current while the page is open.
     property var detail: manager.model.get(workloadId)
     readonly property bool known: !!detail && detail.workloadId !== undefined
+    readonly property string boxInstance: known && detail.kind === "INTEGRATED_CONTAINER" ? detail.instanceId : ""
+    property bool nativeBox: false
+    property string pendingBoxAction: ""
+    property string boxMessage: ""
+    function boxAction(operation, file) {
+        if (!boxInstance || pendingBoxAction) return
+        pendingBoxAction = operation
+        boxMessage = operation === "check" ? "" : "Waiting for Distrobox…"
+        manager.boxAction(workloadId, boxInstance, operation, file || "")
+    }
+    function checkBox() {
+        nativeBox = false
+        pendingBoxAction = ""
+        boxMessage = ""
+        desktopFile.clear()
+        removeLauncher.close()
+        if (boxInstance) boxAction("check")
+    }
+    onBoxInstanceChanged: if (initialized) checkBox()
+    Connections {
+        target: page.manager
+        function onBoxResult(id, instance, operation, error, apps) {
+            if (id !== page.workloadId || instance !== page.boxInstance || operation !== page.pendingBoxAction) return
+            page.pendingBoxAction = ""
+            if (operation === "check") {
+                page.nativeBox = !error
+                page.boxMessage = error ? "Native Distrobox actions unavailable. " + error : ""
+            } else if (error) page.boxMessage = error
+            else if (operation === "list-apps") {
+                applicationsPane.apps = apps
+                page.boxMessage = apps.length ? "Exported applications: " + apps.length : "No exported applications."
+            } else if (operation === "upgrade") page.boxMessage = page.manager.lastResult
+            else {
+                applicationsPane.apps = page.manager.exportedAppsFor(page.workloadId)
+                page.boxMessage = operation === "export-app" ? "Distrobox finished exporting the launcher." : "Distrobox finished removing the launcher."
+            }
+        }
+    }
     readonly property string stateWord: known ? detail.stateLabel : ""
     readonly property bool resourceSupported: known && detail.kind === "ROOTLESS_PODMAN" && (detail.workloadState === "running" || detail.workloadState === "paused")
     readonly property var observation: manager.resourceObservation.id === workloadId && known && manager.resourceObservation.instance === detail.instanceId ? manager.resourceObservation : ({})
@@ -115,6 +153,7 @@ Rectangle {
     }
     Component.onCompleted: {
         page.initialized = true
+        checkBox()
         page.manager.loadIsolation(workloadId)
         loadResources()
         loadVmConfig()
@@ -243,7 +282,8 @@ Rectangle {
                         Button { objectName: "detailStart"; text: "Start"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canStart; onClicked: page.manager.perform(page.workloadId, "start") }
                         Button { objectName: "detailResume"; text: "Resume"; icon.name: "media-playback-start"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canResume; onClicked: page.manager.perform(page.workloadId, "resume") }
                         Button { objectName: "detailDisplay"; text: "Open display"; icon.name: "video-display"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canDisplay; onClicked: page.manager.openViewer(page.workloadId, "display") }
-                        Button { objectName: "detailTerminal"; text: "Terminal"; icon.name: "utilities-terminal"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && page.detail.canTerminal; onClicked: page.manager.openTerminal(page.workloadId) }
+                        Button { objectName: "detailTerminal"; text: "Terminal"; icon.name: "utilities-terminal"; highlighted: page.conciseOverview; font.bold: page.conciseOverview; visible: page.known && (page.detail.canTerminal || (page.nativeBox && page.detail.canStart)); onClicked: page.manager.openTerminal(page.workloadId) }
+                        Button { objectName: "boxUpgrade"; text: "Upgrade in terminal"; visible: page.nativeBox; enabled: !page.pendingBoxAction; onClicked: page.boxAction("upgrade") }
                         Button { objectName: "detailConsole"; text: "Open console"; icon.name: "utilities-terminal"; visible: page.known && page.detail.canConsole; onClicked: page.manager.openViewer(page.workloadId, "console") }
                         Button { objectName: "detailStop"; text: "Stop"; icon.name: "system-shutdown"; visible: page.known && page.detail.canStop; onClicked: page.manager.perform(page.workloadId, "stop") }
                         Button { objectName: "detailPause"; text: "Pause"; icon.name: "media-playback-pause"; visible: page.known && page.detail.canPause; onClicked: page.manager.perform(page.workloadId, "pause") }
@@ -534,13 +574,59 @@ Rectangle {
                 property var apps: isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
                 onVisibleChanged: if (visible) apps = isContainer ? page.manager.exportedAppsFor(page.workloadId) : []
                 Label {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: page.boxMessage
+                    textFormat: Text.PlainText
+                    color: LavenderPalette.textPrimary
+                    wrapMode: Text.Wrap
+                }
+                TextField {
+                    id: desktopFile
+                    objectName: "boxDesktopFile"
+                    Layout.fillWidth: true
+                    visible: page.nativeBox
+                    enabled: !page.pendingBoxAction
+                    placeholderText: "Guest file, e.g. /usr/share/applications/editor.desktop"
+                    Accessible.name: "Desktop file inside the box"
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    visible: page.nativeBox
+                    enabled: !page.pendingBoxAction
+                    spacing: 4
+                    Button { text: "List exports"; onClicked: page.boxAction("list-apps") }
+                    Button { text: "Export"; enabled: !!desktopFile.text; onClicked: page.boxAction("export-app", desktopFile.text) }
+                    Button { text: "Remove launcher…"; enabled: !!desktopFile.text; onClicked: removeLauncher.open() }
+                }
+                Dialog {
+                    id: removeLauncher
+                    modal: true
+                    title: "Remove launcher?"
+                    width: Math.min(page.width, 400)
+                    parent: Overlay.overlay
+                    anchors.centerIn: parent
+                    closePolicy: Popup.CloseOnEscape
+                    onOpened: cancelRemoval.forceActiveFocus()
+                    footer: DialogButtonBox {
+                        Button { id: cancelRemoval; text: "Cancel"; DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+                        Button { text: "Remove launcher"; DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole }
+                    }
+                    onAccepted: page.boxAction("unexport-app", desktopFile.text)
+                    Label {
+                        text: "Remove the desktop menu entry for " + desktopFile.text + " from " + (page.known ? page.detail.name : "") + "? The app stays installed."
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Label {
                     objectName: "applicationsEmpty"
-                    visible: applicationsPane.apps.length === 0
+                    visible: applicationsPane.apps.length === 0 && !page.boxMessage
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: LavenderPalette.textMuted
                     text: applicationsPane.isContainer
-                          ? "No applications from this container are in the desktop menu. Inside it, distrobox-export --app NAME adds one."
+                          ? "No applications from this container were found in the desktop menu."
                           : "A virtual machine has its own desktop; applications are exported from containers."
                 }
                 ListView {

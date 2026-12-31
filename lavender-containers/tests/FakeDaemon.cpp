@@ -164,6 +164,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             }
         }
         reply = {{QStringLiteral("cursor"), m_seq}, {QStringLiteral("reset"), false}, {QStringLiteral("workloads"), m_workloads}, {QStringLiteral("events"), events}};
+    } else if (words.at(1) == "compartment-distrobox" && words.size() == 5 && words.at(3) == IntegratedInstance && words.at(4) == "check") {
+        reply = {{"type", "completed"}, {"operation", "check"}};
     } else if (words.at(1) == QLatin1String("compartment-enter") && enterSupported && words.size() == 4) {
         QJsonObject found;
         for (const QJsonValue &value : std::as_const(m_workloads)) {

@@ -440,6 +440,31 @@ esac
         delete probe;
     }
 
+    void nativeBoxActionsFollowTheSelectedRuntime()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.stopPolling();
+        QQuickWindow window;
+        QQmlEngine engine;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentDetailsPage { workloadId: \"dev\"; section: \"apps\" }",
+                                                        {{"manager", QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QVERIFY(waitFor([&] { return page->property("nativeBox").toBool(); }));
+        QVERIFY(allItems(page, "detailTerminal").first()->isVisible());
+        QVERIFY(allItems(page, "boxUpgrade").first()->isVisible());
+        QVERIFY(allItems(page, "boxDesktopFile").first()->isVisible());
+        QCOMPARE(daemon.requests.join('\n').count("compartment-distrobox dev "), 1);
+        page->setProperty("workloadId", "web");
+        QVERIFY(!page->property("nativeBox").toBool());
+        QVERIFY(!allItems(page, "boxUpgrade").first()->isVisible());
+        delete page;
+    }
+
     void clickingStartAsksTheDaemonAndTheRowFollows()
     {
         FakeDaemon daemon;
@@ -1629,6 +1654,15 @@ esac
         QVERIFY(item(QStringLiteral("directProvider")));
         QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
         QVERIFY(waitFor([&] { auto *q = item(QStringLiteral("questionText")); return q && q->property("text").toString() == QStringLiteral("What are you trying to run or install?"); }));
+        auto *wizard = item(QStringLiteral("planCreatePage"));
+        const QVariantMap incompatible{{"workload", "operating-system"}, {"display", "app-window"}, {"trust", "untrusted"},
+                                       {"os", "linux"}, {"files", "none"}, {"network", "internet"}, {"devices", QVariantList{}}};
+        wizard->setProperty("answers", incompatible);
+        QVERIFY(item("conflictText"));
+        QVERIFY(item("conflictText")->property("text").toString().contains("individual app windows"));
+        QVERIFY(item("osProviderStatus"));
+        QVERIFY(waitFor([&] { return item("osProviderStatus")->property("text").toString().contains("libvirt (session)"); }));
+        wizard->setProperty("answers", QVariantMap{});
         // Nothing is reviewed or made before the questions are answered.
         QVERIFY(!item(QStringLiteral("planReview")));
 
@@ -1726,6 +1760,12 @@ esac
         QVERIFY(waitFor([&] { return page->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
         QCOMPARE(page->property("plan").toMap().value("create").toString(), QStringLiteral("distrobox-create"));
         QVERIFY(one("planImage")->isVisible());
+        QVERIFY(one("acceptDistroboxImage")->isVisible());
+        QVERIFY(!one("acceptDistroboxImage")->property("checked").toBool());
+        one("planImage")->setProperty("text", "localhost/first:1");
+        one("acceptDistroboxImage")->setProperty("checked", true);
+        one("planImage")->setProperty("text", "");
+        QVERIFY(!one("acceptDistroboxImage")->property("checked").toBool());
         QCOMPARE(one("planImage")->property("text").toString(), QString());
         QVERIFY(waitFor([&] { return controller.localImages().size() == 5; }));
         one("planName")->setProperty("text", QStringLiteral("fixture-box"));

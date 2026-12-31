@@ -21,6 +21,18 @@ Rectangle {
     readonly property var availableProviders: (manager.providers.providers || []).filter(p => String(p.status).toUpperCase() === "AVAILABLE" && manager.planProviders().some(known => known.id === p.id))
     readonly property var selectedDescriptor: manager.planProviders().find(p => p.id === chosenProvider) || ({})
 
+    readonly property var osProviders: manager.planProviders().filter(p => p.workloads.includes("operating-system"))
+    readonly property bool wholeOs: (requirement("workload") || {}).value === "operating-system"
+    readonly property bool displayConflict: wholeOs && (requirement("display") || {}).value === "app-window"
+        && osProviders.length > 0 && !osProviders.some(p => p.display.includes("app-window"))
+    function providerStatus(provider) {
+        const report = manager.providers
+        if (!report.loaded) return "Checking providers…"
+        const row = (report.providers || []).find(p => p.id === provider.id)
+        if (!row) return provider.name + " — " + (report.error || "The service did not report this provider.")
+        return row.name + " — " + (row.reason || (String(row.status).toUpperCase() === "AVAILABLE" ? "Available" : row.status))
+    }
+
     signal closed()
     /// Advanced: open the full container or VM form instead.
     signal fullFormRequested()
@@ -103,7 +115,7 @@ Rectangle {
     function create() {
         const folders = foldersArea.text.split("\n").map(l => l.trim()).filter(l => l.length > 0)
             .map(p => ({ path: p, readOnly: (requirement("files") || {}).value !== "chosen-write" }))
-        createError = manager.createFromPlan(request, { name: nameField.text, image: imageField.text, installer: installerField.text, folders: folders })
+        createError = manager.createFromPlan(request, { name: nameField.text, image: imageField.text, installer: installerField.text, folders: folders, acceptUnverifiedImage: acceptImage.visible && acceptImage.checked })
         if (createError.length === 0) closed()
     }
 
@@ -185,6 +197,16 @@ Rectangle {
                         }
                     }
                     Label {
+                        objectName: "distroboxStatus"
+                        readonly property var box: flow.manager.planProviders().find(p => p.id === "distrobox")
+                        visible: !!box && flow.manager.providers.loaded === true && !flow.availableProviders.some(p => p.id === box.id)
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: LavenderPalette.textMuted
+                        text: box ? flow.providerStatus(box) : ""
+                    }
+                    Label {
                         visible: flow.availableProviders.length === 0
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
@@ -193,7 +215,7 @@ Rectangle {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Button { text: "Refresh providers"; visible: flow.availableProviders.length === 0; onClicked: flow.manager.loadProviders() }
+                        Button { text: "Refresh providers"; onClicked: flow.manager.loadProviders() }
                         Button {
                             objectName: "guidedSetup"
                             text: "Guided setup"
@@ -340,7 +362,29 @@ Rectangle {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             color: LavenderPalette.textPrimary
-                            text: flow.plan.conflict ? flow.plan.conflict.problem.text : ""
+                            text: flow.displayConflict
+                                  ? "A whole operating system needs its own desktop to show windows. It cannot show individual app windows on this desktop. Changing the display keeps your trust choice."
+                                  : flow.plan.conflict ? flow.plan.conflict.problem.text : ""
+                        }
+                        Label {
+                            objectName: "osProviderStatus"
+                            visible: flow.wholeOs
+                            Layout.fillWidth: true
+                            color: LavenderPalette.textMuted
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            text: visible ? flow.osProviders.map(p => flow.providerStatus(p)).join("\n") : ""
+                        }
+                        Button {
+                            objectName: "useFullDesktop"
+                            visible: flow.displayConflict && !!flow.plan.conflict && !flow.plan.conflict.resolutions.some(r => r.key === "display" && r.value === "full-desktop")
+                            text: "Use its own full desktop"
+                            onClicked: flow.setAnswer("display", "full-desktop")
+                        }
+                        Button {
+                            visible: flow.wholeOs
+                            text: "Refresh providers"
+                            onClicked: flow.manager.loadProviders()
                         }
                         Label {
                             Layout.fillWidth: true
@@ -435,6 +479,14 @@ Rectangle {
                         placeholderText: "For example: tools"
                     }
 
+                    LavenderCheckBox {
+                        id: acceptImage
+                        objectName: "acceptDistroboxImage"
+                        visible: flow.plan.create === "distrobox-create"
+                        onVisibleChanged: if (!visible) checked = false
+                        text: "Allow this image without a verified signature"
+                        enabled: imageField.text.trim().length > 0
+                    }
                     // The base: an image for a container, an installer for a virtual machine.
                     Label { visible: !flow.isVm && flow.plan.create !== ""; color: LavenderPalette.textPrimary; text: "Start from" }
                     RowLayout {
@@ -445,6 +497,7 @@ Rectangle {
                             objectName: "planImage"
                             Layout.fillWidth: true
                             // The exact selected local image, or an image reference entered by the person.
+                            onTextChanged: acceptImage.checked = false
                             text: flow.initialImage
                             placeholderText: "An image, such as registry.fedoraproject.org/fedora-toolbox:44"
                         }
