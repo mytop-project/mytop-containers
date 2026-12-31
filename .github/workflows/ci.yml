@@ -108,6 +108,35 @@ jobs:
       - name: Test against the fake daemon
         run: ctest --test-dir build/lavender-containers --output-on-failure
 
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          repository: 89luca89/distrobox
+          ref: 40c3cd724faa434aeb0a23e28776665b92de68bd # 1.8.2.5
+          path: native-tools
+          persist-credentials: false
+      - name: Drive the Qt creation wizard against the real service on a disposable runner
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DBX_CONTAINER_MANAGER: podman
+          RAINBOW_NATIVE_UI: "1"
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+          QT_QUICK_CONTROLS_STYLE: Basic
+        run: |
+          set -eo pipefail
+          sudo apt-get install -y podman
+          (cd native-tools && ./install --prefix "$HOME/.local")
+          export PATH="$HOME/.local/bin:$PATH"
+          ./gradlew :container-agent:installDist
+          export PATH="$PWD/container-agent/build/install/rainbow-virtd/bin:$PATH"
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$(mktemp -d)}"
+          mkdir -m 700 "$XDG_RUNTIME_DIR/rainbow-virtd"
+          test -z "$(podman ps -aq)"
+          build/lavender-containers/tst_views nativeBoxWizard | tee native-ui.log
+          grep -F 'PASS   : TestViews::nativeBoxWizard()' native-ui.log
+          test -z "$(podman ps -aq)"
+
   # The same sources on Fedora with the KDE Frameworks, so the System Settings plugin compiles and the tests also run on a second Qt.
   desktop-kcm:
     runs-on: ubuntu-24.04
