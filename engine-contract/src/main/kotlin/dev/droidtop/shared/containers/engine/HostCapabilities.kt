@@ -101,9 +101,6 @@ data class HostDistribution(val id: String, val imageBased: Boolean)
 @Serializable
 data class HostCapabilityReport(
     val evidence: List<CapabilityEvidence>,
-    /** Additional tooling checked by newer services; absent on older services. */
-    val tools: List<HostToolEvidence> = emptyList(),
-    val distribution: HostDistribution? = null,
     /** Bridges QEMU's bridge helper will attach a guest to, from its policy file. */
     val bridges: List<String> = emptyList(),
     /** The trusted `virtiofsd` the probe verified, or null when none was. Never filled from a spec. */
@@ -112,6 +109,9 @@ data class HostCapabilityReport(
     val usbNodes: List<String> = emptyList(),
     /** One entry per node in [videoNodes], saying which USB device (if any) it belongs to. */
     val cameras: List<CameraRoute> = emptyList(),
+    /** Additional tooling checked by newer services; absent on older services. */
+    val tools: List<HostToolEvidence> = emptyList(),
+    val distribution: HostDistribution? = null,
 ) {
     fun status(capability: HostCapability): CapabilityStatus =
         evidence.firstOrNull { it.capability == capability }?.status ?: CapabilityStatus.UNKNOWN
