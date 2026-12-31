@@ -625,11 +625,20 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
         // The provider decides the libvirt connection, and the request says so: a system request that did not name its
         // connection would be defined in the user's session instead, which is a different trust level.
         const bool system = plan.provider == QLatin1String("libvirt-system");
-        // A plan that is ready never reaches here with what the system connection refuses: the plan itself says so, before
-        // Create, and keeps the answers. This is the last guard for a plan edited by hand, with the same reason, so a request
-        // the service would reject is never built and nothing is dropped to make it pass.
+        // A plan that is ready never reaches here with what the system connection refuses (read-only folders, sound): the plan
+        // itself says so, before Create, and keeps the answers. This is the last guard for a plan edited by hand, with the same
+        // reason, so a request the service would reject is never built and nothing is dropped to make it pass. Read and change
+        // is built as asked; the service maps only the guest's root user and says so after creation.
         if (system) {
             const ProviderDescriptor *descriptor = m_contract.provider(plan.provider);
+            // A folder marked read-only inside a read-and-change answer is still a read-only share, so it is refused the same way.
+            if (files.startsWith(QLatin1String("chosen-"))) {
+                for (const CreateInput::Folder &f : input.folders) {
+                    if (!f.readOnly) continue;
+                    *error = m_contract.message(QStringLiteral("PLAN_SYSTEM_READONLY_UNVERIFIED"), {descriptor ? descriptor->name : plan.provider}).text;
+                    return {};
+                }
+            }
             for (const QString &asked : QStringList{QStringLiteral("files:") + files, QStringLiteral("devices:sound")}) {
                 const bool isFiles = asked.startsWith(QLatin1String("files:"));
                 if (!isFiles && !devices.contains(QStringLiteral("sound"))) continue;

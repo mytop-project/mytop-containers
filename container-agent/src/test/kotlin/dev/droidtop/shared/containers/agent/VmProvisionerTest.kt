@@ -155,34 +155,97 @@ class VmProvisionerTest {
         assertTrue(unmetHostRequirements(system, noSession).isEmpty())
     }
 
-    @Test
-    fun aSystemVmRefusesHomeAndSharesBecausePassthroughWouldExposeHostRootAuthority() {
-        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
-        fun define(requested: VmSpec, manager: FakeManager): VmDefineReply =
-            VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv", "/home/u")), manager, runCommand = { true }, homeDir = { "/home/u" })
-                .define(requested, host, systemLibvirt)
+    private val desktopUser = ShareIdentity(uid = 1000, gid = 1001)
 
+    private fun defineSystem(requested: VmSpec, manager: FakeManager, identity: () -> ShareIdentity?): VmDefineReply =
+        VmProvisioner(
+            FakeFiles(dirs = setOf("/v", "/srv", "/srv/ro", "/home/u")), manager, runCommand = { true }, homeDir = { "/home/u" },
+            shareIdentity = identity,
+        ).define(requested, host, systemLibvirt)
+
+    @Test
+    fun aSystemVmSharesFoldersByMappingOnlyGuestRootToTheDesktopUser() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
         val requests = listOf(
-            system.copy(home = VmHomeAccess.READ_ONLY),
             system.copy(home = VmHomeAccess.READ_WRITE),
-            system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))),
             system.copy(shares = listOf(VirtiofsShare("/srv", "srv"))),
         )
         for (request in requests) {
             val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
-            val reply = define(request, manager)
+            val reply = defineSystem(request, manager) { desktopUser }
+            assertTrue(reply.toString(), reply is VmDefineReply.Defined)
+            val xml = manager.defined.single()
+            // Exactly one uid and one gid entry per share: guest 0 onto the desktop user, count 1, nothing else.
+            assertEquals(1, Regex("<uid ").findAll(xml).count())
+            assertEquals(1, Regex("<gid ").findAll(xml).count())
+            assertTrue(xml, xml.contains("<uid start=\"0\" target=\"1000\" count=\"1\"/>"))
+            assertTrue(xml, xml.contains("<gid start=\"0\" target=\"1001\" count=\"1\"/>"))
+            assertTrue(xml.contains("accessmode=\"passthrough\"") && !xml.contains("<readonly"))
+            val notes = (reply as VmDefineReply.Defined).notes.joinToString(" ")
+            assertTrue(notes, notes.contains("guest's root user") && notes.contains("uid 1000") && notes.contains("gid 1001"))
+            assertTrue(notes, notes.contains("Other guest users are not mapped") && notes.contains("not tested"))
+        }
+    }
+
+    @Test
+    fun aSystemShareFailsClosedWithoutAUsableIdentity() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
+        for (request in listOf(system.copy(home = VmHomeAccess.READ_WRITE), system.copy(shares = listOf(VirtiofsShare("/srv", "srv"))))) {
+            val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+            val reply = defineSystem(request, manager) { null }
             assertTrue(reply.toString(), reply is VmDefineReply.Refused)
-            assertTrue((reply as VmDefineReply.Refused).reasons.contains(SYSTEM_SHARE_REFUSAL))
-            // Nothing is defined, so no virtiofs device with accessmode passthrough ever reaches the root daemon.
+            assertEquals(listOf(SYSTEM_SHARE_IDENTITY_REFUSAL), (reply as VmDefineReply.Refused).reasons)
             assertTrue(manager.defined.isEmpty())
         }
-        // The refusal says why, and never promises read-only or an ID mapping it cannot verify.
-        assertTrue(SYSTEM_SHARE_REFUSAL.contains("host root") && SYSTEM_SHARE_REFUSAL.contains("libvirt 11"))
-        // A system VM without folders is unaffected, and the same shares on a session VM are still defined.
-        assertTrue(define(system, FakeManager(connection = LibvirtConnection.SYSTEM)) is VmDefineReply.Defined)
-        val session = VmProvisioner(FakeFiles(dirs = setOf("/v", "/srv")), FakeManager(), runCommand = { true }, homeDir = { "/home/u" })
-            .define(spec.copy(shares = listOf(VirtiofsShare("/srv", "srv"))), host, libvirt)
+    }
+
+    @Test
+    fun aSystemReadOnlyShareIsRefusedBecauseTheVersionsAreNotVerified() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
+        val requests = listOf(
+            system.copy(home = VmHomeAccess.READ_ONLY),
+            system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))),
+            // One read-only share among writable ones refuses the whole request; nothing is silently made writable.
+            system.copy(shares = listOf(VirtiofsShare("/srv", "srv"), VirtiofsShare("/srv/ro", "ro", readOnly = true))),
+        )
+        for (request in requests) {
+            val manager = FakeManager(connection = LibvirtConnection.SYSTEM)
+            // Even a known identity and a new-looking libvirt version do not make read-only claimable here.
+            val reply = defineSystem(request, manager) { desktopUser }
+            assertTrue(reply.toString(), reply is VmDefineReply.Refused)
+            assertEquals(listOf(SYSTEM_READONLY_REFUSAL), (reply as VmDefineReply.Refused).reasons)
+            assertTrue(manager.defined.isEmpty())
+        }
+        // The refusal names the documented requirement and the gap, and promises nothing.
+        assertTrue(SYSTEM_READONLY_REFUSAL.contains("libvirt 11") && SYSTEM_READONLY_REFUSAL.contains("virtiofsd 1.13"))
+        assertTrue(SYSTEM_READONLY_REFUSAL.contains("does not verify"))
+    }
+
+    @Test
+    fun theIdentityIsOnlyAskedForWhenASystemShareIsAndSessionSharesAreUnchanged() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM)
+        val asked = mutableListOf<String>()
+        val none = defineSystem(system, FakeManager(connection = LibvirtConnection.SYSTEM)) { asked += "asked"; null }
+        assertTrue(none.toString(), none is VmDefineReply.Defined)
+        assertTrue((none as VmDefineReply.Defined).notes.isEmpty())
+        val manager = FakeManager()
+        val session = VmProvisioner(
+            FakeFiles(dirs = setOf("/v", "/srv")), manager, runCommand = { true }, homeDir = { "/home/u" },
+            shareIdentity = { asked += "asked"; null },
+        ).define(spec.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true))), host, libvirt)
         assertTrue(session.toString(), session is VmDefineReply.Defined)
+        // A session share keeps its read-only flag and gets no ID mapping.
+        assertTrue(manager.defined.single().contains("<readonly/>") && !manager.defined.single().contains("idmap"))
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun theRendererItselfRefusesASystemShareWithoutAMappingOrWithReadOnly() {
+        val system = spec.copy(connection = LibvirtConnection.SYSTEM, shares = listOf(VirtiofsShare("/srv", "srv")))
+        assertThrows(IllegalArgumentException::class.java) { renderDomainXml(system) }
+        assertTrue(renderDomainXml(system, shareIdentity = desktopUser).contains("<idmap>"))
+        val readOnly = system.copy(shares = listOf(VirtiofsShare("/srv", "srv", readOnly = true)))
+        assertThrows(IllegalArgumentException::class.java) { renderDomainXml(readOnly, shareIdentity = desktopUser) }
     }
 
     @Test

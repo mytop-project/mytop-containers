@@ -451,25 +451,51 @@ private Q_SLOTS:
         return out;
     }
 
-    // Before Create: libvirt (system) is refused shared folders, home access and sound with their own reasons, the answers are
-    // never changed, and the session provider is the one that fits when it is available.
-    void aSystemProviderRefusesSharesAndSoundInThePlanAndKeepsTheAnswers()
+    // Before Create: libvirt (system) offers whole home and chosen folders read and change only (the service maps the guest's root
+    // user), refuses read-only folders and sound with their own reasons, and never changes an answer.
+    void aSystemProviderOffersReadWriteSharesAndRefusesReadOnlyAndSoundInThePlan()
     {
         const Planner planner;
-        const QStringList shared{QStringLiteral("home"), QStringLiteral("home-read"), QStringLiteral("chosen-read"), QStringLiteral("chosen-write")};
-        for (const QString &files : shared) {
-            // Chosen by hand: invalid, with the exact restriction as the error, and every answer exactly as given.
+        // Read and change fits libvirt (system) as asked. Chosen by hand it is ready on that provider; left open, the session
+        // provider is picked first by name and the tie says the system one meets the same answers.
+        for (const QString &files : {QStringLiteral("home"), QStringLiteral("chosen-write")}) {
+            const QJsonObject vector = systemVector(files, {}, true);
+            const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
+            QVERIFY2(plan.ready(), qPrintable(files + QLatin1Char(' ') + plan.status));
+            QCOMPARE(plan.provider, QStringLiteral("libvirt-system"));
+            QVERIFY(plan.errors.isEmpty());
+            QCOMPARE(plan.requirements.value(QStringLiteral("files")).value.toString(), files);
+            QCOMPARE(plan.requirements.value(QStringLiteral("files")).origin, QStringLiteral("answered"));
+
+            const QJsonObject open = systemVector(files, {}, false);
+            const Plan automatic = planner.plan(requestFor(open), capabilitiesFor(open));
+            QVERIFY2(automatic.ready(), qPrintable(files));
+            QCOMPARE(automatic.provider, QStringLiteral("libvirt-session"));
+            QVERIFY2(automatic.tie.contains(QStringLiteral("libvirt-system")), qPrintable(files));
+
+            // Without virtiofsd it is the missing evidence that is said, as for the session provider.
+            QJsonObject noVirtiofs = vector;
+            QJsonArray evidence;
+            for (const QJsonValue &e : noVirtiofs.value(QStringLiteral("evidence")).toArray()) if (e.toString() != QLatin1String("VIRTIOFS")) evidence.append(e);
+            noVirtiofs.insert(QStringLiteral("evidence"), evidence);
+            const Plan lacking = planner.plan(requestFor(noVirtiofs), capabilitiesFor(noVirtiofs));
+            QVERIFY2(!lacking.ready(), qPrintable(files));
+            QVERIFY2(reasonCodesOf(lacking, QStringLiteral("libvirt-system")).contains(QStringLiteral("PLAN_MISSING_EVIDENCE")), qPrintable(files));
+        }
+
+        // Read-only is never claimed: refused with its own reason, with the answers exactly as given, and never a generic "cannot".
+        for (const QString &files : {QStringLiteral("home-read"), QStringLiteral("chosen-read")}) {
             const QJsonObject vector = systemVector(files, {}, true);
             const Plan plan = planner.plan(requestFor(vector), capabilitiesFor(vector));
             QCOMPARE(plan.status, QStringLiteral("invalid"));
             QCOMPARE(plan.provider, QStringLiteral("libvirt-system"));
-            QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), QStringList{QStringLiteral("PLAN_SYSTEM_SHARES_REFUSED")});
+            QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), QStringList{QStringLiteral("PLAN_SYSTEM_READONLY_UNVERIFIED")});
             QCOMPARE(plan.requirements.value(QStringLiteral("files")).value.toString(), files);
             QCOMPARE(plan.requirements.value(QStringLiteral("files")).origin, QStringLiteral("answered"));
             const QString text = plan.errors.value(0).text;
-            QVERIFY2(text.contains(QStringLiteral("libvirt (system)")) && text.contains(QStringLiteral("owned by host root"))
-                         && text.contains(QStringLiteral("read-only")) && text.contains(QStringLiteral("libvirt (session)")), qPrintable(text));
-            // It was never a generic "cannot".
+            QVERIFY2(text.contains(QStringLiteral("libvirt (system)")) && text.contains(QStringLiteral("libvirt 11")) && text.contains(QStringLiteral("virtiofsd 1.13"))
+                         && text.contains(QStringLiteral("not verified")) && text.contains(QStringLiteral("only the guest's root user"))
+                         && text.contains(QStringLiteral("libvirt (session)")), qPrintable(text));
             QVERIFY(!reasonCodesOf(plan, QStringLiteral("libvirt-system")).contains(QStringLiteral("PLAN_PROVIDER_CANNOT")));
             // The session provider meets the same answers, so it is what is offered instead.
             bool sessionFits = false;
@@ -492,11 +518,15 @@ private Q_SLOTS:
         QVERIFY2(withSound.errors.value(0).text.contains(QStringLiteral("PipeWire")), qPrintable(withSound.errors.value(0).text));
         QCOMPARE(withSound.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray{QStringLiteral("sound")});
 
-        // Shares and sound together: both reasons, each once.
-        const QJsonObject both = systemVector(QStringLiteral("home"), {QStringLiteral("sound")}, true);
+        // Read-only folders and sound together: both reasons, each once. Sound is never dropped to make a share fit.
+        const QJsonObject both = systemVector(QStringLiteral("home-read"), {QStringLiteral("sound")}, true);
         const Plan bothPlan = planner.plan(requestFor(both), capabilitiesFor(both));
         QCOMPARE(codes(bothPlan.toJson().value(QStringLiteral("errors")).toArray()),
-                 QStringList({QStringLiteral("PLAN_SYSTEM_SHARES_REFUSED"), QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")}));
+                 QStringList({QStringLiteral("PLAN_SYSTEM_READONLY_UNVERIFIED"), QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")}));
+        // Read and change with sound still refuses sound alone.
+        const QJsonObject homeSound = systemVector(QStringLiteral("home"), {QStringLiteral("sound")}, true);
+        const Plan homeSoundPlan = planner.plan(requestFor(homeSound), capabilitiesFor(homeSound));
+        QCOMPARE(codes(homeSoundPlan.toJson().value(QStringLiteral("errors")).toArray()), QStringList{QStringLiteral("PLAN_SYSTEM_SOUND_REFUSED")});
 
         // Nothing is refused that the service accepts: no files and no sound is ready on libvirt (system), and says SYSTEM.
         const QJsonObject plain = systemVector(QStringLiteral("none"), {}, true);
@@ -513,18 +543,18 @@ private Q_SLOTS:
         QCOMPARE(spec.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
         QVERIFY(!spec.contains(QStringLiteral("home")) && !spec.contains(QStringLiteral("shares")) && !spec.contains(QStringLiteral("pipewireRuntimeDir")));
 
-        // If the session provider is not there, the system one still refuses, and the conflict is not hidden by dropping a grant.
-        QJsonObject noSession = systemVector(QStringLiteral("home"), {}, false);
+        // If the session provider is not there, the system one still refuses read-only, and the conflict is not hidden by dropping a grant.
+        QJsonObject noSession = systemVector(QStringLiteral("home-read"), {}, false);
         QJsonObject providers = noSession.value(QStringLiteral("providers")).toObject();
         providers.insert(QStringLiteral("libvirt-session"), QStringLiteral("NOT_INSTALLED"));
         noSession.insert(QStringLiteral("providers"), providers);
         const Plan stuck = planner.plan(requestFor(noSession), capabilitiesFor(noSession));
         QVERIFY2(!stuck.ready(), qPrintable(stuck.status));
-        QCOMPARE(stuck.requirements.value(QStringLiteral("files")).value.toString(), QStringLiteral("home"));
+        QCOMPARE(stuck.requirements.value(QStringLiteral("files")).value.toString(), QStringLiteral("home-read"));
     }
 
-    // The last guard: a plan edited by hand to ask the system connection for what it refuses builds no request, with the same
-    // reason. A session plan keeps what it always did, and a system plan without those answers names its connection.
+    // The last guard: a plan edited by hand to ask the system connection for what it refuses (read-only folders, sound) builds no
+    // request, with the same reason. A session plan keeps what it always did, and a system plan names its connection.
     void createRequestNeverBuildsWhatTheSystemConnectionRefuses()
     {
         const Planner planner;
@@ -539,12 +569,35 @@ private Q_SLOTS:
         QString error;
         QCOMPARE(planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject().value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
 
-        for (const QString &files : {QStringLiteral("home"), QStringLiteral("home-read"), QStringLiteral("chosen-read"), QStringLiteral("chosen-write")}) {
+        // Read-only is refused with its own reason; nothing is built and no folder is made writable to get past it.
+        for (const QString &files : {QStringLiteral("home-read"), QStringLiteral("chosen-read")}) {
             plan.requirements[QStringLiteral("files")].value = files;
             error.clear();
             QVERIFY2(planner.createRequest(plan, input, &error).isEmpty(), qPrintable(files));
-            QVERIFY2(error.contains(QStringLiteral("owned by host root")), qPrintable(error));
+            QVERIFY2(error.contains(QStringLiteral("read-only")) && error.contains(QStringLiteral("virtiofsd 1.13")), qPrintable(error));
         }
+        // Read and change is built as asked, on the system connection, with an access level for home and the folders as given.
+        plan.requirements[QStringLiteral("files")].value = QStringLiteral("home");
+        error.clear();
+        QJsonObject systemSpec = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(systemSpec.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
+        QCOMPARE(systemSpec.value(QStringLiteral("home")).toString(), QStringLiteral("READ_WRITE"));
+        QVERIFY(!systemSpec.contains(QStringLiteral("shares")));
+        plan.requirements[QStringLiteral("files")].value = QStringLiteral("chosen-write");
+        systemSpec = planner.createRequest(plan, input, &error).value(QStringLiteral("spec")).toObject();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(systemSpec.value(QStringLiteral("connection")).toString(), QStringLiteral("SYSTEM"));
+        QCOMPARE(systemSpec.value(QStringLiteral("shares")).toArray().size(), 1);
+        QCOMPARE(systemSpec.value(QStringLiteral("shares")).toArray().at(0).toObject().value(QStringLiteral("readOnly")).toBool(), false);
+        QVERIFY(!systemSpec.contains(QStringLiteral("home")));
+        // A folder marked read-only inside read and change is still a read-only share, so it is refused too.
+        CreateInput readOnlyFolder = input;
+        readOnlyFolder.folders.clear();
+        readOnlyFolder.folders.append({QStringLiteral("/srv/ro"), true});
+        error.clear();
+        QVERIFY(planner.createRequest(plan, readOnlyFolder, &error).isEmpty());
+        QVERIFY2(error.contains(QStringLiteral("read-only")), qPrintable(error));
         plan.requirements[QStringLiteral("files")].value = QStringLiteral("none");
         plan.requirements[QStringLiteral("devices")].value = QJsonArray{QStringLiteral("sound")};
         error.clear();

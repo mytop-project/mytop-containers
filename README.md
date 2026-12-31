@@ -172,13 +172,25 @@ libvirt refuses you, the request fails with libvirt's reason and nothing is
 tried on the session instead. `rainbow-virtd libvirt-capabilities-system`
 reports what the system connection offers. A system VM is defined with
 `"connection":"SYSTEM"` in its spec. Whole home (`home`) and chosen folders
-(`shares`) are refused on the system connection, in validation and in
-`vm-define`: the virtiofs device uses `accessmode='passthrough'` and libvirt's
-root-run virtiofsd would let guest root create host-root-owned (even setuid)
-files. Mapping the guest to your own UID/GID with libvirt's `<idmap>`, and
-`<readonly/>` for virtiofs (libvirt 11 and virtiofsd 1.13), are not verified
-here, so nothing is defined and nothing is changed. Use a session VM for shared
-folders. The
+(`shares`) on the system connection are read and change only, with one explicit
+ID mapping. The virtiofs device keeps `accessmode='passthrough'`, which on the
+root daemon would otherwise let an unmapped guest root create host-root-owned
+(even setuid) files, so each system share carries a single libvirt `<idmap>`:
+guest uid 0 and gid 0, count 1, onto the effective uid and gid of the desktop
+service. libvirt passes it to virtiofsd as `--uid-map` and `--gid-map`. The
+service reads that identity from its own `/proc/self/status`, never from a spec
+or a path, and requires real, effective, saved and filesystem IDs to agree. If
+it is root, mixed or unknown, validation and `vm-define` refuse and define
+nothing. Only the guest's root user is mapped; other guest users are not and may
+be unable to use the share. This is stated after creation, along with the fact
+that the mapping was defined but not tested with a running guest. No host root
+or arbitrary IDs are mapped, and no permission, ACL or label is changed.
+Read-only (`home: READ_ONLY`, or any share with `readOnly`) is refused on the
+system connection: libvirt documents `<readonly/>` for virtiofs as needing
+libvirt 11 and virtiofsd 1.13, and the service does not verify the versions of
+the daemon and of the exact virtiofsd binary libvirt would run, so it will not
+claim read-only. Use
+read and change, or a session VM, which keeps its read-only shares as before. The
 sound of a system VM is not offered: libvirt's QEMU account cannot reach your
 PipeWire socket, so a spec asking for it is refused rather than created without
 sound. Images under your home are reported as needing access you grant yourself.
