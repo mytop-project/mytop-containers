@@ -52,8 +52,12 @@ QVariantMap ContainersController::stackReadiness(const QVariantMap &plan, const 
         tags.insert(QStringLiteral("distrobox"));
     if (seed) tags.insert(QStringLiteral("seed"));
     const QStringList devices = answer("devices").toStringList();
-    if (devices.contains(QStringLiteral("sound")) || devices.contains(QStringLiteral("microphone"))) tags.insert(QStringLiteral("audio"));
-    for (const QString &device : devices) tags.insert(device);
+    // Distrobox always exposes the host's devices when present. Their absence is not a
+    // prerequisite for creating a box, unlike an explicit Podman device attachment.
+    if (provider != QLatin1String("distrobox")) {
+        if (devices.contains(QStringLiteral("sound")) || devices.contains(QStringLiteral("microphone"))) tags.insert(QStringLiteral("audio"));
+        for (const QString &device : devices) tags.insert(device);
+    }
 
     const QVariantMap host = m_capabilities.value(QStringLiteral("host")).toMap();
     const QVariantMap distribution = m_capabilities.value(QStringLiteral("distribution")).toMap();

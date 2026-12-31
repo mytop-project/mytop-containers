@@ -2538,7 +2538,7 @@ esac
         QCOMPARE(allItems(frame, QStringLiteral("planImage")).first()->property("text").toString(), QStringLiteral("registry.example/custom:7"));
         QQuickItem *note = one(QStringLiteral("modeNote"));
         QVERIFY(note);
-        QVERIFY(!note->isVisible()); // direct creation has no redundant UI-mode footer
+        QVERIFY(note->isVisible()); // Guided creation exposes the UI-mode link.
         QVERIFY(QMetaObject::invokeMethod(frame, "showPage", Q_ARG(QVariant, QStringLiteral("settings"))));
         QCOMPARE(frame->property("currentPage").toString(), QStringLiteral("settings"));
 

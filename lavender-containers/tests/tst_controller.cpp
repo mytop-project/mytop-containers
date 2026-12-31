@@ -99,6 +99,7 @@ private Q_SLOTS:
     {
         FakeDaemon daemon;
         daemon.missingStackTools = {QStringLiteral("QEMU_IMG")};
+        daemon.distroboxStatus = QStringLiteral("AVAILABLE");
         daemon.imageBased = true;
         ContainersController controller;
         controller.setSocketPath(daemon.socketPath());
@@ -127,6 +128,10 @@ private Q_SLOTS:
             QVERIFY2(ids.contains(id), qPrintable(id));
         const QVariantMap container = controller.stackReadiness(QVariantMap{{"family", "container"}, {"provider", "podman-user"}}, "", false, false);
         QCOMPARE(container.value("blocking").toInt(), 0);
+        const QVariantMap box = controller.stackReadiness(QVariantMap{{"family", "container"}, {"provider", "distrobox"},
+            {"create", "distrobox-create"}, {"requirements", QVariantMap{{"display", req("app-window")},
+             {"devices", QVariantMap{{"value", QVariantList{"sound", "microphone", "camera", "gpu", "usb"}}}}}}}, "", false, false);
+        QCOMPARE(box.value("blocking").toInt(), 0); // Inherent Distrobox grants do not require every device to exist.
         const QVariantMap answers{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "none"},
                                   {"network", "internet"}, {"devices", QVariantList{}}, {"persistence", "keep"}, {"trust", "untrusted"}};
         const QString error = controller.createFromPlan(QVariantMap{{"answers", answers}, {"provider", "libvirt-session"}},

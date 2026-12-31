@@ -936,7 +936,7 @@ Rectangle {
                                 required property var modelData
                                 objectName: "useProvider_" + modelData.id
                                 text: "Use " + modelData.name + " instead"
-                                onClicked: { flow.chosenProvider = modelData.id; flow.createError = "" }
+                                onClicked: { flow.createError = ""; flow.chosenProvider = modelData.id }
                             }
                         }
                     }
