@@ -46,31 +46,30 @@ private:
         QFile file(rig.script);
         file.open(QIODevice::WriteOnly);
         qputenv("LAVENDER_TEST_VMDELETE_REFUSE", (rig.dir.path() + QStringLiteral("/vmdelete-refuse")).toUtf8());
-        file.write(R"SH(#!/bin/sh
-echo "$@" >> "$LAVENDER_TEST_LOG"
-case "$1" in
-discover)
-  if [ -f "$LAVENDER_TEST_DISCOVER_DENY" ] && [ "$2" = "LIBVIRT_QEMU_SYSTEM" ]; then echo 'Authorization failed: access denied by polkit' >&2; exit 2; fi
-  if [ -f "$LAVENDER_TEST_DISCOVER" ]; then cat "$LAVENDER_TEST_DISCOVER"; else echo "{\"backend\":\"${2:-LIBVIRT_QEMU_SESSION}\",\"workloads\":[],\"truncated\":false}"; fi ;;
-unenroll)
-  if [ -f "$LAVENDER_TEST_UNENROLL_FAIL" ]; then echo 'No such enrolled workload' >&2; exit 2; fi
-  echo '{}' ;;
-container-delete)
-  if [ -f "$LAVENDER_TEST_DELETE_REFUSE" ]; then echo '{"reasons":["Stop the container first. It is running."]}'; exit 2; fi
-  echo '{"compartmentId":"web","containerId":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","notes":[]}' ;;
-vm-delete)
-  if [ -f "$LAVENDER_TEST_VMDELETE_REFUSE" ]; then echo '{"reasons":["Stop the VM first. It is running."]}'; exit 2; fi
-  case "$*" in
-    *--delete-disks*) echo '{"compartmentId":"vm1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","deletedDisks":["/d/vm1.qcow2"],"keptDisks":["/elsewhere/other.qcow2"]}' ;;
-    *) echo '{"compartmentId":"vm1","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","deletedDisks":[],"keptDisks":["/d/vm1.qcow2"]}' ;;
-  esac ;;
-vm-define)
-  echo '{"type":"defined","uuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","createdDisks":["/d/vm1.qcow2"]}' ;;
-enroll)
-  if [ -f "$LAVENDER_TEST_ENROLL_FAIL" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi
-  echo '{"compartmentId":"vm1","instanceId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}' ;;
-esac
-)SH");
+        file.write("#!/bin/sh\n"
+                   "echo \"$@\" >> \"$LAVENDER_TEST_LOG\"\n"
+                   "case \"$1\" in\n"
+                   "discover)\n"
+                   "  if [ -f \"$LAVENDER_TEST_DISCOVER_DENY\" ] && [ \"$2\" = \"LIBVIRT_QEMU_SYSTEM\" ]; then echo 'Authorization failed: access denied by polkit' >&2; exit 2; fi\n"
+                   "  if [ -f \"$LAVENDER_TEST_DISCOVER\" ]; then cat \"$LAVENDER_TEST_DISCOVER\"; else echo \"{\\\"backend\\\":\\\"${2:-LIBVIRT_QEMU_SESSION}\\\",\\\"workloads\\\":[],\\\"truncated\\\":false}\"; fi ;;\n"
+                   "unenroll)\n"
+                   "  if [ -f \"$LAVENDER_TEST_UNENROLL_FAIL\" ]; then echo 'No such enrolled workload' >&2; exit 2; fi\n"
+                   "  echo '{}' ;;\n"
+                   "container-delete)\n"
+                   "  if [ -f \"$LAVENDER_TEST_DELETE_REFUSE\" ]; then echo '{\"reasons\":[\"Stop the container first. It is running.\"]}'; exit 2; fi\n"
+                   "  echo '{\"compartmentId\":\"web\",\"containerId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notes\":[]}' ;;\n"
+                   "vm-delete)\n"
+                   "  if [ -f \"$LAVENDER_TEST_VMDELETE_REFUSE\" ]; then echo '{\"reasons\":[\"Stop the VM first. It is running.\"]}'; exit 2; fi\n"
+                   "  case \"$*\" in\n"
+                   "    *--delete-disks*) echo '{\"compartmentId\":\"vm1\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"deletedDisks\":[\"/d/vm1.qcow2\"],\"keptDisks\":[\"/elsewhere/other.qcow2\"]}' ;;\n"
+                   "    *) echo '{\"compartmentId\":\"vm1\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"deletedDisks\":[],\"keptDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
+                   "  esac ;;\n"
+                   "vm-define)\n"
+                   "  echo '{\"type\":\"defined\",\"uuid\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"createdDisks\":[\"/d/vm1.qcow2\"]}' ;;\n"
+                   "enroll)\n"
+                   "  if [ -f \"$LAVENDER_TEST_ENROLL_FAIL\" ]; then echo 'Could not verify the workload: boom' >&2; exit 2; fi\n"
+                   "  echo '{\"compartmentId\":\"vm1\",\"instanceId\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"}' ;;\n"
+                   "esac\n");
         file.close();
         file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     }
