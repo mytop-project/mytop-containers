@@ -40,7 +40,7 @@ internal data class LibvirtProbeOutput(
 
 private val probeJson = Json { ignoreUnknownKeys = true }
 
-private fun parseXml(text: String): Document {
+internal fun parseXml(text: String): Document {
     val factory = DocumentBuilderFactory.newInstance()
     // The XML comes from a local provider, but never resolve entities or load a DTD from it.
     factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)

@@ -427,6 +427,14 @@ Rectangle {
                         currentIndex: Math.max(0, osChoices.findIndex(c => c.id === (flow.requirement("os") || {}).value))
                         onActivated: index => { flow.setAnswer("os", osChoices[index].id); flow.sizes = null; flow.preset = "" }
                     }
+                    Label { color: LavenderPalette.textPrimary; text: "Name" }
+                    TextField {
+                        id: nameField
+                        objectName: "planName"
+                        Layout.fillWidth: true
+                        placeholderText: "For example: tools"
+                    }
+
                     // The base: an image for a container, an installer for a virtual machine.
                     Label { visible: !flow.isVm && flow.plan.create !== ""; color: LavenderPalette.textPrimary; text: "Start from" }
                     RowLayout {
@@ -505,13 +513,7 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 56
                     }
-                    Label { color: LavenderPalette.textPrimary; text: "Name" }
-                    TextField {
-                        id: nameField
-                        objectName: "planName"
-                        Layout.fillWidth: true
-                        placeholderText: "For example: tools"
-                    }
+
 
                     RowLayout {
                         visible: flow.direct && flow.plan.enforced && Object.values(flow.plan.enforced).some(v => v)

@@ -4,6 +4,7 @@
 #include <QSignalSpy>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -189,6 +190,36 @@ private Q_SLOTS:
         controller.refresh();
         QVERIFY(waitFor([&] { return controller.serviceDown(); }));
         QVERIFY(controller.error().contains(QStringLiteral("not running")));
+    }
+
+    void vmConfigurationRequiresTheSelectedEnrolledInstance()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.loadVmConfiguration(QStringLiteral("web")); // Not a VM: no native request.
+        QVERIFY(controller.vmConfiguration().isEmpty());
+        controller.loadVmConfiguration(QStringLiteral("win"));
+        const bool received = waitFor([&] { return controller.vmConfiguration().contains(QStringLiteral("report")); });
+        const QByteArray diagnostic = QJsonDocument(QJsonObject::fromVariantMap(controller.vmConfiguration())).toJson(QJsonDocument::Compact)
+            + " requests: " + daemon.requests.join(QStringLiteral(" | ")).toUtf8();
+        QVERIFY2(received, diagnostic.constData());
+        const QVariantMap report = controller.vmConfiguration().value(QStringLiteral("report")).toMap();
+        QCOMPARE(report.value(QStringLiteral("vcpus")).toInt(), 4);
+        QCOMPARE(report.value(QStringLiteral("disks")).toList().size(), 2);
+        QVERIFY(daemon.requests.contains(QStringLiteral("@proto=2 compartment-vm-config win 11111111-2222-3333-4444-555555555555")));
+
+        daemon.vmConfigInstanceOverride = QStringLiteral("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        controller.loadVmConfiguration(QStringLiteral("win"));
+        QVERIFY(!controller.vmConfiguration().contains(QStringLiteral("report")));
+        QVERIFY(waitFor([&] { return controller.vmConfiguration().value(QStringLiteral("unavailable")).toBool(); }));
+        daemon.vmConfigInstanceOverride.clear();
+        daemon.vmConfigUnavailable = true;
+        controller.loadVmConfiguration(QStringLiteral("win"));
+        QVERIFY(waitFor([&] { return controller.vmConfiguration().value(QStringLiteral("unavailable")).toBool(); }));
+        QVERIFY(!controller.vmConfiguration().contains(QStringLiteral("report")));
     }
 
     void isolationIsTheDaemonsPanelUnchanged()

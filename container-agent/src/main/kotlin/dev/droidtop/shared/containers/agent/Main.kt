@@ -15,6 +15,7 @@ import dev.droidtop.shared.containers.engine.CompartmentCapabilitiesReply
 import dev.droidtop.shared.containers.engine.CompartmentGuarantee
 import dev.droidtop.shared.containers.engine.CompartmentResidualAuthority
 import dev.droidtop.shared.containers.engine.CompartmentRuntime
+import dev.droidtop.shared.containers.engine.CompartmentVmConfigurationReply
 import dev.droidtop.shared.containers.engine.ContainerLifecycleReply
 import dev.droidtop.shared.containers.engine.CompartmentEnterReply
 import dev.droidtop.shared.containers.engine.DistroboxSpec
@@ -108,6 +109,7 @@ fun main(args: Array<String>) {
         println("Use vm-define SPEC.json to create the disks and define a stopped VM in the user's libvirt session; enroll it afterwards.")
         println("Use libvirt-capabilities [SOCKET] to list guest architectures, machines and devices libvirt can run, and whether each is native (KVM) or emulated.")
         println("Use compartment-capabilities [SOCKET] ID INSTANCE [--execution EXECUTION] to inspect runtime reachability and isolation.")
+        println("Use compartment-vm-config [SOCKET] ID INSTANCE for the persistent VM configuration summary.")
         println("Use compartment-execution-current ID UUID EXECUTION to confirm a live VM viewer's execution.")
         println("Use compartment-display [SOCKET] ID UUID [--execution EXECUTION] to preview the active enrolled VM display.")
         println("Use compartment-console [SOCKET] ID UUID [--execution EXECUTION] to preview serial output from an active enrolled VM.")
@@ -692,6 +694,24 @@ fun main(args: Array<String>) {
                 }
                 println(json.encodeToString(CompartmentCapabilitiesReply.serializer(), reply))
                 if (reply is CompartmentCapabilitiesReply.Unavailable) exitProcess(2)
+            }
+            "compartment-vm-config" -> {
+                require(args.size in 3..4) { "Usage: rainbow-virtd compartment-vm-config [SOCKET] ID INSTANCE" }
+                val id = args[args.size - 2].also(::validateCompartmentId)
+                val uuid = CompartmentRuntime(CompartmentBackend.LIBVIRT_QEMU_SESSION, args.last()).instanceId
+                val runtime = currentUserRuntime()
+                val socket = if (args.size == 4) Path.of(args[1]) else runtime.path.resolve(SERVICE_SOCKET)
+                val record = exchange(runtime, socket, "compartment-vm-config $id $uuid", 13_000_000_000L)
+                val reply = try {
+                    json.decodeFromString(CompartmentVmConfigurationReply.serializer(), record)
+                } catch (error: kotlinx.serialization.SerializationException) {
+                    throw UnconfirmedAgentReply("The container service returned an invalid VM configuration reply", error)
+                }
+                if (reply is CompartmentVmConfigurationReply.Report && (reply.compartmentId != id || reply.instanceId != uuid)) {
+                    throw UnconfirmedAgentReply("The agent returned a different VM configuration")
+                }
+                println(json.encodeToString(CompartmentVmConfigurationReply.serializer(), reply))
+                if (reply is CompartmentVmConfigurationReply.Unavailable) exitProcess(2)
             }
             "compartment-display", "compartment-console" -> {
                 val hasExecution = args.size >= 5 && args[args.lastIndex - 1] == "--execution"
@@ -1326,6 +1346,15 @@ private fun servePeer(
                     command.startsWith("compartment-enter ") -> json.encodeToString(
                         CompartmentEnterReply.serializer(),
                         compartmentEnter(command.substringAfter(' '), bindings),
+                    )
+                    command.startsWith("compartment-vm-config ") -> json.encodeToString(
+                        CompartmentVmConfigurationReply.serializer(),
+                        forSelectedVm<CompartmentVmConfigurationReply>(command.substringAfter(' '), bindings, { CompartmentVmConfigurationReply.Unavailable(it) }) { compartment, vm, execution ->
+                            if (execution != null) CompartmentVmConfigurationReply.Unavailable("Specify only the selected enrolled VM UUID.")
+                            else readVmConfiguration(compartment, compartment.runtime.instanceId, {
+                                inventory.stillCurrent(snapshot) && inventory.stillBound(compartment.id, compartment.runtime, vm)
+                            })
+                        },
                     )
                     command.startsWith("compartment-capabilities ") -> json.encodeToString(
                         CompartmentCapabilitiesReply.serializer(),

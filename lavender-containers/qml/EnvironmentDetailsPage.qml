@@ -27,6 +27,20 @@ Rectangle {
     readonly property bool resourceSupported: known && detail.kind === "ROOTLESS_PODMAN" && (detail.workloadState === "running" || detail.workloadState === "paused")
     readonly property var observation: manager.resourceObservation.id === workloadId && known && manager.resourceObservation.instance === detail.instanceId ? manager.resourceObservation : ({})
     readonly property var resourceReport: observation.report || ({})
+    readonly property bool vmSupported: known && detail.kind === "LIBVIRT_QEMU_SESSION"
+    readonly property var configuration: manager.vmConfiguration.id === workloadId && known && manager.vmConfiguration.instance === detail.instanceId ? manager.vmConfiguration : ({})
+    readonly property var vmReport: configuration.report || ({})
+    function reported(value) { return value !== undefined && value !== null }
+    function memoryText(bytes) {
+        if (!reported(bytes)) return ""
+        return bytes >= 1073741824 ? (bytes / 1073741824).toLocaleString(Qt.locale(), "f", bytes % 1073741824 === 0 ? 0 : 1) + " GiB" : (bytes / 1048576).toFixed(0) + " MiB"
+    }
+    function loadVmConfig() { if (vmSupported) manager.loadVmConfiguration(workloadId) }
+    readonly property bool vmConfigured: vmSupported && !!configuration.report
+    readonly property var vmResourceItems: [
+        { label: "Virtual CPUs", value: vmReport.vcpus, maximum: vmReport.maxVcpus, display: reported(vmReport.vcpus) ? String(vmReport.vcpus) : "", maxDisplay: reported(vmReport.maxVcpus) ? String(vmReport.maxVcpus) : "" },
+        { label: "Memory", value: vmReport.memoryBytes, maximum: vmReport.maxMemoryBytes, display: memoryText(vmReport.memoryBytes), maxDisplay: memoryText(vmReport.maxMemoryBytes) }
+    ].filter(item => reported(item.value) || reported(item.maximum))
     function observed(reading) { return !!reading && reading.state === "OBSERVED" && reading.value !== undefined && reading.value !== null }
     function loadResources() { if (resourceSupported) manager.loadResourceObservation(workloadId) }
     readonly property string glyph: !known ? "" : detail.workloadState === "running" ? "●"
@@ -39,7 +53,7 @@ Rectangle {
     /// The sections come from the panel registry (tracker #1016 section 5): what the provider can do, in this UI mode, as far as
     /// this window has a view for it. `content` is the view's place in the stack below. A panel without a view yet is listed in
     /// Advanced only, greyed out, with the reason.
-    readonly property var views: ({ overview: 0, general: 1, applications: 2, network: 3, isolation: 4, activity: 5, details: 6 })
+    readonly property var views: ({ overview: 0, general: 1, applications: 2, network: 3, isolation: 4, activity: 5, details: 6, resources: 7, storage: 8 })
     readonly property var tabNames: ({ overview: "overviewTab", general: "generalTab", applications: "applicationsTab", network: "networkTab",
                                        isolation: "reachTab", activity: "activityTab", details: "advancedTab" })
     readonly property string uiMode: manager.uiMode
@@ -69,13 +83,14 @@ Rectangle {
         activityPane.lines = manager.activityFor(workloadId)
         manager.loadIsolation(workloadId)
         loadResources()
+        loadVmConfig()
     }
     readonly property var sections: {
         if (!known) return []
         const list = []
         for (const p of manager.panelsFor(detail.kind, uiMode)) {
             const content = views[p.id]
-            const works = p.available && content !== undefined
+            const works = p.available && content !== undefined && ((p.id !== "resources" && p.id !== "storage") || page.vmSupported)
             if (!works && uiMode !== "advanced") continue
             list.push({ key: p.id, title: p.title, tab: tabNames[p.id] || ("panel_" + p.id), content: works ? content : -1, enabled: works,
                         why: works ? "" : (!p.available ? p.providerName + " does not offer this." : unsupported),
@@ -102,6 +117,7 @@ Rectangle {
         page.initialized = true
         page.manager.loadIsolation(workloadId)
         loadResources()
+        loadVmConfig()
         applySection()
     }
 
@@ -110,6 +126,77 @@ Rectangle {
         id: sharing
         visible: false
         panel: page.manager.isolation
+    }
+
+    component VmResources: ColumnLayout {
+        spacing: LavenderPalette.spacing
+        Repeater {
+            model: page.vmResourceItems
+            RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Label { Layout.preferredWidth: 110; text: modelData.label; color: LavenderPalette.textMuted }
+                Label { objectName: modelData.label === "Virtual CPUs" ? "vmCpuValue" : "vmMemoryValue"; Layout.fillWidth: true; text: modelData.display; color: LavenderPalette.textPrimary; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; visible: modelData.display.length > 0 }
+                Label { visible: modelData.maxDisplay.length > 0 && modelData.maxDisplay !== modelData.display; text: "Max " + modelData.maxDisplay; color: LavenderPalette.textMuted }
+            }
+        }
+    }
+    component VmDisks: ColumnLayout {
+        spacing: LavenderPalette.spacing / 2
+        Label { visible: page.reported(page.vmReport.disks) && page.vmReport.disks.length === 0; text: "No configured storage devices"; color: LavenderPalette.textMuted }
+        Repeater {
+            model: page.vmReport.disks || []
+            Rectangle {
+                required property var modelData
+                required property int index
+                objectName: "vmDiskRow"
+                Layout.fillWidth: true
+                implicitHeight: diskRow.implicitHeight + 2 * LavenderPalette.spacing
+                color: index % 2 === 0 ? LavenderPalette.surfaceRaised : LavenderPalette.surface
+                RowLayout {
+                    id: diskRow
+                    anchors.fill: parent
+                    anchors.margins: LavenderPalette.spacing
+                    spacing: LavenderPalette.spacing
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.target || modelData.device || "Storage device"; color: LavenderPalette.textPrimary; font.bold: true; elide: Text.ElideRight }
+                        Label { Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.WordWrap; text: [modelData.device, modelData.bus, modelData.format].filter(v => !!v).join(" · "); visible: text.length > 0; color: LavenderPalette.textMuted }
+                    }
+                    Label { visible: page.reported(modelData.readOnly); text: modelData.readOnly ? "Read only" : "Writable"; color: LavenderPalette.textMuted }
+                }
+                Accessible.name: [modelData.target, modelData.device, modelData.bus, modelData.format, page.reported(modelData.readOnly) ? (modelData.readOnly ? "Read only" : "Writable") : ""].filter(v => !!v).join(", ")
+            }
+        }
+    }
+    component VmInterfaces: ColumnLayout {
+        spacing: LavenderPalette.spacing / 2
+        Label { visible: page.reported(page.vmReport.interfaces) && page.vmReport.interfaces.length === 0; text: "No configured network interfaces"; color: LavenderPalette.textMuted }
+        Repeater {
+            model: page.vmReport.interfaces || []
+            Rectangle {
+                required property var modelData
+                required property int index
+                objectName: "vmInterfaceRow"
+                Layout.fillWidth: true
+                implicitHeight: interfaceRow.implicitHeight + 2 * LavenderPalette.spacing
+                color: index % 2 === 0 ? LavenderPalette.surfaceRaised : LavenderPalette.surface
+                RowLayout {
+                    id: interfaceRow
+                    anchors.fill: parent
+                    anchors.margins: LavenderPalette.spacing
+                    Label { Layout.fillWidth: true; textFormat: Text.PlainText; text: modelData.type || "Network interface"; color: LavenderPalette.textPrimary; font.bold: true; elide: Text.ElideRight }
+                    Label { visible: !!modelData.model; textFormat: Text.PlainText; text: modelData.model || ""; color: LavenderPalette.textMuted }
+                }
+                Accessible.name: [modelData.type, modelData.model].filter(v => !!v).join(", ")
+            }
+        }
+    }
+    component VmConfigStatus: RowLayout {
+        Layout.fillWidth: true
+        Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: page.configuration.pending ? "Reading configured hardware…" : "Configuration could not be read"; color: LavenderPalette.textMuted }
+        Button { objectName: "retryVmConfiguration"; text: "Retry"; visible: !page.configuration.pending; onClicked: page.loadVmConfig() }
     }
 
     ColumnLayout {
@@ -237,10 +324,53 @@ Rectangle {
                     GridLayout {
                         objectName: "overviewCards"
                         visible: page.known
-                        width: Math.min(parent.width, 920)
+                        width: Math.min(parent.width, 1120)
                         columns: width >= 680 ? 2 : 1
                         rowSpacing: LavenderPalette.spacing
                         columnSpacing: LavenderPalette.spacing
+                        GroupBox {
+                            objectName: "vmConfigurationOverview"
+                            title: "Configured hardware"
+                            visible: page.vmSupported
+                            Layout.fillWidth: true
+                            Layout.columnSpan: parent.columns
+                            Layout.alignment: Qt.AlignTop
+                            ColumnLayout {
+                                anchors.fill: parent
+                                spacing: LavenderPalette.spacing
+                                RowLayout {
+                                    visible: page.vmConfigured
+                                    Layout.fillWidth: true
+                                    Label { Layout.fillWidth: true; text: "Persistent configuration · read only"; color: LavenderPalette.textMuted }
+                                    ToolButton { objectName: "refreshVmConfiguration"; icon.name: "view-refresh"; text: "Refresh configuration"; display: AbstractButton.IconOnly; onClicked: page.loadVmConfig() }
+                                }
+                                VmConfigStatus { visible: !page.vmConfigured }
+                                VmResources { visible: page.vmConfigured && page.vmResourceItems.length > 0; Layout.fillWidth: true }
+                                GridLayout {
+                                    visible: page.vmConfigured && (page.reported(page.vmReport.disks) || page.reported(page.vmReport.interfaces))
+                                    Layout.fillWidth: true
+                                    columns: width >= 680 ? 2 : 1
+                                    rowSpacing: LavenderPalette.spacing
+                                    columnSpacing: LavenderPalette.spacingLarge
+                                    ColumnLayout {
+                                        visible: page.reported(page.vmReport.disks)
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.alignment: Qt.AlignTop
+                                        Label { text: "Storage"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                                        VmDisks { Layout.fillWidth: true }
+                                    }
+                                    ColumnLayout {
+                                        visible: page.reported(page.vmReport.interfaces)
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.alignment: Qt.AlignTop
+                                        Label { text: "Network"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                                        VmInterfaces { Layout.fillWidth: true }
+                                    }
+                                }
+                            }
+                        }
                         GroupBox {
                             title: "Host and isolation"
                             Layout.fillWidth: true
@@ -440,14 +570,18 @@ Rectangle {
                 ColumnLayout {
                     width: networkScroll.availableWidth
                     spacing: LavenderPalette.spacing
+                    VmConfigStatus { visible: page.vmSupported && !page.vmConfigured }
+                    Label { visible: page.vmConfigured && page.reported(page.vmReport.interfaces); text: "Configured network interfaces"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                    VmInterfaces { visible: page.vmConfigured && page.reported(page.vmReport.interfaces); Layout.fillWidth: true }
                     Label {
                         objectName: "networkNotice"
+                        visible: !page.vmSupported || (page.vmConfigured && !page.reported(page.vmReport.interfaces))
                         Layout.fillWidth: true
-                        wrapMode: Text.Wrap
+                        wrapMode: Text.WordWrap
                         color: LavenderPalette.textMuted
-                        text: "Network settings are not available. See Isolation for reported access."
+                        text: "Network configuration is not reported. See Isolation for observed access."
                     }
-                    Button { text: "Show Isolation"; onClicked: tabs.currentIndex = Math.max(0, page.sections.findIndex(s => s.key === "isolation")) }
+
                 }
             }
 
@@ -531,6 +665,33 @@ Rectangle {
                     }
                 }
             }
+            ScrollView {
+                id: vmResourcesScroll
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: vmResourcesScroll.availableWidth
+                    spacing: LavenderPalette.spacing
+                    Label { text: "Configured CPU and memory"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                    VmConfigStatus { visible: !page.vmConfigured }
+                    VmResources { visible: page.vmConfigured && page.vmResourceItems.length > 0; Layout.fillWidth: true }
+                    Label { visible: page.vmConfigured && page.vmResourceItems.length === 0; text: "CPU and memory are not reported"; color: LavenderPalette.textMuted }
+                }
+            }
+            ScrollView {
+                id: vmStorageScroll
+                clip: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: vmStorageScroll.availableWidth
+                    spacing: LavenderPalette.spacing
+                    Label { text: "Configured storage"; font.bold: true; font.pixelSize: LavenderPalette.fontSizeTitle; color: LavenderPalette.textPrimary }
+                    VmConfigStatus { visible: !page.vmConfigured }
+                    VmDisks { visible: page.vmConfigured && page.reported(page.vmReport.disks); Layout.fillWidth: true }
+                    Label { visible: page.vmConfigured && !page.reported(page.vmReport.disks); text: "Storage configuration is not reported"; color: LavenderPalette.textMuted }
+                }
+            }
+
         }
         }
     }

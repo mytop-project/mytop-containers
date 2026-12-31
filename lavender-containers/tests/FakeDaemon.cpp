@@ -256,7 +256,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
     } else if (words.at(1) == QLatin1String("compartment-force-stop") && words.size() == 5) {
         setState(words.at(2), QStringLiteral("shutoff"));
         reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), QStringLiteral("force-stop")}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}};
-    } else if (words.at(1).startsWith(QLatin1String("compartment-")) && words.at(1) != QLatin1String("compartment-capabilities") && words.size() == 4) {
+    } else if (words.size() == 4 && QStringList{QStringLiteral("compartment-start"), QStringLiteral("compartment-stop"),
+                                                 QStringLiteral("compartment-pause"), QStringLiteral("compartment-resume")}.contains(words.at(1))) {
         const QString verb = words.at(1).mid(int(sizeof("compartment-")) - 1);
         const QString id = words.at(2);
         if (id == stuckId) {
@@ -294,6 +295,21 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
             setState(id, next);
             reply = {{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), next}};
         }
+    } else if (words.at(1) == QLatin1String("compartment-vm-config") && words.size() == 4) {
+        if (words.at(2) == QLatin1String("win") && words.at(3) == VmInstance && !vmConfigUnavailable) {
+            reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("compartmentId"), words.at(2)},
+                     {QStringLiteral("instanceId"), vmConfigInstanceOverride.isEmpty() ? VmInstance : vmConfigInstanceOverride},
+                     {QStringLiteral("vcpus"), 4}, {QStringLiteral("maxVcpus"), 8},
+                     {QStringLiteral("memoryBytes"), 8589934592.0}, {QStringLiteral("maxMemoryBytes"), 17179869184.0},
+                     {QStringLiteral("disks"), QJsonArray{
+                         QJsonObject{{QStringLiteral("target"), QStringLiteral("vda")}, {QStringLiteral("device"), QStringLiteral("disk")},
+                             {QStringLiteral("bus"), QStringLiteral("virtio")}, {QStringLiteral("format"), QStringLiteral("qcow2")}, {QStringLiteral("readOnly"), false}},
+                         QJsonObject{{QStringLiteral("target"), QStringLiteral("sda")}, {QStringLiteral("device"), QStringLiteral("cdrom")},
+                             {QStringLiteral("bus"), QStringLiteral("sata")}, {QStringLiteral("format"), QStringLiteral("raw")}, {QStringLiteral("readOnly"), true}}}},
+                     {QStringLiteral("interfaces"), QJsonArray{
+                         QJsonObject{{QStringLiteral("type"), QStringLiteral("user")}, {QStringLiteral("model"), QStringLiteral("virtio")}},
+                         QJsonObject{{QStringLiteral("type"), QStringLiteral("bridge")}, {QStringLiteral("model"), QStringLiteral("e1000")}}}}};
+        } else reply = {{QStringLiteral("type"), QStringLiteral("unavailable")}, {QStringLiteral("reason"), QStringLiteral("NOT_AVAILABLE")}};
     } else if (words.at(1) == QLatin1String("compartment-resource-observations") && words.size() == 3) {
         if (words.at(2) == QLatin1String("web")) {
             const QJsonObject pressureSample{{QStringLiteral("avg10"), 1.2}, {QStringLiteral("avg60"), 0.4}, {QStringLiteral("avg300"), 0.2}, {QStringLiteral("totalUsec"), 5000}};

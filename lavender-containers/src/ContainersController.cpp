@@ -902,6 +902,32 @@ void ContainersController::loadResourceObservation(const QString &id)
     }, 15000);
 }
 
+void ContainersController::loadVmConfiguration(const QString &id)
+{
+    const quint64 request = ++m_vmConfigurationRequest;
+    m_vmConfiguration = {};
+    Q_EMIT vmConfigurationChanged();
+    const QJsonObject item = m_model.workload(id);
+    const QString instance = item.value(QStringLiteral("instanceId")).toString();
+    if (item.value(QStringLiteral("kind")).toString() != QLatin1String("LIBVIRT_QEMU_SESSION")
+        || !QRegularExpression(QStringLiteral("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")).match(instance).hasMatch()) return;
+
+    // Read the persistent libvirt definition for this enrolled instance, not live utilization.
+    m_vmConfiguration = {{QStringLiteral("id"), id}, {QStringLiteral("instance"), instance}, {QStringLiteral("pending"), true}};
+    Q_EMIT vmConfigurationChanged();
+    m_client.request(QStringLiteral("compartment-vm-config %1 %2").arg(id, instance),
+                     [this, request, id, instance](const QJsonObject &reply, const QString &error) {
+        if (request != m_vmConfigurationRequest || m_model.workload(id).value(QStringLiteral("instanceId")).toString() != instance) return;
+        const bool matched = error.isEmpty() && reply.value(QStringLiteral("type")).toString() == QLatin1String("report")
+            && reply.value(QStringLiteral("compartmentId")).toString() == id
+            && reply.value(QStringLiteral("instanceId")).toString() == instance;
+        m_vmConfiguration = {{QStringLiteral("id"), id}, {QStringLiteral("instance"), instance}, {QStringLiteral("pending"), false}};
+        if (matched) m_vmConfiguration.insert(QStringLiteral("report"), reply.toVariantMap());
+        else m_vmConfiguration.insert(QStringLiteral("unavailable"), true);
+        Q_EMIT vmConfigurationChanged();
+    }, 15000);
+}
+
 void ContainersController::setImageCommand(const QString &command)
 {
     if (command != m_imageCommand) {

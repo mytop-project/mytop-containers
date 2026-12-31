@@ -1742,7 +1742,7 @@ esac
         QCOMPARE(one("planImage")->property("text").toString(), QStringLiteral("localhost/fixture:7"));
         QCOMPARE(one("planName")->property("text").toString(), QStringLiteral("fixture-box"));
         const QString output = qEnvironmentVariable("RAINBOW_MANAGER_SCREENSHOT_DIR");
-        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-wide.png"))); }
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-name-first-wide.png"))); }
         QVERIFY(chooseProvider("podman-user"));
         QVERIFY(waitFor([&] { return page->property("plan").toMap().value("status").toString() == QStringLiteral("ready"); }));
         QCOMPARE(page->property("plan").toMap().value("create").toString(), QStringLiteral("integrated-create"));
@@ -1753,7 +1753,7 @@ esac
         window.resize(540, 760); frame->setSize(QSizeF(540, 760));
         QVERIFY(QMetaObject::invokeMethod(one("directResources"), "clicked"));
         QVERIFY(waitFor([&] { return one("planCreate")->mapToScene(one("planCreate")->boundingRect().bottomRight()).y() < window.height(); }));
-        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-final-compact.png"))); }
+        if (!output.isEmpty()) { QTest::qWait(250); QVERIFY(window.grabWindow().save(QDir(output).filePath("rainbow-create-name-first-compact.png"))); }
         // Empty local result must leave a typed image usable, not recreate a synthetic registry catalog.
         QVERIFY(imageFile.open(QIODevice::WriteOnly | QIODevice::Truncate)); imageFile.write("#!/bin/sh\necho '[]'\n"); imageFile.close();
         controller.loadLocalImages(); QVERIFY(waitFor([&] { return controller.localImages().isEmpty(); }));
@@ -2331,7 +2331,34 @@ esac
         QVERIFY(QMetaObject::invokeMethod(one("expandInspector"), "clicked"));
         QVERIFY(waitFor([&] { return one("detailsTitle") && one("detailsTitle")->property("text").toString() == QStringLiteral("Windows"); }));
         QVERIFY(one("overviewCards")->isVisible());
-        QVERIFY(capture("rainbow-full-details-final-vm.png"));
+        const auto visibleOne = [&](const QString &name) -> QQuickItem * {
+            for (auto *item : allItems(frame, name)) if (item->isVisible()) return item;
+            return nullptr;
+        };
+        QVERIFY(waitFor([&] { return visibleOne("vmCpuValue") && visibleOne("vmCpuValue")->property("text").toString() == QStringLiteral("4"); }));
+        QCOMPARE(visibleOne("vmMemoryValue")->property("text").toString(), QStringLiteral("8 GiB"));
+        QVERIFY(visibleOne("vmDiskRow"));
+        QVERIFY(visibleOne("vmInterfaceRow"));
+        QVERIFY(daemon.requests.join('\n').contains(QStringLiteral("compartment-vm-config win")));
+        QVERIFY(capture("rainbow-vm-config-wide.png"));
+        QVERIFY(one("panel_resources")->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(one("panel_resources"), "clicked"));
+        QVERIFY(waitFor([&] { return visibleOne("vmCpuValue"); }));
+        QVERIFY(capture("rainbow-vm-cpu-memory.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("panel_storage"), "clicked"));
+        QVERIFY(waitFor([&] { return visibleOne("vmDiskRow"); }));
+        QVERIFY(capture("rainbow-vm-storage.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("networkTab"), "clicked"));
+        QVERIFY(waitFor([&] { return visibleOne("vmInterfaceRow"); }));
+        QVERIFY(capture("rainbow-vm-network.png"));
+        QVERIFY(QMetaObject::invokeMethod(one("overviewTab"), "clicked"));
+        // A failed read must remove the previous exact configuration, and retry can restore it.
+        daemon.vmConfigUnavailable = true;
+        QVERIFY(QMetaObject::invokeMethod(visibleOne("refreshVmConfiguration"), "clicked"));
+        QVERIFY(waitFor([&] { return visibleOne("retryVmConfiguration") && !visibleOne("vmCpuValue"); }));
+        daemon.vmConfigUnavailable = false;
+        QVERIFY(QMetaObject::invokeMethod(visibleOne("retryVmConfiguration"), "clicked"));
+        QVERIFY(waitFor([&] { return visibleOne("vmCpuValue") && visibleOne("vmCpuValue")->property("text").toString() == QStringLiteral("4"); }));
         QVERIFY(QMetaObject::invokeMethod(one("generalTab"), "clicked"));
         QVERIFY(capture("rainbow-wide-general.png"));
         QVERIFY(QMetaObject::invokeMethod(one("detailsBack"), "clicked"));
@@ -2385,6 +2412,13 @@ esac
         QVERIFY(capture("rainbow-compact-overview-technical.png"));
         QVERIFY(QMetaObject::invokeMethod(one("technicalDetailsToggle"), "clicked"));
         QVERIFY(waitFor([&] { return !overviewFacts.first()->isVisible(); }));
+        QVERIFY(QMetaObject::invokeMethod(one("detailsBack"), "clicked"));
+        QVERIFY(waitFor([&] { return !one("detailsTitle"); }));
+        QVERIFY(clickRow("win"));
+        QVERIFY(QMetaObject::invokeMethod(one("toolbarDetails"), "clicked"));
+        QVERIFY(waitFor([&] { return one("detailsTitle") && one("detailsTitle")->property("text").toString() == QStringLiteral("Windows"); }));
+        QVERIFY(waitFor([&] { return visibleOne("vmCpuValue") && visibleOne("vmCpuValue")->property("text").toString() == QStringLiteral("4"); }));
+        QVERIFY(capture("rainbow-vm-config-compact.png"));
         controller.setUiMode(QStringLiteral("simple"));
         delete frame;
     }

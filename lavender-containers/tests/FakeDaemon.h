@@ -30,6 +30,9 @@ public:
     QString forceStopFails;
     /// When set, a VM stop answers failed with this reason (as when the guest ignores the request).
     QString vmStopFails;
+    /// Override the instance or refuse a VM configuration report to exercise stale/unsupported responses.
+    QString vmConfigInstanceOverride;
+    bool vmConfigUnavailable = false;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
     /// Whether this daemon knows `compartment-enter` and `providers` (tracker #994 3.1 and 3.2); false is an older one.
