@@ -138,6 +138,11 @@ internal fun podmanUserRecord(host: HostView, run: (List<String>) -> ProviderOut
     )
 }
 
+/** New services report the tools the VM implementation actually invokes. Older fixture reports have no tool list. */
+private fun missingVmTool(report: HostCapabilityReport) = report.tools.firstOrNull {
+    it.id in setOf("QEMU_IMG", "LIBVIRT_PYTHON") && it.status != CapabilityStatus.AVAILABLE
+}
+
 private val LIBVIRT_CAPABILITY_WORDS = listOf(
     HostCapability.KVM_DEVICE to "KVM acceleration",
     HostCapability.OVMF_UEFI to "UEFI firmware",
@@ -168,6 +173,10 @@ internal fun libvirtSessionRecord(host: HostView, report: HostCapabilityReport, 
             setup = installCommand(host, "libvirt-daemon-kvm qemu-kvm python3-libvirt"),
         )
     }
+    missingVmTool(report)?.let {
+        return base.copy(status = if (it.status == CapabilityStatus.UNKNOWN) ProviderStatus.UNREACHABLE else ProviderStatus.NOT_INSTALLED,
+            reason = it.detail, setup = if (it.status == CapabilityStatus.UNKNOWN) null else installCommand(host, "qemu-img python3-libvirt"))
+    }
     return base.copy(
         capabilities = listOf("Create", "Start and stop", "Pause", "Console", "Display") +
             LIBVIRT_CAPABILITY_WORDS.filter { (capability, _) -> report.usable(capability) }.map { it.second },
@@ -192,6 +201,10 @@ internal fun libvirtSystemRecord(
         reason = "This report did not ask libvirt whether you may open qemu:///system.",
     )
     if (probe == null) return base
+    missingVmTool(report)?.let {
+        return base.copy(status = if (it.status == CapabilityStatus.UNKNOWN) ProviderStatus.UNREACHABLE else ProviderStatus.NOT_INSTALLED,
+            reason = it.detail)
+    }
     if (socket?.detail?.startsWith("No qemu:///system socket") == true) {
         return base.copy(status = ProviderStatus.NOT_INSTALLED, reason = "libvirt's system daemon is not running or not installed: there is no socket under /run/libvirt.",
             setup = "sudo dnf install libvirt-daemon-kvm qemu-kvm python3-libvirt (then enable the libvirt socket)")

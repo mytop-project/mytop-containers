@@ -6,6 +6,9 @@ import dev.droidtop.shared.containers.engine.CapabilityStatus
 import dev.droidtop.shared.containers.engine.EvidenceBasis
 import dev.droidtop.shared.containers.engine.HostCapability
 import dev.droidtop.shared.containers.engine.HostCapabilityReport
+import dev.droidtop.shared.containers.engine.HostDistribution
+import dev.droidtop.shared.containers.engine.HostToolEvidence
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +38,10 @@ internal interface HostView {
     fun helpText(path: String): String? = null
     /** [path] with every symlink resolved, or null when it cannot be (or a fake host does not model links). */
     fun realPath(path: String): String? = null
+    /** Whether an executable at an exact path can be run by the service user. */
+    fun executable(path: String): Boolean = exists(path)
+    /** Import the same system Python modules used by the VM backend and viewers, without starting a guest. */
+    fun pythonModules(): Map<String, Boolean>? = null
 }
 
 internal object RealHost : HostView {
@@ -72,6 +79,18 @@ internal object RealHost : HostView {
     } catch (_: IOException) {
         null
     }
+    override fun executable(path: String): Boolean = Files.isRegularFile(Path.of(path)) && Files.isExecutable(Path.of(path))
+    override fun pythonModules(): Map<String, Boolean>? {
+        if (!executable("/usr/bin/python3")) return emptyMap()
+        return try {
+            val result = runProvider(listOf("/usr/bin/python3", "-I", "-c", PYTHON_TOOL_PROBE), seconds = 4, maxBytes = 8192)
+            if (result.exitCode != 0) null else Json.decodeFromString<Map<String, Boolean>>(result.stdout)
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
     override fun realPath(path: String): String? = try {
         Path.of(path).toRealPath().toString()
     } catch (_: IOException) {
@@ -79,6 +98,73 @@ internal object RealHost : HostView {
     } catch (_: RuntimeException) {
         null
     }
+}
+
+// Use the system interpreter, not a user Python environment. Imports do not open a display or a libvirt connection.
+private val PYTHON_TOOL_PROBE = """
+import json
+def check(kind):
+    try:
+        if kind == "libvirt":
+            import libvirt
+        else:
+            import gi
+            gi.require_version("Gtk", "3.0")
+            if kind == "spice":
+                gi.require_version("SpiceClientGLib", "2.0")
+                gi.require_version("SpiceClientGtk", "3.0")
+                from gi.repository import Gtk, SpiceClientGLib, SpiceClientGtk
+            else:
+                gi.require_version("GtkVnc", "2.0")
+                from gi.repository import Gtk, GtkVnc
+        return True
+    except Exception:
+        return False
+print(json.dumps({kind: check(kind) for kind in ("libvirt", "spice", "vnc")}))
+""".trimIndent()
+
+internal fun hostDistribution(host: HostView): HostDistribution? {
+    val release = host.readText("/etc/os-release") ?: host.readText("/usr/lib/os-release") ?: return null
+    val id = release.lineSequence().firstOrNull { it.startsWith("ID=") }?.substringAfter('=')?.trim()
+        ?.removeSurrounding("\"")?.removeSurrounding("'")?.lowercase() ?: return null
+    if (!Regex("[a-z0-9][a-z0-9_-]{0,63}").matches(id)) return null
+    return HostDistribution(id, host.exists("/run/ostree-booted"))
+}
+
+internal fun probeStackTools(host: HostView): List<HostToolEvidence> {
+    fun tool(id: String, path: String): HostToolEvidence {
+        val found = host.executable(path)
+        return HostToolEvidence(id, if (found) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE,
+            if (found) "Executable at $path" else "No executable at $path")
+    }
+    val modules = host.pythonModules()
+    fun module(id: String, key: String, label: String): HostToolEvidence {
+        val status = when {
+            !host.executable("/usr/bin/python3") -> CapabilityStatus.UNAVAILABLE
+            modules == null || !modules.containsKey(key) -> CapabilityStatus.UNKNOWN
+            modules[key] == true -> CapabilityStatus.AVAILABLE
+            else -> CapabilityStatus.UNAVAILABLE
+        }
+        return HostToolEvidence(id, status, when (status) {
+            CapabilityStatus.AVAILABLE -> "$label imports with system Python"
+            CapabilityStatus.UNKNOWN -> "System Python could not verify $label"
+            CapabilityStatus.UNAVAILABLE -> "$label is not available to system Python"
+        })
+    }
+    val helper = listOf("/usr/bin/pasta", "/usr/bin/slirp4netns").firstOrNull(host::executable)
+    val runtime = host.env("XDG_RUNTIME_DIR")?.takeIf { it.startsWith("/") }?.trimEnd('/')
+    val display = host.env("WAYLAND_DISPLAY")?.takeIf { Regex("wayland-[0-9]+").matches(it) }
+    val wayland = runtime != null && display != null && host.accessible("$runtime/$display", true)
+    return listOf(
+        HostToolEvidence("WAYLAND_SOCKET", if (wayland) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE,
+            if (wayland) "The desktop Wayland socket is accessible" else "No accessible session Wayland socket was reported"),
+        tool("QEMU_IMG", "/usr/bin/qemu-img"),
+        module("LIBVIRT_PYTHON", "libvirt", "libvirt bindings"),
+        module("SPICE_VIEWER", "spice", "SPICE viewer bindings"),
+        module("VNC_VIEWER", "vnc", "VNC viewer bindings"),
+        HostToolEvidence("ROOTLESS_NETWORK", if (helper != null) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE,
+            if (helper != null) "Found $helper; Podman still checks its network configuration" else "Neither pasta nor slirp4netns was found"),
+    )
 }
 
 private val USB_DEVICE_DIR_FILES = listOf("busnum", "devnum")
@@ -145,6 +231,8 @@ internal fun probeHostCapabilities(host: HostView = RealHost): HostCapabilityRep
     fun observed(cap: HostCapability, available: Boolean, detail: String) = evidence(cap,
         if (available) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE, EvidenceBasis.OBSERVED, detail)
     return HostCapabilityReport(
+        tools = probeStackTools(host),
+        distribution = hostDistribution(host),
         bridges = bridges.names,
         videoNodes = videos,
         usbNodes = usb,

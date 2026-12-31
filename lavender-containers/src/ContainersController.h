@@ -77,6 +77,8 @@ public:
     /// against what the service reported and this computer's size. Returns the plan as data, with `visible`: the
     /// questions each UI mode shows. The same request gives the same plan in every mode.
     Q_INVOKABLE QVariantMap plan(const QVariantMap &request) const;
+    /// Read-only, feature-specific host requirements and package suggestions for this plan.
+    Q_INVOKABLE QVariantMap stackReadiness(const QVariantMap &plan, const QString &family, bool full, bool seed) const;
     /// Creates what a ready plan describes, through the same operations as the forms. `input` holds what the plan does not:
     /// {name, image, installer, folders: [{path, readOnly}]}. Returns an empty string, or why nothing was sent.
     Q_INVOKABLE QString createFromPlan(const QVariantMap &request, const QVariantMap &input);

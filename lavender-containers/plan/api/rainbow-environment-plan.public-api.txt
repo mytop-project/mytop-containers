@@ -145,6 +145,7 @@ QList<ConflictChoice> choices;
 struct Request {
 QJsonObject answers;
 QString provider;
+QString family;
 QString preset;
 std::optional<Resources> resources;
 QString name;

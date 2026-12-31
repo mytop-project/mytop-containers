@@ -315,9 +315,18 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
     const int floor = floorId.isEmpty() ? 0 : m_contract.isolationStrength(floorId);
     const QString trustNeed = needText(QStringLiteral("trust"), trust);
 
+    const QString family = request.family;
+    if (!family.isEmpty() && family != QLatin1String("container") && family != QLatin1String("vm"))
+        errors.append(m_contract.message(QStringLiteral("PLAN_UNKNOWN_ANSWER"), {family, tr("environment kind")}, QStringLiteral("family")));
+    const auto inFamily = [&](const ProviderDescriptor &p) { return family.isEmpty() || p.family == family; };
     QList<Evaluation> evaluations;
     for (const ProviderDescriptor &p : m_contract.providers()) {
         Evaluation e = evaluate(p, plan.requirements, caps);
+        if (!inFamily(p)) {
+            e.available = false;
+            e.fits = false;
+            e.reasons = {m_contract.message(QStringLiteral("PLAN_PROVIDER_CANNOT"), {p.name, tr("run as the selected environment kind")}, QStringLiteral("family"))};
+        }
         Candidate c{p.id, p.isolation, e.fits, e.reasons};
         if (e.fits && m_contract.isolationStrength(p.isolation) < floor) {
             c.fits = false;
@@ -368,7 +377,8 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
             }
             // Why this one: either nothing is stronger, or the strongest that was passed over says why.
             int strongest = 0;
-            for (const ProviderDescriptor &p : m_contract.providers()) strongest = qMax(strongest, m_contract.isolationStrength(p.isolation));
+            for (const ProviderDescriptor &p : m_contract.providers())
+                if (inFamily(p)) strongest = qMax(strongest, m_contract.isolationStrength(p.isolation));
             const QString label = m_contract.isolationLabel(chosen->isolation);
             if (bestStrength >= strongest) {
                 plan.reason = tr("%1 (%2): the strongest isolation there is.").arg(label, chosen->name);
@@ -435,7 +445,7 @@ Plan Planner::plan(const Request &request, const Capabilities &caps) const
                 const QString f = m_contract.trustFloor(t);
                 const int fs = f.isEmpty() ? 0 : m_contract.isolationStrength(f);
                 for (const ProviderDescriptor &p : m_contract.providers())
-                    if (m_contract.isolationStrength(p.isolation) >= fs && evaluate(p, reqs, caps).fits) return true;
+                    if (inFamily(p) && m_contract.isolationStrength(p.isolation) >= fs && evaluate(p, reqs, caps).fits) return true;
                 return false;
             };
             QList<const Question *> order;

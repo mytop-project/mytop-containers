@@ -256,7 +256,7 @@ ColumnLayout {
         Component {
             id: planCreate
             PlanCreatePage {
-                direct: true
+                direct: false
                 directAllowed: true
                 manager: environmentPage.manager
                 initialImage: environmentPage.createImage

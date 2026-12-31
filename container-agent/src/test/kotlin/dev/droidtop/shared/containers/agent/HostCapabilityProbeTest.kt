@@ -16,12 +16,14 @@ private class FakeHost(
     val files: MutableMap<String, String?> = mutableMapOf(),
     val denied: Set<String> = emptySet(),
     val environment: Map<String, String> = mapOf("XDG_RUNTIME_DIR" to "/run/user/1000"),
+    val modules: Map<String, Boolean>? = null,
 ) : HostView {
     override fun exists(path: String) = path in files
     override fun readText(path: String) = files[path]
     override fun accessible(path: String, write: Boolean) = path in files && path !in denied
     override fun list(dir: String) = files.keys.filter { it.startsWith("$dir/") && '/' !in it.removePrefix("$dir/") }.sorted()
     override fun env(name: String) = environment[name]
+    override fun pythonModules() = modules
 }
 
 private fun descriptor(vararg features: String, uefi: Boolean = true, arch: String = "x86_64") = """
@@ -34,6 +36,31 @@ private fun descriptor(vararg features: String, uefi: Boolean = true, arch: Stri
 class HostCapabilityProbeTest {
     private fun report(host: HostView) = probeHostCapabilities(host)
     private fun HostCapabilityReport.of(c: HostCapability) = evidence.single { it.capability == c }
+
+    @Test
+    fun stackToolsAndDistributionAreObservedWithoutAssumingImports() {
+        val host = FakeHost(mutableMapOf(
+            "/etc/os-release" to "NAME=Fedora\nID=\"fedora\"\n",
+            "/run/ostree-booted" to "",
+            "/usr/bin/python3" to "",
+            "/usr/bin/qemu-img" to "",
+            "/usr/bin/pasta" to "",
+        ), modules = mapOf("libvirt" to true, "spice" to false, "vnc" to true))
+        val report = report(host)
+        assertEquals("fedora", report.distribution?.id)
+        assertEquals(true, report.distribution?.imageBased)
+        assertEquals(CapabilityStatus.AVAILABLE, report.tools.single { it.id == "QEMU_IMG" }.status)
+        assertEquals(CapabilityStatus.AVAILABLE, report.tools.single { it.id == "LIBVIRT_PYTHON" }.status)
+        assertEquals(CapabilityStatus.UNAVAILABLE, report.tools.single { it.id == "SPICE_VIEWER" }.status)
+        assertEquals(CapabilityStatus.AVAILABLE, report.tools.single { it.id == "VNC_VIEWER" }.status)
+        assertEquals(CapabilityStatus.AVAILABLE, report.tools.single { it.id == "ROOTLESS_NETWORK" }.status)
+        val wayland = FakeHost(mutableMapOf("/run/user/1000/wayland-0" to ""),
+            environment = mapOf("XDG_RUNTIME_DIR" to "/run/user/1000", "WAYLAND_DISPLAY" to "wayland-0"))
+        assertEquals(CapabilityStatus.AVAILABLE, report(wayland).tools.single { it.id == "WAYLAND_SOCKET" }.status)
+        val unknown = report(FakeHost(mutableMapOf("/usr/bin/python3" to "", "/etc/os-release" to "ID=bad;command")))
+        assertNull(unknown.distribution)
+        assertEquals(CapabilityStatus.UNKNOWN, unknown.tools.single { it.id == "LIBVIRT_PYTHON" }.status)
+    }
 
     @Test
     fun everyCapabilityIsReportedExactlyOnce() {

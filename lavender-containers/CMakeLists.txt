@@ -19,6 +19,7 @@ add_library(lavendercontainers SHARED
     src/WorkloadModel.cpp
     src/WorkloadFilter.cpp
     src/ContainersController.cpp
+    src/StackReadiness.cpp
     src/Register.cpp
 )
 target_include_directories(lavendercontainers PUBLIC src)
@@ -50,9 +51,14 @@ qt_add_resources(lavendercontainers lavendercontainers_qml
         qml/TemplatesPage.qml
         qml/SettingsPage.qml
         qml/PlanCreatePage.qml
+        qml/HostStackCheck.qml
         qml/ActivityPage.qml
         qml/ProvidersPage.qml
         qml/TrayPopup.qml
+)
+
+qt_add_resources(lavendercontainers rainbow_stack_catalog
+    PREFIX "/rainbow-stack" BASE stack FILES stack/requirements.json
 )
 
 # The QML module plugin that `import Lavender.Containers` loads in the applet and the settings module.
@@ -115,3 +121,9 @@ foreach(style Basic Fusion org.kde.desktop)
 endforeach()
 # The specs the forms build are compared with this file, which the daemon's own tests decode with the real VmSpec and IntegratedSpec.
 target_compile_definitions(tst_views PRIVATE KCM_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/kcm/contents/ui/main.qml" SPEC_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/spec-fixtures.json")
+
+# Validate the data-driven stack catalog without needing a running hypervisor.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME stack_catalog COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/stack/check-catalog.py)
+endif()

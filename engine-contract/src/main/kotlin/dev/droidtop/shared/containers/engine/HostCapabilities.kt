@@ -89,10 +89,21 @@ data class CameraRoute(
     val reason: String? = null,
 )
 
+/** A separately probed host tool. Presence is not proof that a guest can use it. */
+@Serializable
+data class HostToolEvidence(val id: String, val status: CapabilityStatus, val detail: String)
+
+/** The host distribution, when its os-release identifies it. */
+@Serializable
+data class HostDistribution(val id: String, val imageBased: Boolean)
+
 /** A point-in-time probe. It reports facilities only; it does not grant a workload any guarantee. */
 @Serializable
 data class HostCapabilityReport(
     val evidence: List<CapabilityEvidence>,
+    /** Additional tooling checked by newer services; absent on older services. */
+    val tools: List<HostToolEvidence> = emptyList(),
+    val distribution: HostDistribution? = null,
     /** Bridges QEMU's bridge helper will attach a guest to, from its policy file. */
     val bridges: List<String> = emptyList(),
     /** The trusted `virtiofsd` the probe verified, or null when none was. Never filled from a spec. */

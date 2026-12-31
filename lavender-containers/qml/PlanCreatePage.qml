@@ -67,6 +67,21 @@ Rectangle {
     // What the person said so far. Everything else is worked out by the plan.
     property var answers: ({})
     property string chosenProvider: ""
+    /// Optional kind chosen at the start. Provider selection still follows the live capability report.
+    property string requestedFamily: ""
+    readonly property var families: {
+        const ids = []
+        for (const p of manager.planProviders()) if (!ids.includes(p.family)) ids.push(p.family)
+        return ids
+    }
+    function familyLabel(id) { return id === "vm" ? "Virtual machine" : id === "container" ? "Container" : "Automatic" }
+    function chooseFamily(id) {
+        requestedFamily = id
+        chosenProvider = ""
+        sizes = null
+        preset = ""
+        createError = ""
+    }
     property string preset: ""
     /// Explicit sizes, or null for the preset.
     property var sizes: null
@@ -76,7 +91,7 @@ Rectangle {
     property var pendingDevices: []
 
     readonly property var questions: manager.planQuestions()
-    readonly property var request: ({ answers: answers, provider: chosenProvider, preset: preset, resources: sizes, name: nameField.text })
+    readonly property var request: ({ answers: answers, provider: chosenProvider, family: requestedFamily, preset: preset, resources: sizes, name: nameField.text })
     readonly property var plan: { manager.providers; manager.capabilities; return manager.plan(request) }
     readonly property var visible_: plan.visible ? plan.visible[uiMode] || [] : []
     readonly property bool simple: uiMode === "simple"
@@ -90,6 +105,7 @@ Rectangle {
     objectName: "planCreatePage"
 
     Component.onCompleted: {
+        if (initialImage.length > 0 && !direct) requestedFamily = "container"
         manager.loadProviders()
         manager.loadCapabilities()
         manager.loadLocalImages()
@@ -97,10 +113,26 @@ Rectangle {
 
     function chooseDirect(providerId) {
         chosenProvider = providerId
+        requestedFamily = ""
         answers = manager.directCreationAnswers(providerId)
         sizes = null
         preset = ""
         createError = ""
+    }
+    function choicesFor(q) {
+        if (!q) return []
+        const descriptors = manager.planProviders().filter(p => !requestedFamily || p.family === requestedFamily)
+        if (q.key === "workload") return q.choices.filter(c => descriptors.some(p => p.workloads.includes(c.id)
+            && (c.implies || []).every(i => {
+                const supported = p[i.key]
+                if (!supported || typeof supported.includes !== "function") return true
+                return typeof i.value === "string" ? supported.includes(i.value) : Array.from(i.value || []).every(v => supported.includes(v))
+            })))
+        if (q.key === "os") {
+            const workload = (requirement("workload") || {}).value
+            return q.choices.filter(c => descriptors.some(p => (!workload || p.workloads.includes(workload)) && p.os.includes(c.id)))
+        }
+        return q.choices
     }
     function question(id) {
         for (const q of questions) if (q.id === id) return q
@@ -178,7 +210,7 @@ Rectangle {
                 visible: !flow.direct && Object.keys(flow.answers).length > 0
                 text: "Start over"
                 flat: true
-                onClicked: { flow.answers = ({}); flow.chosenProvider = ""; flow.sizes = null; flow.preset = "" }
+                onClicked: { flow.answers = ({}); flow.chooseFamily("") }
             }
         }
 
@@ -194,6 +226,42 @@ Rectangle {
                 columns: flow.direct && width >= 780 ? 2 : 1
                 rowSpacing: LavenderPalette.spacingLarge
                 columnSpacing: LavenderPalette.spacingLarge
+
+                ColumnLayout {
+                    objectName: "familyChooser"
+                    visible: !flow.direct
+                    Layout.fillWidth: true
+                    Layout.margins: LavenderPalette.spacingLarge
+                    spacing: LavenderPalette.spacing
+                    Label {
+                        text: "Start with"
+                        font.bold: true
+                        color: LavenderPalette.textPrimary
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: [""].concat(flow.families)
+                            Button {
+                                required property var modelData
+                                objectName: "family_" + (modelData || "auto")
+                                text: flow.familyLabel(modelData)
+                                checkable: true
+                                checked: flow.requestedFamily === modelData
+                                onClicked: flow.chooseFamily(modelData)
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: LavenderPalette.textMuted
+                        text: flow.requestedFamily === "vm" ? "A virtual machine has its own operating system and kernel."
+                            : flow.requestedFamily === "container" ? "A container shares this computer's kernel. The planner chooses a provider that fits your answers."
+                            : "Let the planner choose a kind and provider from what this computer can run."
+                    }
+                }
 
                 ColumnLayout {
                     objectName: "directSetup"
@@ -251,7 +319,7 @@ Rectangle {
                             objectName: "guidedSetup"
                             text: "Guided setup"
                             flat: true
-                            onClicked: flow.direct = false
+                            onClicked: { flow.direct = false; flow.chosenProvider = ""; flow.requestedFamily = "" }
                         }
                     }
                 }
@@ -296,7 +364,7 @@ Rectangle {
                         text: parent.q ? parent.q.text : ""
                     }
                     Repeater {
-                        model: parent.q ? parent.q.choices : []
+                        model: flow.choicesFor(parent.q)
                         delegate: Loader {
                             required property var modelData
                             Layout.fillWidth: true
@@ -331,15 +399,15 @@ Rectangle {
                             objectName: "questionBox_" + (row.q ? row.q.key : "")
                             visible: !!row.q && !row.q.multi
                             Layout.fillWidth: true
-                            model: row.q ? [row.req ? "" : "Choose…"].filter(s => s.length > 0).concat(row.q.choices.map(c => c.label)) : []
+                            model: row.q ? [row.req ? "" : "Choose…"].filter(s => s.length > 0).concat(flow.choicesFor(row.q).map(c => c.label)) : []
                             currentIndex: {
                                 if (!row.q || !row.req) return 0
-                                for (let i = 0; i < row.q.choices.length; ++i) if (row.q.choices[i].id === row.req.value) return i
+                                for (let i = 0; i < flow.choicesFor(row.q).length; ++i) if (flow.choicesFor(row.q)[i] && flow.choicesFor(row.q)[i].id === row.req.value) return i
                                 return 0
                             }
                             onActivated: index => {
                                 const offset = row.req ? 0 : 1
-                                if (index - offset >= 0) flow.setAnswer(row.q.key, row.q.choices[index - offset].id)
+                                if (index - offset >= 0) flow.setAnswer(row.q.key, flow.choicesFor(row.q)[index - offset].id)
                             }
                         }
                         Flow {
@@ -487,6 +555,17 @@ Rectangle {
                     }
                 }
 
+                HostStackCheck {
+                    id: hostStack
+                    objectName: "hostStackCheck"
+                    Layout.fillWidth: true
+                    manager: flow.manager
+                    plan: flow.plan
+                    requestedFamily: flow.requestedFamily || ((flow.manager.planProviders().find(p => p.id === ((flow.plan.conflict || {}).closest || "")) || {}).family || "")
+                    seed: initializeShares.checked || installAgent.checked
+                    shown: flow.reviewing || flow.plan.status === "conflict" || flow.plan.status === "invalid"
+                }
+
                 // The review: what it will be, how big, its base and name, every warning. Create is the only button that makes anything.
                 ColumnLayout {
                     objectName: "planReview"
@@ -523,7 +602,8 @@ Rectangle {
                         objectName: "providerBox"
                         visible: !flow.direct && flow.advanced
                         Layout.fillWidth: true
-                        readonly property var options: [{ id: "", text: "Pick for me" }].concat((flow.plan.candidates || []).map(c => {
+                        readonly property var options: [{ id: "", text: "Pick for me" }].concat((flow.plan.candidates || [])
+                            .filter(c => !flow.requestedFamily || (flow.manager.planProviders().find(p => p.id === c.provider) || {}).family === flow.requestedFamily).map(c => {
                             const name = flow.manager.planProviders().filter(p => p.id === c.provider).map(p => p.name)[0] || c.provider
                             return { id: c.provider, text: name + (c.fits ? "" : " (" + (c.reasons.length > 0 ? c.reasons[0].text : "does not fit") + ")") }
                         }))
@@ -889,7 +969,8 @@ Rectangle {
                             text: "Create"
                             Layout.preferredWidth: flow.compact ? 120 : implicitWidth
                             highlighted: true
-                            enabled: flow.plan.status === "ready" && nameField.text.trim().length > 0 && flow.manager.connected && !flow.manager.creating
+                            enabled: flow.plan.status === "ready" && hostStack.result.loaded && hostStack.result.blocking === 0
+                                     && nameField.text.trim().length > 0 && flow.manager.connected && !flow.manager.creating
                                      && !flow.manager.nameTaken(nameField.text.trim()) && (flow.isVm || imageField.text.trim().length > 0)
                             onClicked: flow.create()
                         }

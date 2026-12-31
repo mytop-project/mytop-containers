@@ -1,0 +1,375 @@
+[
+  {
+    "id": "LIBVIRT_CONNECTION",
+    "label": "Libvirt connection",
+    "family": "vm",
+    "when": [
+      "base"
+    ],
+    "source": "provider",
+    "installable": true,
+    "fedora": [
+      "libvirt-daemon-kvm",
+      "libvirt-client"
+    ],
+    "debian": [
+      "libvirt-daemon-system",
+      "libvirt-clients"
+    ],
+    "note": "Check the selected libvirt socket and the account's authorization. A missing socket alone does not prove packages are absent."
+  },
+  {
+    "id": "QEMU_SYSTEM",
+    "label": "QEMU system emulator",
+    "family": "vm",
+    "when": [
+      "base"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "qemu-kvm"
+    ],
+    "debian": [
+      "qemu-system-x86"
+    ]
+  },
+  {
+    "id": "QEMU_IMG",
+    "label": "Disk image tool",
+    "family": "vm",
+    "when": [
+      "base"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "qemu-img"
+    ],
+    "debian": [
+      "qemu-utils"
+    ]
+  },
+  {
+    "id": "LIBVIRT_PYTHON",
+    "label": "Libvirt Python bindings",
+    "family": "vm",
+    "when": [
+      "base"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "python3-libvirt"
+    ],
+    "debian": [
+      "python3-libvirt"
+    ]
+  },
+  {
+    "id": "OVMF_UEFI",
+    "label": "UEFI firmware",
+    "family": "vm",
+    "when": [
+      "base"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "edk2-ovmf"
+    ],
+    "debian": [
+      "ovmf"
+    ]
+  },
+  {
+    "id": "KVM_DEVICE",
+    "label": "Hardware acceleration",
+    "family": "vm",
+    "when": [
+      "full"
+    ],
+    "source": "host",
+    "note": "Check firmware, kernel modules and access to /dev/kvm. Without it, QEMU may use slower emulation."
+  },
+  {
+    "id": "SPICE",
+    "label": "SPICE on QEMU",
+    "family": "vm",
+    "when": [
+      "desktop"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "qemu-ui-spice-core"
+    ],
+    "debian": [
+      "qemu-system-modules-spice"
+    ]
+  },
+  {
+    "id": "SPICE_VIEWER",
+    "label": "SPICE desktop viewer",
+    "family": "vm",
+    "when": [
+      "desktop"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "gtk3",
+      "python3-gobject",
+      "spice-gtk3"
+    ],
+    "debian": [
+      "python3-gi",
+      "gir1.2-gtk-3.0",
+      "gir1.2-spiceclientgtk-3.0"
+    ]
+  },
+  {
+    "id": "VNC_VIEWER",
+    "label": "Alternative VNC viewer",
+    "family": "vm",
+    "when": [
+      "full"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "gtk-vnc2",
+      "gtk3",
+      "python3-gobject"
+    ],
+    "debian": [
+      "python3-gi",
+      "gir1.2-gtk-3.0",
+      "gir1.2-gtkvnc-2.0"
+    ]
+  },
+  {
+    "id": "VIRTIOFS",
+    "label": "Shared folders (virtiofs)",
+    "family": "vm",
+    "when": [
+      "files"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "virtiofsd"
+    ],
+    "debian": [
+      "virtiofsd"
+    ],
+    "note": "The guest also needs a virtiofs driver and must mount the share."
+  },
+  {
+    "id": "VIRTIOFS_TRANSLATE_IDS",
+    "label": "System share ID translation",
+    "family": "vm",
+    "when": [
+      "system-files"
+    ],
+    "source": "host",
+    "note": "System shares need a trusted virtiofsd with ID translation."
+  },
+  {
+    "id": "VIRTIOFS_READONLY",
+    "label": "Read-only system shares",
+    "family": "vm",
+    "when": [
+      "system-readonly"
+    ],
+    "source": "host",
+    "note": "Also requires libvirt 11 or later and a compatible virtiofsd."
+  },
+  {
+    "id": "QEMU_BRIDGE_HELPER",
+    "label": "Host bridge access",
+    "family": "vm",
+    "when": [
+      "host-network"
+    ],
+    "source": "host",
+    "note": "A QEMU bridge helper and an allowed bridge are required; package installation alone does not grant access."
+  },
+  {
+    "id": "SWTPM",
+    "label": "Virtual TPM",
+    "family": "vm",
+    "when": [
+      "windows"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "swtpm",
+      "swtpm-tools"
+    ],
+    "debian": [
+      "swtpm",
+      "swtpm-tools"
+    ]
+  },
+  {
+    "id": "OVMF_SECURE_BOOT",
+    "label": "Secure Boot firmware",
+    "family": "vm",
+    "when": [
+      "full"
+    ],
+    "source": "host",
+    "note": "Requires a firmware descriptor with enrolled keys.",
+    "installable": true,
+    "fedora": [
+      "edk2-ovmf"
+    ],
+    "debian": [
+      "ovmf"
+    ]
+  },
+  {
+    "id": "SEED_ISO",
+    "label": "First-boot seed media",
+    "family": "vm",
+    "when": [
+      "seed"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "xorriso"
+    ],
+    "debian": [
+      "xorriso"
+    ],
+    "note": "The guest must support cloud-init/NoCloud; the guest agent is installed inside the guest."
+  },
+  {
+    "id": "VIRTIO_GL",
+    "label": "Virtio GPU OpenGL",
+    "family": "vm",
+    "when": [
+      "full"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "qemu-device-display-virtio-gpu-gl"
+    ],
+    "note": "Also needs an accessible render node and a compatible guest driver."
+  },
+  {
+    "id": "DRI_RENDER_NODE",
+    "label": "Graphics render node",
+    "family": "vm",
+    "when": [
+      "full"
+    ],
+    "source": "host",
+    "note": "Check host GPU driver and device permissions."
+  },
+  {
+    "id": "PODMAN",
+    "label": "Rootless Podman",
+    "family": "container",
+    "when": [
+      "base"
+    ],
+    "source": "provider",
+    "installable": true,
+    "fedora": [
+      "podman"
+    ],
+    "debian": [
+      "podman"
+    ]
+  },
+  {
+    "id": "DISTROBOX",
+    "label": "Distrobox integration",
+    "family": "container",
+    "when": [
+      "distrobox"
+    ],
+    "source": "provider",
+    "installable": true,
+    "fedora": [
+      "distrobox"
+    ],
+    "debian": [
+      "distrobox"
+    ]
+  },
+  {
+    "id": "ROOTLESS_NETWORK",
+    "label": "Rootless network helper",
+    "family": "container",
+    "when": [
+      "internet",
+      "full"
+    ],
+    "source": "host",
+    "installable": true,
+    "fedora": [
+      "passt"
+    ],
+    "debian": [
+      "passt"
+    ],
+    "note": "Podman may use a different configured helper; its network settings still matter.",
+    "advisory": true
+  },
+  {
+    "id": "PIPEWIRE_SOCKET",
+    "label": "Desktop audio connection",
+    "family": "container",
+    "when": [
+      "audio"
+    ],
+    "source": "host",
+    "note": "The desktop session must expose an accessible PipeWire socket."
+  },
+  {
+    "id": "DRI_RENDER_NODE",
+    "label": "Graphics render node",
+    "family": "container",
+    "when": [
+      "gpu"
+    ],
+    "source": "host",
+    "note": "Check host GPU driver and device permissions."
+  },
+  {
+    "id": "VIDEO_DEVICE",
+    "label": "Camera device",
+    "family": "container",
+    "when": [
+      "camera"
+    ],
+    "source": "host",
+    "note": "Connect a camera and check device permissions."
+  },
+  {
+    "id": "USB_DEVICE",
+    "label": "USB device",
+    "family": "container",
+    "when": [
+      "usb"
+    ],
+    "source": "host",
+    "note": "Connect a device and check its permissions."
+  },
+  {
+    "id": "WAYLAND_SOCKET",
+    "label": "Desktop Wayland connection",
+    "family": "container",
+    "when": [
+      "app-window"
+    ],
+    "source": "host",
+    "note": "Podman app windows use the current desktop's Wayland socket."
+  }
+]

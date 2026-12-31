@@ -233,7 +233,15 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         add(QStringLiteral("QEMU_BRIDGE_HELPER"), bridgeHelperAvailable, bridgeHelperAvailable ? QStringLiteral("virbr0 is allowed") : QStringLiteral("qemu-bridge-helper is not installed"));
         if (!videoNodes.isEmpty()) add(QStringLiteral("VIDEO_DEVICE"), true, QStringLiteral("%1 accessible video nodes").arg(videoNodes.size()));
         if (!usbNodes.isEmpty()) add(QStringLiteral("USB_DEVICE"), true, QStringLiteral("%1 accessible USB device nodes").arg(usbNodes.size()));
-        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence}, {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}},
+        QJsonArray tools;
+        for (const QString &id : {QStringLiteral("QEMU_IMG"), QStringLiteral("LIBVIRT_PYTHON"), QStringLiteral("SPICE_VIEWER"),
+                                  QStringLiteral("VNC_VIEWER"), QStringLiteral("ROOTLESS_NETWORK"), QStringLiteral("WAYLAND_SOCKET")}) {
+            tools.append(QJsonObject{{QStringLiteral("id"), id}, {QStringLiteral("status"), missingStackTools.contains(id) ? QStringLiteral("UNAVAILABLE") : QStringLiteral("AVAILABLE")},
+                                     {QStringLiteral("detail"), id + (missingStackTools.contains(id) ? QStringLiteral(" missing") : QStringLiteral(" available"))}});
+        }
+        reply = {{QStringLiteral("type"), QStringLiteral("report")}, {QStringLiteral("report"), QJsonObject{{QStringLiteral("evidence"), evidence},
+                                        {QStringLiteral("tools"), tools}, {QStringLiteral("distribution"), QJsonObject{{QStringLiteral("id"), distributionId}, {QStringLiteral("imageBased"), imageBased}}},
+                                        {QStringLiteral("bridges"), QJsonArray{QStringLiteral("virbr0")}},
                                                                                                           {QStringLiteral("videoNodes"), QJsonArray::fromStringList(videoNodes)},
                                                                                                           {QStringLiteral("usbNodes"), QJsonArray::fromStringList(usbNodes)},
                                                                                                           {QStringLiteral("cameras"), cameras}}}};

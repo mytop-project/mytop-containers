@@ -296,6 +296,25 @@ class DistroboxProviderTest {
     }
 
     @Test
+    fun missingVmToolsDoNotMakeEitherLibvirtProviderReady() {
+        val incomplete = libvirtReady.copy(tools = listOf(
+            dev.droidtop.shared.containers.engine.HostToolEvidence("QEMU_IMG", CapabilityStatus.UNAVAILABLE, "No qemu-img"),
+        ))
+        var systemProbed = false
+        val list = providersReport(BoxHost(withDistrobox), incomplete, emptyList(), providerRun(), systemProbe = {
+            systemProbed = true
+            dev.droidtop.shared.containers.engine.LibvirtCapabilityReply.Unavailable("not expected")
+        })
+        assertEquals(ProviderStatus.NOT_INSTALLED, list.single { it.id == "libvirt-session" }.status)
+        assertEquals(ProviderStatus.NOT_INSTALLED, list.single { it.id == "libvirt-system" }.status)
+        assertEquals(false, systemProbed)
+        val unknown = incomplete.copy(tools = listOf(
+            dev.droidtop.shared.containers.engine.HostToolEvidence("LIBVIRT_PYTHON", CapabilityStatus.UNKNOWN, "Probe failed"),
+        ))
+        assertEquals(ProviderStatus.UNREACHABLE, libvirtSessionRecord(BoxHost(withDistrobox), unknown, 0).status)
+    }
+
+    @Test
     fun providersAreListedAlphabeticallyWithNoneMarkedAsDefault() {
         val inventory = listOf(
             Compartment("ai-host", "ai-host", CompartmentRuntime(CompartmentBackend.INTEGRATED_CONTAINER, boxId)),

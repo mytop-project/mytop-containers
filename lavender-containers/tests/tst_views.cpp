@@ -474,6 +474,8 @@ esac
                 if (row->property("providerId").toString() == "distrobox") return row;
             return nullptr;
         };
+        QTRY_VERIFY_WITH_TIMEOUT(item("directSetupSwitch"), 30000);
+        QVERIFY(QMetaObject::invokeMethod(item("directSetupSwitch"), "clicked"));
         QTRY_VERIFY_WITH_TIMEOUT(box(), 30000);
         QVERIFY(QMetaObject::invokeMethod(box(), "clicked"));
         const QString name = "rainbow-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -481,7 +483,7 @@ esac
         item("planImage")->setProperty("text", "quay.io/toolbx/ubuntu-toolbox:24.04");
         QVERIFY(item("acceptDistroboxImage")->isVisible());
         item("acceptDistroboxImage")->setProperty("checked", true);
-        QVERIFY(item("planCreate")->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(item("planCreate")->isEnabled(), 40000);
         QVERIFY(QMetaObject::invokeMethod(item("planCreate"), "clicked"));
         QTRY_VERIFY_WITH_TIMEOUT(!controller.creating(), 300000);
         QVERIFY2(!controller.lastResultIsError(), qPrintable(controller.lastResult()));
@@ -1683,6 +1685,40 @@ esac
         delete page;
     }
 
+    void guidedCreationStartsWithLiveKindChoices()
+    {
+        FakeDaemon daemon;
+        ContainersController controller;
+        controller.setUiMode(QStringLiteral("simple"));
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.connected(); }));
+        controller.stopPolling();
+        QQmlEngine engine;
+        QQuickWindow window;
+        auto *page = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nEnvironmentsPage {}",
+                                                       {{"manager", QVariant::fromValue(&controller)}}));
+        QVERIFY(page);
+        host(window, page);
+        QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(allItems(page, QStringLiteral("createEnvironment")).value(0), "clicked"));
+        const auto item = [&](const QString &name) -> QQuickItem * {
+            for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return i;
+            return nullptr;
+        };
+        QVERIFY(waitFor([&] { return item("family_vm") && item("family_container") && item("questionText"); }));
+        QVERIFY(QMetaObject::invokeMethod(item("family_vm"), "clicked"));
+        QVERIFY(waitFor([&] { return item("choice_operating-system") != nullptr; }));
+        QVERIFY(!item("choice_cli-toolbox"));
+        QVERIFY(!item("choice_linux-app")); // This choice promises separate app windows, which a VM cannot provide.
+        QVERIFY(QMetaObject::invokeMethod(item("family_container"), "clicked"));
+        QVERIFY(waitFor([&] { return item("choice_cli-toolbox") != nullptr; }));
+        QVERIFY(!item("choice_operating-system"));
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("integrated-create")));
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("vm-define")));
+        delete page;
+    }
+
     // The owner's two creation screenshots, through the Manager's New environment entry point. libvirt (session) is the only provider that
     // can run a whole operating system here (the fake daemon's system connection is denied), so every requested choice it cannot meet must be named
     // with its own alternatives, and none of them may be changed unless the person picks it.
@@ -1710,7 +1746,6 @@ esac
         };
         const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
         QVERIFY(item(QStringLiteral("planCreatePage")));
-        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
         auto *wizard = item(QStringLiteral("planCreatePage"));
         QVERIFY(waitFor([&] { return !wizard->property("plan").toMap().value("candidates").toList().isEmpty(); }));
         // The folder-sharing evidence (virtiofs) is missing in this fixture, so read-only or writable folders are not on offer either.
@@ -1793,7 +1828,6 @@ esac
         };
         const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
         QVERIFY(item(QStringLiteral("planCreatePage")));
-        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
         auto *wizard = item(QStringLiteral("planCreatePage"));
         QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("host").toMap().contains("VIRTIOFS"); }));
 
@@ -1869,7 +1903,6 @@ esac
         };
         const auto absent = [&](const QString &name) { for (QQuickItem *i : allItems(page, name)) if (i->isVisible()) return false; return true; };
         QVERIFY(item(QStringLiteral("planCreatePage")));
-        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
         auto *wizard = item(QStringLiteral("planCreatePage"));
         QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("host").toMap().contains("VIRTIOFS"); }));
 
@@ -1932,8 +1965,7 @@ esac
             return nullptr;
         };
         QVERIFY(item(QStringLiteral("planCreatePage")));
-        QVERIFY(item(QStringLiteral("directProvider")));
-        QVERIFY(QMetaObject::invokeMethod(item(QStringLiteral("guidedSetup")), "clicked"));
+        QVERIFY(item(QStringLiteral("familyChooser")));
         QVERIFY(waitFor([&] { auto *q = item(QStringLiteral("questionText")); return q && q->property("text").toString() == QStringLiteral("What are you trying to run or install?"); }));
         auto *wizard = item(QStringLiteral("planCreatePage"));
         const QVariantMap incompatible{{"workload", "operating-system"}, {"display", "app-window"}, {"trust", "untrusted"},
@@ -2024,6 +2056,8 @@ esac
         frame->setParentItem(window.contentItem()); frame->setSize(QSizeF(1280, 800)); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         const auto one = [&](const QString &name) -> QQuickItem * { return allItems(frame, name).value(0); };
+        QVERIFY(waitFor([&] { return one("directSetupSwitch") && one("directSetupSwitch")->isVisible(); }));
+        QVERIFY(QMetaObject::invokeMethod(one("directSetupSwitch"), "clicked"));
         QVERIFY(waitFor([&] { return one("directProvider") && one("directProvider")->property("count").toInt() >= 2; }));
         QVERIFY(!one("questionText")->isVisible());
         auto *page = one("planCreatePage");

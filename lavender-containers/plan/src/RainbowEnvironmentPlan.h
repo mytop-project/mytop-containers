@@ -188,6 +188,7 @@ struct Conflict {
 struct Request {
     QJsonObject answers; // requirement key -> choice id (or list of ids for multi questions)
     QString provider; // Advanced: a provider picked by hand
+    QString family; // Optional starting kind: container or vm; empty lets the planner choose
     QString preset; // light, medium, heavy; empty means the contract default
     std::optional<Resources> resources; // explicit values; overrides the preset
     QString name;

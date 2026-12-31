@@ -63,8 +63,13 @@ QVariantList ContainersController::planQuestions() const
     QVariantList list;
     for (const RainbowPlan::Question &q : RainbowPlan::Contract::builtin().questions()) {
         QVariantList choices;
-        for (const RainbowPlan::Choice &c : q.choices)
-            choices.append(QVariantMap{{QStringLiteral("id"), c.id}, {QStringLiteral("label"), c.label}, {QStringLiteral("help"), c.help}});
+        for (const RainbowPlan::Choice &c : q.choices) {
+            QVariantList implications;
+            for (const RainbowPlan::Implication &i : c.implies)
+                implications.append(QVariantMap{{QStringLiteral("key"), i.key}, {QStringLiteral("value"), i.value.toVariant()}});
+            choices.append(QVariantMap{{QStringLiteral("id"), c.id}, {QStringLiteral("label"), c.label}, {QStringLiteral("help"), c.help},
+                                       {QStringLiteral("implies"), implications}});
+        }
         list.append(QVariantMap{{QStringLiteral("id"), q.id}, {QStringLiteral("key"), q.key}, {QStringLiteral("text"), q.text},
                                 {QStringLiteral("multi"), q.multi}, {QStringLiteral("choices"), choices}});
     }
@@ -78,7 +83,9 @@ QVariantList ContainersController::planProviders() const
     for (const RainbowPlan::ProviderDescriptor &p : contract.providers())
         list.append(QVariantMap{{QStringLiteral("id"), p.id}, {QStringLiteral("name"), p.name}, {QStringLiteral("family"), p.family},
                                 {QStringLiteral("isolation"), p.isolation}, {QStringLiteral("isolationLabel"), contract.isolationLabel(p.isolation)},
-                                {QStringLiteral("os"), p.os}, {QStringLiteral("workloads"), p.workloads}, {QStringLiteral("display"), p.display}});
+                                {QStringLiteral("os"), p.os}, {QStringLiteral("workloads"), p.workloads}, {QStringLiteral("display"), p.display},
+                                {QStringLiteral("files"), p.files}, {QStringLiteral("network"), p.network},
+                                {QStringLiteral("devices"), p.devices}, {QStringLiteral("persistence"), p.persistence}});
     return list;
 }
 
@@ -125,6 +132,17 @@ static RainbowPlan::Capabilities planCapabilities(const QVariantMap &providers, 
         caps.providers.insert(QStringLiteral("libvirt-session"), {QStringLiteral("libvirt-session"), libvirt ? QStringLiteral("AVAILABLE") : QStringLiteral("UNREACHABLE"),
                                                                   libvirt ? QString() : QStringLiteral("The host probe did not find the libvirt user session.")});
     }
+    // A socket or installed binary is not proof that this user can open the session.
+    // The separate libvirt query is read-only and reports the actual connection's capabilities.
+    if (capabilities.value(QStringLiteral("loaded")).toBool()) {
+        const QString error = capabilities.value(QStringLiteral("libvirtError")).toString();
+        const bool hasGuests = !capabilities.value(QStringLiteral("arches")).toMap().isEmpty();
+        if ((!error.isEmpty() || !hasGuests) && caps.providers.contains(QStringLiteral("libvirt-session"))) {
+            auto &session = caps.providers[QStringLiteral("libvirt-session")];
+            session.status = QStringLiteral("UNREACHABLE");
+            session.reason = error.isEmpty() ? QStringLiteral("Libvirt reported no guest architectures for this session.") : error;
+        }
+    }
     return caps;
 }
 
@@ -133,6 +151,7 @@ static RainbowPlan::Request planRequest(const QVariantMap &request)
     RainbowPlan::Request r;
     r.answers = QJsonObject::fromVariantMap(request.value(QStringLiteral("answers")).toMap());
     r.provider = request.value(QStringLiteral("provider")).toString();
+    r.family = request.value(QStringLiteral("family")).toString();
     r.preset = request.value(QStringLiteral("preset")).toString();
     r.name = request.value(QStringLiteral("name")).toString().trimmed();
     const QVariantMap sizes = request.value(QStringLiteral("resources")).toMap();
@@ -181,6 +200,11 @@ QString ContainersController::createFromPlan(const QVariantMap &request, const Q
     }
     in.initializeShares = input.value("initializeShares").toBool();
     in.installGuestAgent = input.value("installGuestAgent").toBool();
+    if (plan.ready()) {
+        const QVariantMap stack = stackReadiness(plan.toJson().toVariantMap(), plan.family, false, in.initializeShares || in.installGuestAgent);
+        if (!stack.value(QStringLiteral("loaded")).toBool() || stack.value(QStringLiteral("blocking")).toInt() > 0)
+            return QStringLiteral("The host stack is not ready. Review Host setup and refresh the checks before creating.");
+    }
     in.acceptUnverifiedImage = input.value("acceptUnverifiedImage").toBool();
     if ((in.initializeShares || in.installGuestAgent) && !planCapabilities(m_providers, m_capabilities, QDir::homePath()).evidence.contains("SEED_ISO"))
         return QStringLiteral("Install xorriso and refresh host capabilities to build first-boot media.");
@@ -1612,6 +1636,12 @@ void ContainersController::loadCapabilities()
                                 QVariantMap{{QStringLiteral("status"), item.value(QStringLiteral("status")).toString()},
                                             {QStringLiteral("detail"), item.value(QStringLiteral("detail")).toString()}});
                 }
+                // Newer services also check the exact tools the VM backend and viewers use.
+                for (const QJsonValue &value : report.value(QStringLiteral("tools")).toArray()) {
+                    const QJsonObject item = value.toObject();
+                    const QString id = item.value(QStringLiteral("id")).toString();
+                    if (!id.isEmpty()) host.insert(id, item.toVariantMap());
+                }
                 videoNodes = report.value("videoNodes").toVariant().toStringList();
                 usbNodes = report.value("usbNodes").toVariant().toStringList();
                 // Which USB device (if any) the service's own probe says each camera node belongs to, and what else that device
@@ -1633,10 +1663,11 @@ void ContainersController::loadCapabilities()
                 problem = reply.value(QStringLiteral("reason")).toString(QStringLiteral("The host probe is unavailable."));
             }
         }
-        m_hostCaps = QVariantMap{{"videoNodes", videoNodes}, {"usbNodes", usbNodes}, {QStringLiteral("cameraRoutes"), cameraRoutes}, {QStringLiteral("host"), host}, {QStringLiteral("bridges"), bridges}, {QStringLiteral("error"), problem}};
+        const QVariantMap distribution = reply.value(QStringLiteral("report")).toObject().value(QStringLiteral("distribution")).toObject().toVariantMap();
+        m_hostCaps = QVariantMap{{"videoNodes", videoNodes}, {"usbNodes", usbNodes}, {QStringLiteral("cameraRoutes"), cameraRoutes}, {QStringLiteral("host"), host}, {QStringLiteral("distribution"), distribution}, {QStringLiteral("bridges"), bridges}, {QStringLiteral("error"), problem}};
         --m_capsPending;
         finishCapabilities();
-    }, 8000);
+    }, 20000);
     m_client.request(QStringLiteral("libvirt-capabilities"), [this](const QJsonObject &reply, const QString &error) {
         QVariantMap arches;
         QString problem = error;
@@ -1688,6 +1719,7 @@ void ContainersController::finishCapabilities()
     m_capabilities = QVariantMap{
         {QStringLiteral("loaded"), true},
         {QStringLiteral("host"), m_hostCaps.value(QStringLiteral("host"))},
+        {QStringLiteral("distribution"), m_hostCaps.value(QStringLiteral("distribution"))},
         {"videoNodes", m_hostCaps.value("videoNodes")},
         {"usbNodes", m_hostCaps.value("usbNodes")},
         {QStringLiteral("cameraRoutes"), m_hostCaps.value(QStringLiteral("cameraRoutes"))},

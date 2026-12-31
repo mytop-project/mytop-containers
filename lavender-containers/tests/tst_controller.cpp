@@ -95,6 +95,46 @@ private:
 
 
 private Q_SLOTS:
+    void hostStackUsesSelectedFeaturesAndReportsRealMissingTools()
+    {
+        FakeDaemon daemon;
+        daemon.missingStackTools = {QStringLiteral("QEMU_IMG")};
+        daemon.imageBased = true;
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.loadProviders();
+        controller.loadCapabilities();
+        QVERIFY(waitFor([&] { return controller.providers().value("loaded").toBool() && controller.capabilities().value("loaded").toBool(); }));
+        const auto req = [](const QString &value) { return QVariantMap{{"value", value}}; };
+        QVariantMap plan{{"family", "vm"}, {"provider", "libvirt-session"}, {"create", "vm"},
+                         {"requirements", QVariantMap{{"os", req("linux")}, {"display", req("full-desktop")}, {"files", req("none")},
+                                                       {"network", req("internet")}, {"devices", QVariantMap{{"value", QVariantList{}}}}}}};
+        const QVariantMap selected = controller.stackReadiness(plan, "", false, false);
+        QCOMPARE(selected.value("blocking").toInt(), 1);
+        QCOMPARE(selected.value("command").toString(), QStringLiteral("rpm-ostree install qemu-img"));
+        QVERIFY(selected.value("restart").toBool());
+        const QVariantMap full = controller.stackReadiness(plan, "", true, false);
+        QVERIFY(full.value("rows").toList().size() > selected.value("rows").toList().size());
+        QCOMPARE(full.value("blocking").toInt(), 1);
+        plan["requirements"] = QVariantMap{{"os", req("windows")}, {"display", req("full-desktop")}, {"files", req("home-read")},
+                                            {"network", req("host")}, {"devices", QVariantMap{{"value", QVariantList{}}}}};
+        plan["provider"] = "libvirt-system";
+        const QVariantMap system = controller.stackReadiness(plan, "", false, true);
+        QStringList ids;
+        for (const QVariant &row : system.value("rows").toList()) ids << row.toMap().value("id").toString();
+        for (const QString &id : {QStringLiteral("SWTPM"), QStringLiteral("VIRTIOFS"), QStringLiteral("VIRTIOFS_TRANSLATE_IDS"),
+                                  QStringLiteral("VIRTIOFS_READONLY"), QStringLiteral("QEMU_BRIDGE_HELPER"), QStringLiteral("SEED_ISO")})
+            QVERIFY2(ids.contains(id), qPrintable(id));
+        const QVariantMap container = controller.stackReadiness(QVariantMap{{"family", "container"}, {"provider", "podman-user"}}, "", false, false);
+        QCOMPARE(container.value("blocking").toInt(), 0);
+        const QVariantMap answers{{"workload", "operating-system"}, {"os", "linux"}, {"display", "full-desktop"}, {"files", "none"},
+                                  {"network", "internet"}, {"devices", QVariantList{}}, {"persistence", "keep"}, {"trust", "untrusted"}};
+        const QString error = controller.createFromPlan(QVariantMap{{"answers", answers}, {"provider", "libvirt-session"}},
+                                                        QVariantMap{{"name", "blocked-vm"}});
+        QVERIFY(error.contains(QStringLiteral("Host setup")));
+        QVERIFY(!daemon.requests.join('\n').contains(QStringLiteral("vm-define")));
+    }
+
     void showsTheDaemonsWorkloadsAndOnlyItsActions()
     {
         FakeDaemon daemon;

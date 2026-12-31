@@ -35,6 +35,9 @@ public:
     bool vmConfigUnavailable = false;
     /// What the host probe says about /dev/kvm, and whether libvirt lists aarch64 as emulated only.
     bool kvmAvailable = true;
+    QStringList missingStackTools;
+    QString distributionId = QStringLiteral("fedora");
+    bool imageBased = false;
     /// Whether the host has virtiofsd (shared folders and the whole home folder) and a QEMU bridge helper (host services networking).
     bool virtiofsAvailable = false;
     bool bridgeHelperAvailable = false;

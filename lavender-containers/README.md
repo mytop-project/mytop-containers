@@ -63,6 +63,42 @@ unsupported. Native actions require an agent that understands `compartment-distr
 A whole OS requires a VM provider. The current VM providers support a full desktop or
 no display. They cannot put individual guest app windows on this desktop.
 
+### Guided creation and host setup
+
+**New environment** opens the guided planner. Choose Container, Virtual machine, or let the
+planner select a kind. The questions and provider choices follow the provider contract and
+the host's actual reports; Direct setup remains available for an explicit provider.
+The review's **Host setup** checks the components needed by the selected configuration.
+**Show optional components** expands this into a fuller stack inventory. Missing required
+checks block creation, including at the controller boundary. Nothing is installed or
+started by the checklist. It can copy a package suggestion, then refresh the probes.
+
+The package hints in `stack/requirements.json` cover Fedora and Debian-family hosts. They are
+hints, not a package-availability or installation guarantee. Fedora image-based systems
+use rpm-ostree layering and need a reboot; other distributions show checks without a guessed
+install command. Hardware, permissions, libvirt authorization, bridge policy, and guest
+drivers cannot be fixed by installing a package. An older service that does not report a
+required tool leaves the check unverified until the service is updated.
+
+| Layer | Host components | Notes |
+| --- | --- | --- |
+| Container | rootless Podman; Distrobox if selected | Rootless networking normally needs pasta or slirp4netns. The actual Podman configuration still determines networking. |
+| VM core | QEMU, qemu-img, libvirt QEMU driver and Python bindings, UEFI firmware | The user or system libvirt connection must actually be accessible. KVM needs an accessible /dev/kvm; otherwise emulation is slower. |
+| Desktop | QEMU SPICE module and GTK/SPICE viewer bindings | Container app windows need the current Wayland socket. VNC is an optional alternative viewer. |
+| Sharing | virtiofsd; system connections also need ID translation, and read-only shares need compatible versions | The guest must mount the share. Host-network access additionally needs an allowed QEMU bridge. |
+| Windows / first boot | swtpm and tools for Windows 11; xorriso or another supported ISO writer for generated NoCloud media | The QEMU guest agent and filesystem drivers belong inside the guest. A normal installer need not consume NoCloud. |
+| Graphics / devices | compatible QEMU virtio GPU module, render node, PipeWire and selected USB/video devices | Hardware and permissions must be checked separately; a package cannot create a device. |
+
+The current manager creates UEFI guests and uses SPICE for its full-desktop flow. Inspect
+[libvirt's QEMU driver](https://libvirt.org/drvqemu.html),
+[virtiofs requirements](https://libvirt.org/kbase/virtiofs.html) and
+[Podman's rootless requirements](https://docs.podman.io/en/stable/markdown/podman.1.html).
+Fedora's [libvirt driver](https://packages.fedoraproject.org/pkgs/libvirt/libvirt-daemon-kvm/),
+[qemu-img](https://packages.fedoraproject.org/pkgs/qemu/qemu-img/),
+[virtiofsd](https://packages.fedoraproject.org/pkgs/virtiofsd/virtiofsd/),
+[SPICE viewer](https://packages.fedoraproject.org/pkgs/spice-gtk/spice-gtk3/) and
+[UEFI firmware](https://packages.fedoraproject.org/pkgs/edk2/edk2-ovmf/) are packaged separately.
+
 ### Whole home and host services in a virtual machine
 
 These are composed from facilities the host reports, never granted by default and never dropped quietly:

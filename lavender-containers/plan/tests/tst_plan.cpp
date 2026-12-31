@@ -71,6 +71,33 @@ private:
     QJsonArray vectors() const { return readObject(QStringLiteral(PLAN_CONTRACT_DIR "/vectors/resolution.json")).value(QStringLiteral("vectors")).toArray(); }
 
 private Q_SLOTS:
+    void selectedFamilyConstrainsProviderSelection()
+    {
+        const QJsonObject host{{"threads", 16}, {"memoryMiB", 32768}, {"diskFreeGiB", 200}};
+        const QJsonObject vector{{"host", host}, {"providers", QJsonObject{{"podman-user", "AVAILABLE"}, {"libvirt-session", "AVAILABLE"}}},
+                                 {"evidence", QJsonArray{"KVM_DEVICE"}}};
+        const Capabilities caps = capabilitiesFor(vector);
+        Request request;
+        request.answers = QJsonObject{{"workload", "service"}, {"os", "linux"}, {"display", "none"}, {"files", "none"},
+                                      {"network", "internet"}, {"devices", QJsonArray{}}, {"persistence", "keep"}, {"trust", "trusted"}};
+        request.name = "sample";
+        const Planner planner;
+        request.family = "container";
+        const Plan container = planner.plan(request, caps);
+        QVERIFY2(container.ready(), qPrintable(container.status));
+        QCOMPARE(container.family, QStringLiteral("container"));
+        QCOMPARE(container.provider, QStringLiteral("podman-user"));
+        request.family = "vm";
+        const Plan vm = planner.plan(request, caps);
+        QVERIFY2(vm.ready(), qPrintable(vm.status));
+        QCOMPARE(vm.provider, QStringLiteral("libvirt-session"));
+        request.provider = "podman-user";
+        QCOMPARE(planner.plan(request, caps).status, QStringLiteral("invalid"));
+        request.provider.clear();
+        request.family = "unsupported";
+        QCOMPARE(planner.plan(request, caps).status, QStringLiteral("invalid"));
+    }
+
     void theBuiltInContractIsTheCheckedInOne()
     {
         QString error;
