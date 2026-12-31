@@ -579,7 +579,10 @@ private Q_SLOTS:
             for (const QString &device : ask.second)
                 if (!offered.contains(device)) expected.append(QStringLiteral("PLAN_PROVIDER_CANNOT"));
             QCOMPARE(codes(plan.toJson().value(QStringLiteral("errors")).toArray()), expected);
-            QCOMPARE(plan.requirements.value(QStringLiteral("devices")).value.toArray(), QJsonArray::fromStringList(ask.second));
+            // Device choices are a set; the contract normalizes them to its own stable order.
+            const QJsonArray actualDevices = plan.requirements.value(QStringLiteral("devices")).value.toArray();
+            QCOMPARE(actualDevices.size(), ask.second.size());
+            for (const QString &device : ask.second) QVERIFY(actualDevices.contains(device));
             QVERIFY2(!plan.errors.isEmpty(), qPrintable(what));
         }
 
@@ -724,8 +727,9 @@ private Q_SLOTS:
         input.videoUsbNode = QStringLiteral("/dev/bus/usb/001/005");
         spec = built({QStringLiteral("camera")}, input, &error).value(QStringLiteral("spec")).toObject();
         QVERIFY2(error.isEmpty(), qPrintable(error));
-        QCOMPARE(spec.value(QStringLiteral("cameras")).toArray(),
-                 QJsonArray{QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video0")}, {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/005")}}});
+        const QJsonArray expectedCameras{QJsonObject{{QStringLiteral("videoNode"), QStringLiteral("/dev/video0")},
+                                                     {QStringLiteral("usbNode"), QStringLiteral("/dev/bus/usb/001/005")}}};
+        QCOMPARE(spec.value(QStringLiteral("cameras")).toArray(), expectedCameras);
         // Nothing but the camera was added: no microphone, no sound, no raw USB device.
         QVERIFY(!spec.contains(QStringLiteral("usbDevices")) && !spec.contains(QStringLiteral("microphone")) && !spec.contains(QStringLiteral("pipewireRuntimeDir")));
         // The same USB device chosen as a camera and as a USB device is one grant said twice: refused, not merged.

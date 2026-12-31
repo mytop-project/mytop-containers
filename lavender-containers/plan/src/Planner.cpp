@@ -630,6 +630,7 @@ QJsonObject Planner::createRequest(const Plan &plan, const CreateInput &input, Q
 {
     QString ignored;
     if (!error) error = &ignored;
+    error->clear();
     if (!plan.ready()) {
         *error = tr("The plan is not ready: %1.").arg(plan.status);
         return {};
