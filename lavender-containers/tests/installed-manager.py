@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -37,11 +38,13 @@ server = socket.socket(socket.AF_UNIX)
 server.bind(str(agent / "agent.sock"))
 server.listen()
 initial = threading.Event()
+manager_pid = None
 updated = threading.Event()
 requests = []
 
 
 def serve():
+    global manager_pid
     enrolled = False
     while True:
         conn, _ = server.accept()
@@ -54,6 +57,9 @@ def serve():
                 reply = {"type": "reloaded", "compartments": [{"id": "demo", "runtime": {"instanceId": instance}}]}
             elif line.startswith("@proto=2 desktop-snapshot"):
                 reply = {"cursor": 0, "events": [], "reset": False, "workloads": [entry] if enrolled else []}
+                if manager_pid is None:
+                    creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+                    manager_pid = str(struct.unpack("3i", creds)[0])
                 (updated if enrolled else initial).set()
             else:
                 reply = {"error": "Unexpected request"}
@@ -87,8 +93,10 @@ if "--published" in sys.argv:
     capture("published-create")
     sys.exit(0)
 capture("01-empty")
-window = xdo("search", "--onlyvisible", "--name", "^Environments$").splitlines()[0]
+# Locate the same process that requested the inventory, independent of the translated window title.
+window = xdo("search", "--sync", "--onlyvisible", "--pid", manager_pid).splitlines()[0]
 pid = xdo("getwindowpid", window)
+assert pid == manager_pid
 assert os.readlink(f"/proc/{pid}/exe") == app.get_executable()
 maps = Path(f"/proc/{pid}/maps").read_text()
 assert "/usr/lib/lavender/lib64/qt6/qml/Lavender/Containers/liblavendercontainersplugin.so" in maps
