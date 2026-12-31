@@ -78,7 +78,7 @@ internal fun distroboxRecord(
             reason = "Distrobox is installed but no container engine is. It needs Podman here.",
             setup = installCommand(host, "podman"),
         )
-        engine.manager != "podman" -> return base.copy(
+        engine.manager != "podman" || !engine.rootless -> return base.copy(
             status = ProviderStatus.UNSUPPORTED_HERE, backing = engine.manager, evidence = evidence,
             reason = "Distrobox uses ${engine.manager} here. This service manages rootless Podman only, so those boxes cannot be listed or started from here.",
         )

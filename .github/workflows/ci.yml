@@ -40,6 +40,37 @@ jobs:
       - name: Test every module
         run: ./gradlew test --stacktrace || { sleep 90; ./gradlew test --stacktrace; }
 
+  native-distrobox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: 89luca89/distrobox
+          ref: 40c3cd724faa434aeb0a23e28776665b92de68bd # 1.8.2.5
+          path: native-tools
+          persist-credentials: false
+      - name: Exercise a disposable rootless box on an empty runner
+        env:
+          RAINBOW_NATIVE_BOX: "1"
+          DBX_CONTAINER_MANAGER: podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y podman
+          (cd native-tools && ./install --prefix "$HOME/.local")
+          export PATH="$HOME/.local/bin:$PATH"
+          distrobox version
+          podman info
+          ./gradlew :container-agent:test --tests '*NativeDistroboxTest' --rerun-tasks
+          grep -E 'tests="1" skipped="0"' container-agent/build/test-results/test/*NativeDistroboxTest.xml
+
   installed-launcher:
     runs-on: ubuntu-24.04
     steps:

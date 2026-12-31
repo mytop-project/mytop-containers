@@ -34,7 +34,7 @@ internal class ContainerDeleter(
     fun delete(compartmentId: String, containerId: String): ContainerDeleteReply {
         if (!isContainerId(containerId)) return ContainerDeleteReply.Refused(listOf("Use the full container ID."))
         val state = try {
-            val out = run(localPodmanCommand(listOf("container", "inspect", "--format", "{{.State.Status}}", "--", containerId)).command())
+            val out = run(localPodmanCommand(listOf("inspect", "--format", "{{.State.Status}}", "--", containerId)).command())
             if (out.exitCode != 0) return ContainerDeleteReply.Refused(listOf("Podman cannot find this container. It may already be deleted."))
             out.stdout.trim()
         } catch (_: IOException) {

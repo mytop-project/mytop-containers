@@ -199,7 +199,7 @@ internal class DistroboxProvisioner(
     fun create(spec: DistroboxSpec, compartmentId: String, imageAllowed: (DistroboxSpec) -> String?): IntegratedCreateReply {
         val reasons = buildList {
             if (distrobox == null) add("Distrobox is not installed.")
-            else if (engine.manager != "podman") {
+            else if (engine.manager != "podman" || !engine.rootless) {
                 add("Distrobox uses ${engine.manager ?: "no container engine"} here (${engine.source}). This service manages rootless Podman only.")
             }
             imageAllowed(spec)?.let(::add)

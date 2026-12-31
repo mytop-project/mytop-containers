@@ -28,6 +28,7 @@ class ContainerDeletionTest {
         val reply = ContainerDeleter(fake::run) { unlisted++; null }.delete("dev", id)
         assertTrue(reply is ContainerDeleteReply.Deleted)
         assertEquals(1, unlisted)
+        assertEquals(listOf("/usr/bin/podman", "--remote=false", "container", "inspect"), fake.calls.first().take(4))
         val rm = fake.calls.single { "rm" in it }
         assertEquals(listOf("rm", "--", id), rm.takeLast(3))
     }

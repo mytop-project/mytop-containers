@@ -35,7 +35,7 @@ internal fun discoverWorkloads(backend: CompartmentBackend, inventory: List<Comp
             // Emit only the recognized value. Arbitrary label text can contain newlines.
             listOf(
                 "ps", "--last", (MAX_WORKLOADS + 1).toString(), "--no-trunc", "--format",
-                """{{.ID}} {{.Names}}{{if eq (index .Labels "manager") "distrobox"}} distrobox{{end}}""",
+                """{{.ID}} {{.Names}}{{if eq (.Label "manager") "distrobox"}} distrobox{{end}}""",
             ),
         )
         CompartmentBackend.LIBVIRT_QEMU_SESSION -> ProcessBuilder("/usr/bin/python3", "-I", "-c", LIBVIRT_DISCOVERY)
