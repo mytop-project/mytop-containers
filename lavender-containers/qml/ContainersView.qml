@@ -355,7 +355,7 @@ Rectangle {
                     MenuItem { text: "New Template\u2026"; enabled: false; ToolTip.visible: hovered; ToolTip.text: view.unsupported }
                     MenuItem { text: "New Service Environment\u2026"; enabled: false; ToolTip.visible: hovered; ToolTip.text: view.unsupported }
                     MenuSeparator {}
-                    MenuItem { objectName: "menuEnrol"; text: "Enrol Existing\u2026"; onTriggered: view.picking = true }
+                    MenuItem { objectName: "menuEnroll"; text: "Enroll Existing\u2026"; onTriggered: view.picking = true }
                     MenuItem { text: "Restore From Backup\u2026"; enabled: false; ToolTip.visible: hovered; ToolTip.text: view.unsupported }
                 }
             }

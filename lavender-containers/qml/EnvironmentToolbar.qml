@@ -87,7 +87,7 @@ ColumnLayout {
         MenuItem { objectName: "ctxCopyId"; visible: !bar.several; height: visible ? implicitHeight : 0; text: "Copy Id"; onTriggered: bar.controller.copyText(bar.selectedId) }
         MenuSeparator {}
         MenuItem { visible: !bar.several; height: visible ? implicitHeight : 0; text: "What it can reach"; onTriggered: bar.isolationRequested(bar.selectedId) }
-        MenuItem { visible: !bar.several; height: visible ? implicitHeight : 0; text: "Unenrol…"; onTriggered: bar.confirming = "remove" }
+        MenuItem { visible: !bar.several; height: visible ? implicitHeight : 0; text: "Unenroll…"; onTriggered: bar.confirming = "remove" }
         MenuItem { visible: !bar.several; height: visible ? implicitHeight : 0; text: "Delete…"; onTriggered: bar.askDelete() }
         MenuItem { visible: !bar.several; height: visible ? implicitHeight : 0; text: "Force Stop…"; enabled: bar.has && bar.env.canForceStop; onTriggered: bar.confirming = "force" }
     }
