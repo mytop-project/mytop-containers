@@ -48,6 +48,9 @@ class ContainersController : public QObject
     Q_PROPERTY(QVariantMap isolation READ isolation NOTIFY isolationChanged)
     Q_PROPERTY(QVariantMap resourceObservation READ resourceObservation NOTIFY resourceObservationChanged)
     Q_PROPERTY(QVariantMap vmConfiguration READ vmConfiguration NOTIFY vmConfigurationChanged)
+    /// The daemon's provider-neutral environment object and what this program may do with it (tracker #1037, J5).
+    Q_PROPERTY(QVariantMap environment READ environment NOTIFY environmentChanged)
+    Q_PROPERTY(QVariantMap environmentCapabilities READ environmentCapabilities NOTIFY environmentChanged)
     /// Images already on this computer, as {reference, size}: what the person's own Podman holds. Read only.
     Q_PROPERTY(QVariantList localImages READ localImages NOTIFY localImagesChanged)
     /// The Podman command to ask; empty means the one on the path. Settable so a test can stand in for it.
@@ -199,6 +202,14 @@ public:
     Q_INVOKABLE void loadResourceObservation(const QString &id);
     QVariantMap resourceObservation() const { return m_resourceObservation; }
     Q_INVOKABLE void loadVmConfiguration(const QString &id);
+    /// Asks for `environment ID` and `capabilities ID`; the answers arrive in environment and environmentCapabilities.
+    Q_INVOKABLE void loadEnvironment(const QString &id);
+    /// Changes one person-set field (label, tags, notes, description, autostart, backup) and reads the environment again.
+    Q_INVOKABLE void setEnvironmentField(const QString &id, const QString &field, const QString &value);
+    /// Several fields, one after another (the service takes one inventory change at a time), then reads it again.
+    Q_INVOKABLE void setEnvironmentFields(const QString &id, const QVariantList &changes);
+    QVariantMap environment() const { return m_environment; }
+    QVariantMap environmentCapabilities() const { return m_environmentCapabilities; }
     QVariantMap vmConfiguration() const { return m_vmConfiguration; }
     /// Reads the images in the user's rootless Podman (`podman images`). It only reads; with no Podman the list stays empty.
     Q_INVOKABLE void loadLocalImages();
@@ -221,6 +232,7 @@ Q_SIGNALS:
     void isolationChanged();
     void resourceObservationChanged();
     void vmConfigurationChanged();
+    void environmentChanged();
     void lastResultChanged();
     void forceStopAskedChanged();
     void creatingChanged();
@@ -318,6 +330,9 @@ private:
     QVariantMap m_resourceObservation;
     quint64 m_resourceObservationRequest = 0;
     QVariantMap m_vmConfiguration;
+    QVariantMap m_environment;
+    QVariantMap m_environmentCapabilities;
+    quint64 m_environmentRequest = 0;
     quint64 m_vmConfigurationRequest = 0;
     QVariantMap m_validation;
 };

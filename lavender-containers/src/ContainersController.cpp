@@ -1031,6 +1031,71 @@ void ContainersController::loadVmConfiguration(const QString &id)
     }, 15000);
 }
 
+void ContainersController::loadEnvironment(const QString &id)
+{
+    const quint64 request = ++m_environmentRequest;
+    m_environment = {{QStringLiteral("id"), id}, {QStringLiteral("pending"), true}};
+    m_environmentCapabilities = {{QStringLiteral("id"), id}, {QStringLiteral("pending"), true}};
+    Q_EMIT environmentChanged();
+    if (m_model.workload(id).isEmpty()) {
+        return;
+    }
+    m_client.verb({QStringLiteral("environment"), id}, [this, request, id](const QJsonObject &reply, const QString &error) {
+        if (request != m_environmentRequest) return;
+        QVariantMap next = {{QStringLiteral("id"), id}, {QStringLiteral("pending"), false}};
+        if (error.isEmpty() && reply.value(QStringLiteral("type")).toString() == QLatin1String("environment")
+            && reply.value(QStringLiteral("id")).toString() == id) {
+            next.insert(reply.toVariantMap());
+            next.insert(QStringLiteral("pending"), false);
+        } else {
+            next.insert(QStringLiteral("unavailable"), error.isEmpty() ? reply.value(QStringLiteral("reason")).toString() : error);
+        }
+        m_environment = next;
+        Q_EMIT environmentChanged();
+    }, 30000);
+    m_client.verb({QStringLiteral("capabilities"), id}, [this, request, id](const QJsonObject &reply, const QString &error) {
+        if (request != m_environmentRequest) return;
+        QVariantMap next = {{QStringLiteral("id"), id}, {QStringLiteral("pending"), false}};
+        if (error.isEmpty() && reply.value(QStringLiteral("type")).toString() == QLatin1String("capabilities")
+            && reply.value(QStringLiteral("id")).toString() == id) {
+            next.insert(reply.toVariantMap());
+            next.insert(QStringLiteral("pending"), false);
+        } else {
+            next.insert(QStringLiteral("unavailable"), error.isEmpty() ? reply.value(QStringLiteral("reason")).toString() : error);
+        }
+        m_environmentCapabilities = next;
+        Q_EMIT environmentChanged();
+    }, 30000);
+}
+
+void ContainersController::setEnvironmentField(const QString &id, const QString &field, const QString &value)
+{
+    setEnvironmentFields(id, {QVariantList{field, value}});
+}
+
+void ContainersController::setEnvironmentFields(const QString &id, const QVariantList &changes)
+{
+    const QString name = m_model.workload(id).value(QStringLiteral("name")).toString(id);
+    if (changes.isEmpty()) {
+        loadEnvironment(id);
+        return;
+    }
+    const QVariantList first = changes.first().toList();
+    const QString field = first.value(0).toString();
+    const QVariantList rest = changes.mid(1);
+    m_client.verb({QStringLiteral("environment-set"), id, field, first.value(1).toString()},
+                  [this, id, name, field, rest](const QJsonObject &reply, const QString &error) {
+        if (!error.isEmpty() || reply.value(QStringLiteral("type")).toString() != QLatin1String("environmentUpdated")) {
+            const QString why = error.isEmpty() ? reply.value(QStringLiteral("reason")).toString(QStringLiteral("the service gave no reason.")) : error;
+            setResultFor(id, QStringLiteral("Couldn't change %1's %2: %3").arg(name, field, why), true);
+            loadEnvironment(id);
+            return;
+        }
+        setResultFor(id, QStringLiteral("Changed %1's %2.").arg(name, field), false);
+        setEnvironmentFields(id, rest);
+    }, 30000);
+}
+
 void ContainersController::setImageCommand(const QString &command)
 {
     if (command != m_imageCommand) {

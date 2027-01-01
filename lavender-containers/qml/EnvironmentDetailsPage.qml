@@ -126,7 +126,21 @@ Rectangle {
         manager.loadIsolation(workloadId)
         loadResources()
         loadVmConfig()
+        manager.loadEnvironment(workloadId)
     }
+    // The daemon's environment object and what this program may change (tracker #1037, J5).
+    readonly property var environment: manager.environment.id === workloadId ? manager.environment : ({})
+    readonly property var environmentCaps: manager.environmentCapabilities.id === workloadId ? manager.environmentCapabilities : ({})
+    readonly property var labelWords: ["", "red", "orange", "yellow", "green", "grey", "blue", "purple", "black"]
+    function settingAvailable(field) {
+        const s = environmentCaps.settings ? environmentCaps.settings[field] : undefined
+        return s !== undefined && s.status === "available"
+    }
+    function settingReason(field) {
+        const s = environmentCaps.settings ? environmentCaps.settings[field] : undefined
+        return s !== undefined && s.status !== "available" ? (s.reason || "") : ""
+    }
+    function capitalised(word) { return word ? word.charAt(0).toUpperCase() + word.slice(1) : "None" }
     readonly property var sections: {
         if (!known) return []
         const list = []
@@ -161,6 +175,7 @@ Rectangle {
         page.manager.loadIsolation(workloadId)
         loadResources()
         loadVmConfig()
+        page.manager.loadEnvironment(workloadId)
         applySection()
     }
 
@@ -417,6 +432,7 @@ Rectangle {
                             Repeater {
                                 model: page.known ? [
                                     ["Type", page.detail.kindLabel],
+                                    ["Label", page.environment.label ? page.capitalised(page.environment.label) : ""],
                                     ["Provider", page.detail.provider],
                                     ["Group", page.detail.group],
                                     ["Host", "This computer"]
@@ -628,6 +644,94 @@ Rectangle {
                             color: LavenderPalette.textPrimary
                             text: modelData[0] + ": " + modelData[1]
                         }
+                    }
+                    // The fields the person sets on the environment. Each control is enabled only when the service says
+                    // this program may change it, and says why not otherwise.
+                    GridLayout {
+                        id: personFields
+                        objectName: "environmentFields"
+                        visible: page.known && page.environment.pending === false && page.environment.unavailable === undefined
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: 720
+                        columns: 2
+                        columnSpacing: LavenderPalette.spacing
+                        rowSpacing: LavenderPalette.spacing
+                        Label { text: "Label"; color: LavenderPalette.textMuted }
+                        ComboBox {
+                            id: labelChoice
+                            objectName: "environmentLabel"
+                            Layout.fillWidth: true
+                            model: page.labelWords.map(w => page.capitalised(w))
+                            currentIndex: Math.max(0, page.labelWords.indexOf(page.environment.label || ""))
+                            enabled: page.settingAvailable("label")
+                            Accessible.name: "Label colour"
+                        }
+                        Label { text: "Tags"; color: LavenderPalette.textMuted }
+                        TextField {
+                            id: tagsField
+                            objectName: "environmentTags"
+                            Layout.fillWidth: true
+                            text: (page.environment.tags || []).join(", ")
+                            placeholderText: "work, web"
+                            enabled: page.settingAvailable("tags")
+                            Accessible.name: "Tags, separated by commas"
+                        }
+                        Label { text: "Description"; color: LavenderPalette.textMuted }
+                        TextField {
+                            id: descriptionField
+                            objectName: "environmentDescription"
+                            Layout.fillWidth: true
+                            text: page.environment.description || ""
+                            maximumLength: 512
+                            enabled: page.settingAvailable("description")
+                        }
+                        Label { text: "Notes"; color: LavenderPalette.textMuted; Layout.alignment: Qt.AlignTop }
+                        TextArea {
+                            id: notesField
+                            objectName: "environmentNotes"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 96
+                            wrapMode: TextEdit.Wrap
+                            text: page.environment.notes || ""
+                            enabled: page.settingAvailable("notes")
+                            Accessible.name: "Notes, never shown inside the environment"
+                        }
+                        Item { Layout.preferredWidth: 1 }
+                        RowLayout {
+                            Button {
+                                objectName: "environmentSave"
+                                text: "Save changes"
+                                enabled: page.settingAvailable("label") || page.settingAvailable("tags") || page.settingAvailable("notes")
+                                onClicked: {
+                                    const changes = []
+                                    const word = page.labelWords[labelChoice.currentIndex]
+                                    if (word !== (page.environment.label || "")) changes.push(["label", word])
+                                    const tags = tagsField.text.split(",").map(t => t.trim().toLowerCase()).filter(t => t.length > 0).join(",")
+                                    if (tags !== (page.environment.tags || []).join(",")) changes.push(["tags", tags])
+                                    if (descriptionField.text !== (page.environment.description || "")) changes.push(["description", descriptionField.text])
+                                    if (notesField.text !== (page.environment.notes || "")) changes.push(["notes", notesField.text])
+                                    page.manager.setEnvironmentFields(page.workloadId, changes)
+                                }
+                            }
+                            Label {
+                                objectName: "environmentFieldsReason"
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                color: LavenderPalette.textMuted
+                                visible: text.length > 0
+                                text: page.settingReason("label")
+                            }
+                        }
+                    }
+                    Label {
+                        objectName: "environmentUnavailable"
+                        visible: page.known && page.environment.unavailable !== undefined
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: LavenderPalette.textMuted
+                        text: "The environments service did not describe this environment: " + (page.environment.unavailable || "")
                     }
                 }
             }

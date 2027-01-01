@@ -5,6 +5,7 @@
 #include <QSignalSpy>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QTest>
@@ -185,6 +186,34 @@ private Q_SLOTS:
         const QString expected = QStringLiteral("@proto=2 unenroll [\"dev\",\"INTEGRATED_CONTAINER\",\"") + QString(64, QLatin1Char('b')) + QStringLiteral("\"]");
         QVERIFY2(waitFor([&] { return daemon.requests.contains(expected); }), qPrintable(daemon.requests.join(QStringLiteral(" | "))));
         QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Removed Dev from the list")); }));
+    }
+
+    void theEnvironmentObjectAndItsCapabilitiesLoadAndChangesGoOneAtATime()
+    {
+        FakeDaemon daemon;
+        daemon.verbReplies.insert(QStringLiteral("environment"),
+                                  QJsonObject{{QStringLiteral("type"), QStringLiteral("environment")}, {QStringLiteral("id"), QStringLiteral("dev")},
+                                              {QStringLiteral("label"), QStringLiteral("blue")}, {QStringLiteral("tags"), QJsonArray{QStringLiteral("work")}}});
+        daemon.verbReplies.insert(QStringLiteral("capabilities"),
+                                  QJsonObject{{QStringLiteral("type"), QStringLiteral("capabilities")}, {QStringLiteral("id"), QStringLiteral("dev")},
+                                              {QStringLiteral("settings"), QJsonObject{{QStringLiteral("label"), QJsonObject{{QStringLiteral("status"), QStringLiteral("available")}}}}}});
+        daemon.verbReplies.insert(QStringLiteral("environment-set"), QJsonObject{{QStringLiteral("type"), QStringLiteral("environmentUpdated")}});
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.loadEnvironment(QStringLiteral("dev"));
+        QVERIFY(waitFor([&] { return controller.environment().value(QStringLiteral("label")).toString() == QLatin1String("blue")
+                                     && controller.environmentCapabilities().value(QStringLiteral("settings")).toMap().contains(QStringLiteral("label")); }));
+        const int before = daemon.requests.size();
+        controller.setEnvironmentFields(QStringLiteral("dev"), {QVariantList{QStringLiteral("label"), QStringLiteral("green")},
+                                                                QVariantList{QStringLiteral("tags"), QStringLiteral("work,home")}});
+        QVERIFY(waitFor([&] { return daemon.requests.mid(before).contains(QStringLiteral("@proto=2 environment [\"dev\"]")); }));
+        const QStringList sent = daemon.requests.mid(before);
+        const int label = sent.indexOf(QStringLiteral("@proto=2 environment-set [\"dev\",\"label\",\"green\"]"));
+        const int tags = sent.indexOf(QStringLiteral("@proto=2 environment-set [\"dev\",\"tags\",\"work,home\"]"));
+        QVERIFY2(label >= 0 && tags > label, qPrintable(sent.join(QStringLiteral(" | "))));
+        QVERIFY(controller.lastResult().contains(QStringLiteral("Changed Dev's tags.")));
     }
 
     void aChangeTheDaemonRefusesOpensTheManagerOnThatEnvironment()
