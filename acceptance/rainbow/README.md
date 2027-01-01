@@ -27,6 +27,6 @@ the handoff assertion. Theme changes must affect the same running window.
 
 The current provider checks cover the three entries present in the client.
 The probe does not validate real providers, other scopes, future providers,
-all isolation semantics, or completion of enrolment, review, clone, backup
+all isolation semantics, or completion of enrollment, review, clone, backup
 and dependency-sensitive deletion. Page navigation checks do not certify
 page functionality. Inspect screenshots for clipping and contrast.
