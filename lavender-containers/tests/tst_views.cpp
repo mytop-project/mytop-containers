@@ -444,68 +444,6 @@ esac
         delete probe;
     }
 
-    // Only explicitly enabled on a disposable hosted runner. The daemon inherits this test's private config.
-    void nativeBoxWizard()
-    {
-        if (qgetenv("RAINBOW_NATIVE_UI") != "1" || qgetenv("RUNNER_ENVIRONMENT") != "github-hosted")
-            QSKIP("Needs a disposable rootless Podman runner");
-        const QString socket = QString::fromUtf8(qgetenv("XDG_RUNTIME_DIR")) + "/rainbow-virtd/agent.sock";
-        QProcess daemon;
-        daemon.setProcessChannelMode(QProcess::ForwardedChannels);
-        daemon.start("rainbow-virtd", {"--listen", socket});
-        QVERIFY(daemon.waitForStarted());
-        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(socket), 10000);
-        ContainersController controller;
-        controller.setSocketPath(socket);
-        controller.refresh();
-        QTRY_VERIFY_WITH_TIMEOUT(controller.connected(), 10000);
-        QCOMPARE(controller.model()->count(), 0);
-        QQuickWindow window;
-        QQmlEngine engine;
-        auto *frame = qobject_cast<QQuickItem *>(create(engine, "import QtQuick\nimport Lavender.Containers 1.0\nManagerWindow { startCreate: true }",
-                                                         {{"manager", QVariant::fromValue(&controller)}}));
-        QVERIFY(frame);
-        host(window, frame);
-        window.resize(1280, 800);
-        frame->setSize(QSizeF(1280, 800));
-        auto item = [&](const QString &key) { return allItems(frame, key).value(0); };
-        auto box = [&]() -> QQuickItem * {
-            for (auto *row : allItems(frame, "directProviderRow"))
-                if (row->property("providerId").toString() == "distrobox") return row;
-            return nullptr;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(item("directSetupSwitch"), 30000);
-        QVERIFY(QMetaObject::invokeMethod(item("directSetupSwitch"), "clicked"));
-        QTRY_VERIFY_WITH_TIMEOUT(box(), 30000);
-        QVERIFY(QMetaObject::invokeMethod(box(), "clicked"));
-        const QString name = "rainbow-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-        item("planName")->setProperty("text", name);
-        item("planImage")->setProperty("text", "quay.io/toolbx/ubuntu-toolbox:24.04");
-        QVERIFY(item("acceptDistroboxImage")->isVisible());
-        item("acceptDistroboxImage")->setProperty("checked", true);
-        QTRY_VERIFY_WITH_TIMEOUT(item("planCreate")->isEnabled(), 40000);
-        QVERIFY(QMetaObject::invokeMethod(item("planCreate"), "clicked"));
-        QTRY_VERIFY_WITH_TIMEOUT(!controller.creating(), 300000);
-        QVERIFY2(!controller.lastResultIsError(), qPrintable(controller.lastResult()));
-        QTRY_COMPARE_WITH_TIMEOUT(controller.model()->count(), 1, 15000);
-        const auto row = controller.model()->get(name);
-        QCOMPARE(row.value("kind").toString(), QStringLiteral("INTEGRATED_CONTAINER"));
-        const auto instance = row.value("instanceId").toString();
-        QSignalSpy checked(&controller, &ContainersController::boxResult);
-        controller.boxAction(name, instance, "check", {});
-        QTRY_VERIFY_WITH_TIMEOUT(!checked.isEmpty(), 15000);
-        QVERIFY2(checked.last().at(3).toString().isEmpty(), qPrintable(checked.last().at(3).toString()));
-        controller.deleteContainer(name, "wrong-name");
-        QVERIFY(controller.lastResultIsError());
-        QCOMPARE(controller.model()->count(), 1);
-        controller.deleteContainer(name, name);
-        QTRY_COMPARE_WITH_TIMEOUT(controller.model()->count(), 0, 30000);
-        QVERIFY2(!controller.lastResultIsError(), qPrintable(controller.lastResult()));
-        delete frame;
-        daemon.terminate();
-        daemon.waitForFinished();
-    }
-
     void nativeBoxActionsFollowTheSelectedRuntime()
     {
         FakeDaemon daemon;

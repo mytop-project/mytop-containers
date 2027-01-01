@@ -22,49 +22,17 @@ The contract exposes Kotlin serialization's core types so consumers can use its 
 
 ## Linux container agent
 
-The Fedora Unstable package set builds `rainbow-virtd` with its
-systemd user unit. The `mytop-container-tools` package adds the **Mytop
-Containers** desktop launcher. After installing the packages, configure
-the per-user inventory below or enroll an existing workload in Mytop
-Containers. Start the service from the desktop recovery menu or with
-`systemctl --user start rainbow-virtd.service`. On agents that
-support live reload, apply inventory changes with
-`rainbow-virtd reload-inventory`. The Fedora package selects Java
-21 or newer.
+The daemon, `rainbow-virtd`, is a native program in its own repository,
+[rainbow-virt-daemon](https://github.com/mytop-project/rainbow-virt-daemon) (tracker #1037). Its Kotlin predecessor
+lived here in `container-agent` and was removed once the native daemon shipped in Fedora Unstable. This repository keeps
+the Environment Manager, the desktop tools and `engine-contract`. The command-line verbs described below are the native
+client's, which accepts the same forms.
 
-### Running from source
+The Fedora Unstable package set builds `rainbow-virtd` with its systemd user unit. Start the service from the desktop
+recovery menu or with `systemctl --user start rainbow-virtd.service`, and apply inventory changes with
+`rainbow-virtd reload-inventory`. Only the Environment Manager window may change environments; other programs can read.
 
-`container-agent` is an early user-session service. With Java 17 and a user-owned
-`XDG_RUNTIME_DIR` set to mode 0700, run `./gradlew :container-agent:installDist` and start
-`container-agent/build/install/rainbow-virtd/bin/rainbow-virtd` as the session user.
-The process prints the path of its private Unix socket. The listener accepts peers with the same user
-identity as the service directory, as reported by the kernel.
-
-For a stable endpoint, pass `--listen "$XDG_RUNTIME_DIR/rainbow-virtd/agent.sock"`.
-The service requires the parent directory to exist with mode 0700 and belong to the session user.
-An occupied endpoint causes startup to fail. A normal shutdown removes the socket it bound.
-
-For systemd user sessions, install the generated distribution at
-`~/.local/lib/rainbow-virtd` and copy its `share/systemd/user/rainbow-virtd.service`
-to `~/.config/systemd/user/`. Reload the user manager with `systemctl --user daemon-reload`,
-then start the unit with `systemctl --user start rainbow-virtd.service`. Systemd owns
-the lifecycle of the socket's parent directory and removes it when the unit stops.
-The unit retries after an unexpected failure. A normal `systemctl --user stop`
-keeps it stopped.
-Query that service with `rainbow-virtd info` from the installed distribution.
-
-Use the same executable as the client. With the path printed by the service in `socket`:
-
-```sh
-container-agent/build/install/rainbow-virtd/bin/rainbow-virtd info "$socket"
-```
-
-The client checks socket ownership, directory permissions, and the connected peer's kernel user
-identity before sending a request. This authenticates the OS account. The client prints one JSON
-line on success, exits with status 2 for an unavailable observation, and exits with status 1
-for bad input or a connection or protocol error.
-
-The request is one line containing `info`. An `info` reply includes the boot's observable namespaces and
+An `info` reply includes the boot's observable namespaces and
 filesystems, whether controllers could be read for the agent's current cgroup, and their names when available. Its execution
 identity probe fields are null because this command performs no trial operations. Missing procfs
 information produces an `unavailable` reply.

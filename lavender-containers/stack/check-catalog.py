@@ -7,11 +7,13 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[2]
 rows = json.loads((Path(__file__).with_name("requirements.json")).read_text())
 engine = (root / "engine-contract/src/main/kotlin/dev/droidtop/shared/containers/engine/HostCapabilities.kt").read_text()
-probe = (root / "container-agent/src/main/kotlin/dev/droidtop/shared/containers/agent/HostCapabilityProbe.kt").read_text()
 enum = engine.split("enum class HostCapability {", 1)[1].split("}", 1)[0]
 enum = re.sub(r"/\*.*?\*/", "", enum, flags=re.S)
 known = set(re.findall(r"^\s*([A-Z][A-Z0-9_]*),", enum, re.M))
-known.update(re.findall(r'(?:tool|module|HostToolEvidence)\("([A-Z][A-Z0-9_]*)"', probe))
+tools = [line.strip() for line in Path(__file__).with_name("host-tools.txt").read_text().splitlines()]
+tools = [line for line in tools if line and not line.startswith("#")]
+assert all(re.fullmatch(r"[A-Z][A-Z0-9_]*", line) for line in tools), tools
+known.update(tools)
 providers = {"PODMAN", "DISTROBOX", "LIBVIRT_CONNECTION"}
 tags = {"base", "desktop", "files", "system-files", "system-readonly", "host-network",
         "windows", "seed", "distrobox", "audio", "gpu", "camera", "usb", "internet", "app-window", "full"}

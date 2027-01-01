@@ -15,4 +15,3 @@ dependencyResolutionManagement {
 
 include(":arch")
 include(":engine-contract")
-include(":container-agent")

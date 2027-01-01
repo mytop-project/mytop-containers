@@ -1,0 +1,8 @@
+# Host-report tool and module IDs that rainbow-virtd reports beside the HostCapability values
+# (rainbow-virt-daemon src/hostinfo.c). The stack catalog may name these as host requirements.
+LIBVIRT_PYTHON
+QEMU_IMG
+ROOTLESS_NETWORK
+SPICE_VIEWER
+VNC_VIEWER
+WAYLAND_SOCKET
