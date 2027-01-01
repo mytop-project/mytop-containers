@@ -1,3 +1,4 @@
+#include <QJsonObject>
 #include "ContainersController.h"
 #include "FakeDaemon.h"
 
@@ -168,6 +169,45 @@ private Q_SLOTS:
         controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
         QVERIFY(waitFor([&] { return controller.runningCount() == 3; }));
         QVERIFY(daemon.requests.contains(QStringLiteral("@proto=2 compartment-start dev ") + QString(64, QLatin1Char('b'))));
+    }
+
+    void theVerbsGoOverTheDaemonSocketWithoutACommandLineHelper()
+    {
+        FakeDaemon daemon;
+        daemon.verbReplies.insert(QStringLiteral("unenroll"),
+                                  QJsonObject{{QStringLiteral("compartmentId"), QStringLiteral("dev")}, {QStringLiteral("instanceId"), QString(64, QLatin1Char('b'))},
+                                              {QStringLiteral("restartRequired"), true}});
+        ContainersController controller;
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.unenroll(QStringLiteral("dev"));
+        const QString expected = QStringLiteral("@proto=2 unenroll [\"dev\",\"INTEGRATED_CONTAINER\",\"") + QString(64, QLatin1Char('b')) + QStringLiteral("\"]");
+        QVERIFY2(waitFor([&] { return daemon.requests.contains(expected); }), qPrintable(daemon.requests.join(QStringLiteral(" | "))));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Removed Dev from the list")); }));
+    }
+
+    void aChangeTheDaemonRefusesOpensTheManagerOnThatEnvironment()
+    {
+        QTemporaryDir dir;
+        const QString log = dir.path() + QStringLiteral("/manager-args");
+        const QString script = dir.path() + QStringLiteral("/manager");
+        QFile file(script);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QStringLiteral("#!/bin/sh\necho \"$@\" > '%1'\n").arg(log).toUtf8());
+        file.close();
+        file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        FakeDaemon daemon;
+        daemon.framedRefusal = QStringLiteral("PERMISSION_DENIED");
+        ContainersController controller;
+        controller.setProperty("managerCommand", script);
+        controller.setSocketPath(daemon.socketPath());
+        controller.refresh();
+        QVERIFY(waitFor([&] { return controller.model()->count() == 3; }));
+        controller.perform(QStringLiteral("dev"), QStringLiteral("start"));
+        QVERIFY(waitFor([&] { QFile f(log); return f.open(QIODevice::ReadOnly) && f.readAll().trimmed() == "--environment dev"; }));
+        QVERIFY(waitFor([&] { return controller.lastResult().contains(QStringLiteral("Opened the Environment Manager")); }));
+        QCOMPARE(controller.runningCount(), 2);
     }
 
     void refusesAnActionTheLastSnapshotDidNotOffer()

@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Network Gui Qml Quick QuickControls2 Test)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core DBus Network Gui Qml Quick QuickControls2 Test)
 include(GNUInstallDirs)
 enable_testing()
 set(LAVENDER_TEST_ENV "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic")
@@ -72,7 +72,7 @@ install(FILES kcm/metadata.json DESTINATION ${CMAKE_INSTALL_DATADIR}/kpackage/kc
 
 # Load the installed module just like Settings does, without requiring a running Settings host.
 add_executable(rainbow-environment-manager src/Manager.cpp)
-target_link_libraries(rainbow-environment-manager PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network)
+target_link_libraries(rainbow-environment-manager PRIVATE Qt6::DBus Qt6::Quick Qt6::QuickControls2 Qt6::Network)
 target_compile_definitions(rainbow-environment-manager PRIVATE LAVENDER_QML_DIR="${CMAKE_INSTALL_FULL_LIBDIR}/qt6/qml")
 qt_add_resources(rainbow-environment-manager manager_qml PREFIX "/manager" BASE qml FILES qml/Manager.qml)
 install(TARGETS rainbow-environment-manager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

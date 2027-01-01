@@ -259,6 +259,9 @@ ContainersController::ContainersController(QObject *parent)
     m_filter.setSourceModel(&m_model);
     m_timer.setInterval(3000);
     connect(&m_timer, &QTimer::timeout, this, &ContainersController::refresh);
+    // Only the Environment Manager window may change environments (tracker #1037): the daemon refuses anyone else, and the
+    // panel applet and the Settings page then open the window on that environment, where the person does it.
+    connect(&m_client, &DaemonClient::permissionDenied, this, &ContainersController::handOffToManager);
     // A VM that was defined but not finished enrolling survives closing Settings: reopening shows its UUID and the retry.
     QFile pending(stateFile());
     if (pending.open(QIODevice::ReadOnly)) {
@@ -496,6 +499,24 @@ void ContainersController::openManager(const QStringList &arguments)
     if (!QProcess::startDetached(program, arguments)) {
         setResult(QStringLiteral("The Environment Manager could not be started."), true);
     }
+}
+
+void ContainersController::handOffToManager(const QString &command)
+{
+    if (qEnvironmentVariableIsSet("RAINBOW_ENVIRONMENT_MANAGER")) {
+        // This is the window, and the daemon still refused it: it was not started as the packaged program in its own scope.
+        setResult(QStringLiteral("The environments service did not recognise this window. Start the Environment Manager from the application menu."), true);
+        return;
+    }
+    // The compartment is the request's first argument, in words or as the first string of a verb's JSON arguments.
+    QString id = command.section(QLatin1Char(' '), 1, 1);
+    if (id.startsWith(QLatin1Char('['))) {
+        id = QJsonDocument::fromJson(command.section(QLatin1Char(' '), 1).toUtf8()).array().at(0).toString();
+    }
+    static const QRegularExpression compartment(QStringLiteral("^[a-z][a-z0-9-]{0,63}$"));
+    const bool known = compartment.match(id).hasMatch() && !m_model.workload(id).isEmpty();
+    openManager(known ? QStringList{QStringLiteral("--environment"), id} : QStringList{});
+    setResult(QStringLiteral("Opened the Environment Manager: changes to environments are made in its window."), false);
 }
 
 void ContainersController::loadProviders()
@@ -1246,6 +1267,27 @@ QString ContainersController::agentPath() const
 
 void ContainersController::runAgent(const QStringList &arguments, AgentDone done)
 {
+    if (m_agentCommand.isEmpty()) {
+        // The native daemon answers the command-line verbs itself (tracker #1037, J4c), so the request goes over its socket
+        // with this program's own identity: a command-line helper started from here would not be trusted.
+        m_client.verb(arguments, [done](const QJsonObject &reply, const QString &error) {
+            if (!error.isEmpty()) {
+                done({}, error, false);
+                return;
+            }
+            const QString type = reply.value(QStringLiteral("type")).toString();
+            if (type == QLatin1String("failed") && reply.contains(QStringLiteral("reason")) && !reply.contains(QStringLiteral("exitCode"))) {
+                // What the command-line client printed on stderr before exiting with status 1.
+                done({}, plainClause(reply.value(QStringLiteral("reason")).toString()), false);
+                return;
+            }
+            const bool refused = type.endsWith(QLatin1String("Refused")) || type.endsWith(QLatin1String("Failed")) || type == QLatin1String("unavailable")
+                || type == QLatin1String("rejected") || type == QLatin1String("invalid") || type == QLatin1String("unknown") || type == QLatin1String("failed");
+            done(reply, QString(), !refused);
+        });
+        return;
+    }
+    // A command set explicitly (tests, or an older daemon's client) runs as a program, as before.
     const QString agent = agentPath();
     if (agent.isEmpty()) {
         done({}, QStringLiteral("the container agent command is not installed."), false);

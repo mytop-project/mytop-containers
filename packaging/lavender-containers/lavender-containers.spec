@@ -17,6 +17,7 @@ BuildRequires:  desktop-file-utils
 BuildRequires:  gcc-c++
 BuildRequires:  pkgconfig(Qt6Core) >= 6.4
 BuildRequires:  pkgconfig(Qt6Gui)
+BuildRequires:  pkgconfig(Qt6DBus)
 BuildRequires:  pkgconfig(Qt6Network)
 BuildRequires:  pkgconfig(Qt6Qml)
 BuildRequires:  pkgconfig(Qt6Quick)
@@ -25,7 +26,7 @@ BuildRequires:  pkgconfig(Qt6Test)
 BuildRequires:  extra-cmake-modules
 BuildRequires:  cmake(KF6CoreAddons)
 BuildRequires:  cmake(KF6KCMUtils)
-Requires:       rainbow-virtd >= 0.2
+Requires:       (rainbow-virtd >= 0.3 with rainbow-virtd < 0.4)
 Requires:       rainbow-environment-tools
 Requires:       (qt6-qtbase >= 6.12 with qt6-qtbase < 6.13)
 Requires:       (qt6-qtdeclarative >= 6.12 with qt6-qtdeclarative < 6.13)

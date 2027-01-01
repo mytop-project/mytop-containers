@@ -1,4 +1,10 @@
 #include <QCommandLineParser>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusMetaType>
+#include <QDBusVariant>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonDocument>
@@ -11,11 +17,114 @@
 #include <QSettings>
 #include <QTextStream>
 
+#include <sys/prctl.h>
+#include <unistd.h>
+
+// The daemon trusts this window to change environments only when it is the packaged program, runs in its own user scope
+// and is not dumpable (tracker #1037; the rule is rainbow-virt-daemon's packaging/trust.conf).
+namespace
+{
+const QString TrustedScope = QStringLiteral("rainbow-environment-manager.scope");
+
+struct UnitProperty {
+    QString name;
+    QDBusVariant value;
+};
+struct AuxUnit {
+    QString name;
+    QList<UnitProperty> properties;
+};
+}
+Q_DECLARE_METATYPE(UnitProperty)
+Q_DECLARE_METATYPE(AuxUnit)
+
+namespace
+{
+QDBusArgument &operator<<(QDBusArgument &argument, const UnitProperty &property)
+{
+    argument.beginStructure();
+    argument << property.name << property.value;
+    argument.endStructure();
+    return argument;
+}
+const QDBusArgument &operator>>(const QDBusArgument &argument, UnitProperty &property)
+{
+    argument.beginStructure();
+    argument >> property.name >> property.value;
+    argument.endStructure();
+    return argument;
+}
+QDBusArgument &operator<<(QDBusArgument &argument, const AuxUnit &unit)
+{
+    argument.beginStructure();
+    argument << unit.name << unit.properties;
+    argument.endStructure();
+    return argument;
+}
+const QDBusArgument &operator>>(const QDBusArgument &argument, AuxUnit &unit)
+{
+    argument.beginStructure();
+    argument >> unit.name >> unit.properties;
+    argument.endStructure();
+    return argument;
+}
+
+bool inTrustedScope()
+{
+    QFile cgroup(QStringLiteral("/proc/self/cgroup"));
+    if (!cgroup.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    for (const QByteArray &line : cgroup.readAll().split('\n')) {
+        if (line.startsWith("0::")) {
+            return line.trimmed().endsWith("/app.slice/" + TrustedScope.toUtf8());
+        }
+    }
+    return false;
+}
+
+// Moves this process into its own scope, as `systemd-run --user --scope` would, through the user manager on the session
+// bus. Nothing else depends on it: without a user manager the window still works, and the daemon lets it read only.
+void enterTrustedScope()
+{
+    if (inTrustedScope()) {
+        return;
+    }
+    qDBusRegisterMetaType<QList<uint>>();
+    qDBusRegisterMetaType<UnitProperty>();
+    qDBusRegisterMetaType<QList<UnitProperty>>();
+    qDBusRegisterMetaType<AuxUnit>();
+    qDBusRegisterMetaType<QList<AuxUnit>>();
+    QDBusMessage call = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"), QStringLiteral("/org/freedesktop/systemd1"),
+                                                       QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("StartTransientUnit"));
+    const QList<UnitProperty> properties{
+        {QStringLiteral("PIDs"), QDBusVariant(QVariant::fromValue(QList<uint>{uint(getpid())}))},
+        {QStringLiteral("Slice"), QDBusVariant(QStringLiteral("app.slice"))},
+        {QStringLiteral("CollectMode"), QDBusVariant(QStringLiteral("inactive-or-failed"))},
+        {QStringLiteral("Description"), QDBusVariant(QStringLiteral("Rainbow Environment Manager"))},
+    };
+    call << TrustedScope << QStringLiteral("fail") << QVariant::fromValue(properties) << QVariant::fromValue(QList<AuxUnit>{});
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 5000);
+    if (reply.type() == QDBusMessage::ErrorMessage) {
+        qWarning("The Environment Manager could not start in its own scope, so the environments service lets it read only: %s",
+                 qPrintable(reply.errorMessage()));
+        return;
+    }
+    // The job moves the process; wait briefly until it has.
+    for (int i = 0; i < 50 && !inTrustedScope(); ++i) {
+        usleep(20000);
+    }
+}
+}
+
 // The Environment Manager's standalone window (tracker #1008 6.1.4). Only these arguments are accepted:
 //   --page <id>  --environment <id>  --section <name>  --create
 // Anything else prints usage and exits with status 2.
 int main(int argc, char **argv)
 {
+    // Other programs of this user may not attach to the window or read its memory; the daemon checks for this.
+    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    qputenv("RAINBOW_ENVIRONMENT_MANAGER", "1");
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Onii Mediaworks"));
     app.setOrganizationDomain(QStringLiteral("oniimediaworks.com"));
@@ -66,6 +175,8 @@ int main(int argc, char **argv)
             return 0;
         }
     }
+    // This is the one window: it becomes the program the daemon trusts.
+    enterTrustedScope();
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QLocalServer::removeServer(socketPath);

@@ -239,6 +239,8 @@ Q_SIGNALS:
     void uiModeChanged();
 
 private:
+    /// The daemon refused a change from this program: open the Environment Manager window on that environment.
+    void handOffToManager(const QString &command);
     void logActivity(const QString &id, const QString &text, bool isError);
     /// Opens a terminal running `argv`, in its own user scope when the session's user manager answers (tracker #994 3.3).
     void launchInTerminal(const QString &name, const QStringList &argv);

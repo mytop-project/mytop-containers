@@ -5,7 +5,8 @@
 #include <QString>
 #include <functional>
 
-/// One request line, one reply line, one connection: the daemon's own protocol (declared as @proto=2).
+/// One request, one reply, one connection, in the daemon's framed mode (protocol 3: `\0RV3`, then a frame with a length and
+/// an id). Its replies are those of protocol 2, and it carries requests longer than a line may be.
 class DaemonClient : public QObject
 {
     Q_OBJECT
@@ -25,6 +26,18 @@ public:
     static QString notRunningMessage();
 
     void request(const QString &command, Callback callback, int timeoutMs = 15000);
+
+    /// A command-line verb as a daemon operation: the verb, then its arguments as a JSON array of strings. The reply is
+    /// the JSON the command-line client would print.
+    void verb(const QStringList &arguments, Callback callback, int timeoutMs = 600000);
+
+    /// The message a request gets when the daemon does not let this program change environments.
+    static QString permissionDeniedMessage();
+
+Q_SIGNALS:
+    /// The daemon refused `command` because this program is not trusted to change environments: only the Environment
+    /// Manager window is.
+    void permissionDenied(const QString &command);
 
 private:
     QString m_path;

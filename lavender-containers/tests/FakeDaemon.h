@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -73,8 +74,15 @@ public:
     void replaceInstance(const QString &id, const QString &instanceId);
     void setState(const QString &id, const QString &state);
 
+    /// When set (PERMISSION_DENIED, say), every framed request that would change something is answered with this error code,
+    /// as the real daemon answers a program that is not on its trust list.
+    QString framedRefusal;
+    /// What a command-line verb sent as a daemon operation (`VERB [args]`) answers, by verb.
+    QHash<QString, QJsonObject> verbReplies;
+
 private:
     void handle(QLocalSocket *socket, const QString &line);
+    void send(QLocalSocket *socket, const QJsonObject &reply);
     QJsonArray actionsFor(const QString &state, const QString &kind = QString()) const;
     QJsonArray baseActionsFor(const QString &state) const;
     void addEvent(const QString &id, const QString &name, const QString &kind, const QString &from, const QString &to, const QString &message);

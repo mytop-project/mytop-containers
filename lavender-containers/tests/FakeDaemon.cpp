@@ -2,6 +2,7 @@
 
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QtEndian>
 
 namespace
 {
@@ -23,10 +24,37 @@ FakeDaemon::FakeDaemon(QObject *parent)
     connect(&m_server, &QLocalServer::newConnection, this, [this]() {
         while (QLocalSocket *socket = m_server.nextPendingConnection()) {
             connect(socket, &QLocalSocket::readyRead, socket, [this, socket]() {
-                const QByteArray data = socket->readAll();
+                // Framed mode (the real daemon's protocol 3): `\0RV3`, then frames of a big-endian length and id and the
+                // body. Its replies are protocol 2's, so a framed body is handled as the same words declared @proto=2.
+                QByteArray data = socket->property("pending").toByteArray() + socket->readAll();
+                if (data.startsWith(QByteArray("\0RV3", 4))) {
+                    socket->setProperty("framed", true);
+                    if (data.size() < 12) {
+                        socket->setProperty("pending", data);
+                        return;
+                    }
+                    const quint32 length = qFromBigEndian<quint32>(data.constData() + 4);
+                    if (data.size() < qsizetype(12 + length)) {
+                        socket->setProperty("pending", data);
+                        return;
+                    }
+                    socket->setProperty("pending", QByteArray());
+                    const QString body = QString::fromUtf8(data.mid(12, qsizetype(length)));
+                    if (!framedRefusal.isEmpty() && !body.startsWith(QStringLiteral("desktop-")) && !body.startsWith(QStringLiteral("compartment-statuses"))
+                        && !body.startsWith(QStringLiteral("hello")) && !body.startsWith(QStringLiteral("host-")) && !body.startsWith(QStringLiteral("providers"))
+                        && !body.startsWith(QStringLiteral("libvirt-")) && !body.startsWith(QStringLiteral("reload-inventory"))) {
+                        requests.append(QStringLiteral("@proto=2 ") + body);
+                        send(socket, QJsonObject{{QStringLiteral("error"), QJsonObject{{QStringLiteral("code"), framedRefusal}, {QStringLiteral("reason"), QStringLiteral("refused")}}}});
+                        return;
+                    }
+                    handle(socket, QStringLiteral("@proto=2 ") + body);
+                    return;
+                }
                 const int newline = data.indexOf('\n');
                 if (newline >= 0) {
                     handle(socket, QString::fromUtf8(data.left(newline)));
+                } else {
+                    socket->setProperty("pending", data);
                 }
             });
             connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
@@ -152,6 +180,8 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
     QJsonObject reply;
     if (words.size() < 2 || words.at(0) != QLatin1String("@proto=2")) {
         reply = {{QStringLiteral("type"), QStringLiteral("invalid")}, {QStringLiteral("reason"), QStringLiteral("Malformed client declaration")}};
+    } else if (verbReplies.contains(words.at(1))) {
+        reply = verbReplies.value(words.at(1));
     } else if (words.at(1) == QLatin1String("desktop-snapshot")) {
         const bool hasCursor = words.size() > 2;
         const qint64 since = hasCursor ? words.at(2).toLongLong() : 0;
@@ -301,7 +331,7 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
         } else {
             const bool vm = id == QLatin1String("win");
             if (vm && verb == QLatin1String("stop") && !vmStopFails.isEmpty()) {
-                socket->write(QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), vmStopFails}}).toJson(QJsonDocument::Compact) + '\n');
+                send(socket, QJsonObject{{QStringLiteral("type"), QStringLiteral("failed")}, {QStringLiteral("reason"), vmStopFails}});
                 socket->flush();
                 return;
             } else if (vm && verb == QLatin1String("stop")) {
@@ -309,7 +339,7 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
                 if (vmStopBehavior == QLatin1String("shutoff")) {
                     setState(id, QStringLiteral("shutoff"));
                 }
-                socket->write(QJsonDocument(QJsonObject{{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}}).toJson(QJsonDocument::Compact) + '\n');
+                send(socket, QJsonObject{{QStringLiteral("type"), QStringLiteral("completed")}, {QStringLiteral("operation"), verb}, {QStringLiteral("containerId"), words.at(3)}, {QStringLiteral("state"), QJsonValue::Null}});
                 socket->flush();
                 return;
             }
@@ -389,6 +419,19 @@ void FakeDaemon::handle(QLocalSocket *socket, const QString &line)
     } else {
         reply = {{QStringLiteral("error"), QStringLiteral("Unknown desktop command")}};
     }
-    socket->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+    send(socket, reply);
     socket->flush();
+}
+
+void FakeDaemon::send(QLocalSocket *socket, const QJsonObject &reply)
+{
+    const QByteArray json = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+    if (socket->property("framed").toBool()) {
+        char header[8];
+        qToBigEndian<quint32>(quint32(json.size()), header);
+        qToBigEndian<quint32>(1, header + 4);
+        socket->write(QByteArray(header, 8) + json);
+    } else {
+        socket->write(json + '\n');
+    }
 }
