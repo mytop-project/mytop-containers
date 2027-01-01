@@ -16,24 +16,19 @@ out = Path("proof").resolve()
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
 agent = runtime / "rainbow-virtd"
 agent.mkdir()
-command = runtime / "bin"
-command.mkdir()
-os.environ["PATH"] = str(command) + ":" + os.environ["PATH"]
 instance = "a" * 64
 kind = "ROOTLESS_PODMAN"
 entry = {"id": "demo", "name": "Demo", "instanceId": instance, "state": "exited",
          "kind": kind, "actions": ["START"], "display": False, "console": False, "exportable": False}
+# The manager sends the command-line verbs over the daemon's socket (tracker #1037); each is logged as the client's
+# command line was.
 calls = out / "agent.log"
-tool = command / "rainbow-virtd"
-tool.write_text(f"""#!/bin/sh
-echo "$*" >> "{calls}"
-case "$*" in
-    "discover {kind}") echo '{{"backend":"{kind}","workloads":[{{"name":"Demo","instanceId":"{instance}","enrolledCompartmentId":null}}],"truncated":false}}' ;;
-    "enroll demo Demo {kind} {instance}") echo '{{"compartmentId":"demo","instanceId":"{instance}"}}' ;;
-    *) exit 1 ;;
-esac
-""")
-tool.chmod(0o755)
+calls.touch()
+verbs = {
+    f"discover {kind}": {"backend": kind, "workloads": [{"name": "Demo", "instanceId": instance, "enrolledCompartmentId": None}],
+                         "truncated": False},
+    f"enroll demo Demo {kind} {instance}": {"compartmentId": "demo", "instanceId": instance},
+}
 server = socket.socket(socket.AF_UNIX)
 server.bind(str(agent / "agent.sock"))
 server.listen()
@@ -43,13 +38,40 @@ updated = threading.Event()
 requests = []
 
 
+def read_request(conn):
+    """One request in the daemon's framed mode ("\\0RV3", then length and id, big-endian), or one text line."""
+    stream = conn.makefile("rb")
+    head = stream.read(4)
+    if head == b"\0RV3":
+        length, ident = struct.unpack(">II", stream.read(8))
+        return stream.read(length).decode(), ident
+    return (head + stream.readline()).decode().strip(), None
+
+
+def send_reply(conn, reply, ident):
+    body = json.dumps(reply).encode()
+    if ident is None:
+        conn.sendall(body + b"\n")
+    else:
+        conn.sendall(struct.pack(">II", len(body), ident) + body)
+
+
 def serve():
     global manager_pid
     enrolled = False
     while True:
         conn, _ = server.accept()
         with conn:
-            line = conn.makefile("rb").readline().decode().strip()
+            body, ident = read_request(conn)
+            verb, _, arguments = body.partition(" ")
+            if arguments.startswith("["):
+                words = " ".join([verb] + json.loads(arguments))
+                with calls.open("a") as log:
+                    log.write(words + "\n")
+                print(words, flush=True)
+                send_reply(conn, verbs.get(words, {"type": "failed", "reason": "Unexpected request"}), ident)
+                continue
+            line = body if ident is None else "@proto=2 " + body
             requests.append(line)
             print(line, flush=True)
             if line == "@proto=2 reload-inventory":
@@ -63,7 +85,7 @@ def serve():
                 (updated if enrolled else initial).set()
             else:
                 reply = {"error": "Unexpected request"}
-            conn.sendall((json.dumps(reply) + "\n").encode())
+            send_reply(conn, reply, ident)
 
 
 def xdo(*args):
