@@ -14,6 +14,9 @@ from PIL import ImageGrab
 
 out = Path("proof").resolve()
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+# The checks below read the window's /proc entries, which a non-dumpable process hides. A dumpable window is only
+# allowed to read by the daemon, and this fixture answers for the daemon.
+os.environ["RAINBOW_ENVIRONMENT_MANAGER_DUMPABLE"] = "1"
 agent = runtime / "rainbow-virtd"
 agent.mkdir()
 instance = "a" * 64

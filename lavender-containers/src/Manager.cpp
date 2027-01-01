@@ -122,8 +122,11 @@ void enterTrustedScope()
 // Anything else prints usage and exits with status 2.
 int main(int argc, char **argv)
 {
-    // Other programs of this user may not attach to the window or read its memory; the daemon checks for this.
-    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    // Other programs of this user may not attach to the window or read its memory; the daemon checks for this. A test
+    // that inspects the window's process can keep it dumpable: the daemon then lets it read only, so this grants nothing.
+    if (qgetenv("RAINBOW_ENVIRONMENT_MANAGER_DUMPABLE") != "1") {
+        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    }
     qputenv("RAINBOW_ENVIRONMENT_MANAGER", "1");
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Onii Mediaworks"));
